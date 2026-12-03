@@ -145,6 +145,8 @@ type oauthHandler struct {
 	mu  sync.Mutex
 	s   stored
 	log func(string)
+	// noSignIn fails where the browser sign-in would open: foreman watch has no one at the screen.
+	noSignIn bool
 }
 
 func (h *oauthHandler) TokenSource(ctx context.Context) (oauth2.TokenSource, error) {
@@ -182,6 +184,9 @@ func (h *oauthHandler) Authorize(ctx context.Context, req *http.Request, resp *h
 	defer h.mu.Unlock()
 	if h.s.Tokens != nil && h.s.Tokens.RefreshToken != "" && h.refresh(ctx) == nil {
 		return nil
+	}
+	if h.noSignIn {
+		return errors.New("signed out of Atlassian: open foreman to sign in")
 	}
 	return h.login(ctx, challenges)
 }
@@ -408,9 +413,10 @@ type Mcp struct {
 	session *mcp.ClientSession
 }
 
-// connect opens the MCP session, running the browser sign-in first when there are no valid tokens.
-func connect(ctx context.Context, log func(string)) (*Mcp, error) {
-	h := &oauthHandler{s: loadStored(), log: log}
+// connect opens the MCP session, running the browser sign-in first when there are no valid tokens,
+// unless noSignIn.
+func connect(ctx context.Context, log func(string), noSignIn bool) (*Mcp, error) {
+	h := &oauthHandler{s: loadStored(), log: log, noSignIn: noSignIn}
 	client := mcp.NewClient(&mcp.Implementation{Name: "foreman", Version: "0.1.0"}, nil)
 	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: serverURL, OAuthHandler: h}, nil)
 	if err != nil {

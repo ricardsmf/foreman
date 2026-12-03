@@ -745,7 +745,7 @@ const usage = `usage: foreman [PROJECT | JQL]   the board of tickets and PRs bes
        foreman queue      the same, opened on the queue alone: every dispatched agent by state,
                           and PRs that need you
        foreman open [--print]   go to the foreman Rex session, starting it when it isn't running
-       foreman watch      start the watchers and wake them, for launchd
+       foreman watch      start the watchers and wake them, sync the Plannotator Board, for launchd
        foreman dispatch   start an agent on a task, a ticket or a PR
        foreman orchestrator [--new]   Claude Code that hands work to agents (^g on the board)
        foreman agents | repos | report | screen | reply | wait | cleanup | ask | answer

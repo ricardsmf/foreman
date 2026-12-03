@@ -13,7 +13,7 @@ foreman OO                  # another project
 foreman 'assignee = currentUser() AND statusCategory != Done'
 foreman --logout            # forget the Atlassian sign-in
 foreman open                # go to the foreman Rex session, starting it when it isn't running
-foreman watch               # start the watchers and wake them, for launchd
+foreman watch               # start the watchers and wake them, sync the Plannotator Board, for launchd
 foreman dispatch --repo foreman 'Add a --verbose flag'   # a task, no ticket
 foreman dispatch 'What does Rex do on cmd+k?'             # a task with no repo
 foreman repos               # the repos a dispatch takes, each with the agent it starts on
@@ -978,8 +978,39 @@ your key.
   watch` exits with `foreman watch already runs`, since two would each wake a watcher for the
   same change. The queue reads the same lock to say when none runs. Starting the watchers takes
   a lock of its own, so a poll and the queue's `enter` never start one twice.
-- It runs until it is stopped, and exits with status 0 only when the config names no watcher, so
-  launchd's `KeepAlive.SuccessfulExit = false` restarts it after a crash and not after that.
+- It runs until it is stopped, and exits with status 0 only when the config names neither a
+  watcher nor a [Plannotator Board](#tickets-on-plannotators-board), so launchd's
+  `KeepAlive.SuccessfulExit = false` restarts it after a crash and not after that.
+
+### Tickets on Plannotator's Board
+
+With `plannotatorBoard` in the [config](#config), `foreman watch` keeps my Jira tickets on
+[Plannotator](https://github.com/backnotprop/plannotator)'s Board as cards, one per ticket, in the
+column its Jira status says. It syncs on every poll, through the `plannotator card` CLI, while the
+Board is on in the Inbox's Settings.
+
+```json
+"plannotatorBoard": {"dir": "~/work/code/reports-app", "jql": "project = FLD AND assignee = currentUser() AND statusCategory != Done"}
+```
+
+- `dir` is the Plannotator project the cards go in: a folder the Inbox knows, as a message from
+  an agent there makes it. `jql` picks the tickets, and is optional: open tickets of mine in the
+  default project.
+- The column, by status: a blocked one goes to backlog, Staging, In Staging and Ready for Release
+  (deployed to dev) and Done to done, one in review to in review, the rest of In Progress to in
+  progress, and the rest to todo.
+- A ticket with no card gets one: the summary as its title, cut to 60 characters, a link to the
+  ticket, and `Jira: <status>` as its last word. A card that already links the ticket is taken
+  over, from any agent, and dropped cards count, so a ticket I dropped from the Board stays off it.
+- Jira leads, one way. A card moves only when its ticket's status changed since the last sync, or
+  the first time foreman sees it, so a card I move by hand stays until Jira moves on. Nothing here
+  writes to Jira: `^w` does.
+- A ticket the search no longer finds is read alone. Done, its card goes to done; assigned to
+  someone else, its card is dropped. Either way foreman stops following it, until the search
+  finds it again.
+- It never opens the browser sign-in: signed out, it says so once and syncs again after foreman
+  signs in. A failure (the Board off, the Inbox not running, Jira not answering) is printed once,
+  until it changes.
 
 ## Cleaning up
 
@@ -1021,6 +1052,9 @@ reports, evidence and the agent's Rex session go.
 }
 ```
 
+`plannotatorBoard` turns on the sync of [tickets to Plannotator's
+Board](#tickets-on-plannotators-board).
+
 `reviewCheck` and `ignoreChecks` say which of a PR's checks aren't CI; see [Reviews](#reviews).
 `"reviewCheck": ""` and `"ignoreChecks": []` turn that off. `"watchers": []` turns them off. A watcher's `prs` is optional, and `on` and `batch` need them;
 see [Waking a watcher](#waking-a-watcher). `at` is optional too, with `prs` or without; see
@@ -1029,7 +1063,7 @@ see [Waking a watcher](#waking-a-watcher). `at` is optional too, with `prs` or w
 ## State
 
 - State (repo per project, last agent per repo, dispatched tickets, PRs and tasks with their sessions and titles, each session's agent pane, the last task number per repo, the question each agent asked and those it went on without, queue items
-  marked reviewed, each watcher's PR signatures at its last wake, each scheduled watcher's last time, the watchers you stopped, the branch each cleaned-up ticket's worktree was on) is in
+  marked reviewed, each watcher's PR signatures at its last wake, each scheduled watcher's last time, the watchers you stopped, the Jira status each ticket's Board card was last synced to, the branch each cleaned-up ticket's worktree was on) is in
   `~/.local/state/foreman/state.json`, written atomically. foreman and its commands (`dispatch`, `ask`, `answer`…) all write it,
   so each write holds `state.json.lock`, and foreman re-reads it every few seconds. An unreadable
   file is moved to `state.json.corrupt` rather than overwritten.

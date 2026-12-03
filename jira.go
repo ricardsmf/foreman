@@ -54,6 +54,8 @@ type Jira struct {
 	mu  sync.Mutex
 	mcp *Mcp
 	log func(string)
+	// noSignIn makes a call fail rather than open the browser sign-in.
+	noSignIn bool
 }
 
 func (j *Jira) conn(ctx context.Context) (*Mcp, error) {
@@ -63,7 +65,7 @@ func (j *Jira) conn(ctx context.Context) (*Mcp, error) {
 		// Connecting may run the browser sign-in, which outlasts a single call's timeout.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 6*time.Minute)
 		defer cancel()
-		m, err := connect(ctx, j.log)
+		m, err := connect(ctx, j.log, j.noSignIn)
 		if err != nil {
 			return nil, err
 		}

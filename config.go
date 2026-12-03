@@ -36,6 +36,8 @@ type config struct {
 	IgnoreChecks *[]string `json:"ignoreChecks"`
 	// Watchers replaces the default list; an empty one turns them off.
 	Watchers *[]Watcher `json:"watchers"`
+	// PlannotatorBoard turns on foreman watch's sync of my tickets to Plannotator's Board.
+	PlannotatorBoard *PlannotatorBoard `json:"plannotatorBoard"`
 }
 
 // loadConfig applies the config file, if there is one, over the defaults.
@@ -93,11 +95,16 @@ func loadConfig() error {
 			if w.Batch < 0 {
 				return fmt.Errorf("%s: watcher %s: batch is how many PRs a pass takes, so not %d", tilde(configFile), w.Name, w.Batch)
 			}
-			if rest, ok := strings.CutPrefix(w.Dir, "~/"); ok {
-				w.Dir = filepath.Join(home, rest)
-			}
+			w.Dir = expandHome(w.Dir)
 			watchers = append(watchers, w)
 		}
+	}
+	if b := c.PlannotatorBoard; b != nil {
+		if b.Dir == "" {
+			return fmt.Errorf("%s: plannotatorBoard needs the dir of the Plannotator project its cards go in", tilde(configFile))
+		}
+		b.Dir = expandHome(b.Dir)
+		plannotatorBoard = b
 	}
 	site = strings.TrimRight(site, "/")
 	return nil

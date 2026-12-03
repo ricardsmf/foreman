@@ -76,10 +76,12 @@ func shellQuote(s string) string {
 
 // A watchLoop is what foreman watch remembers between polls, so it says each thing once.
 type watchLoop struct {
-	note    func(text string, c color.Color)
-	lastErr map[string]string // each watcher's last failure, and the last one starting them
-	rexDown string            // why Rex didn't answer, while it doesn't
-	alerted map[string]string // what each watcher and dispatched agent waited on when it last told me
+	note     func(text string, c color.Color)
+	lastErr  map[string]string // each watcher's last failure, and the last one starting them
+	rexDown  string            // why Rex didn't answer, while it doesn't
+	alerted  map[string]string // what each watcher and dispatched agent waited on when it last told me
+	jira     *Jira             // for the Board's sync, which runs while plannotatorBoard is set
+	boardErr string            // the Board sync's last failure
 }
 
 // holdWatchLock takes the lock a foreman watch holds for its life, and fails when another holds
@@ -116,10 +118,10 @@ func watchRuns() bool {
 }
 
 // runWatch is `foreman watch`, which launchd keeps running from login. It prints each start, wake
-// and failure with its time, and returns only when the config names no watcher or another foreman
-// watch runs.
+// and failure with its time, and returns only when the config names neither a watcher nor a
+// Plannotator Board, or another foreman watch runs.
 func runWatch(out io.Writer) error {
-	if len(watchers) == 0 {
+	if len(watchers) == 0 && plannotatorBoard == nil {
 		return nil
 	}
 	release, err := holdWatchLock()
@@ -131,6 +133,8 @@ func runWatch(out io.Writer) error {
 		note:    func(text string, _ color.Color) { fmt.Fprintln(out, time.Now().Format("2006-01-02 15:04:05"), text) },
 		lastErr: map[string]string{}, alerted: map[string]string{},
 	}
+	l.jira = &Jira{log: func(text string) { l.note(text, cSubtext) }, noSignIn: true}
+	defer l.jira.close()
 	for {
 		time.Sleep(l.tick())
 	}
@@ -176,7 +180,28 @@ func (l *watchLoop) tick() time.Duration {
 		l.alert(key, s)
 	}
 	wakeWatchers(sessions, recorded, l.note, l.lastErr)
+	l.syncBoard()
 	return watchPoll
+}
+
+// syncBoard puts my tickets' cards on Plannotator's Board in line with Jira, noting each change, and
+// a failure once until it changes.
+func (l *watchLoop) syncBoard() {
+	if plannotatorBoard == nil || l.jira == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), jiraTimeout)
+	defer cancel()
+	did, err := syncBoard(ctx, l.jira, *plannotatorBoard)
+	for _, line := range did {
+		l.note("Board: "+line, cSubtext)
+	}
+	if e := errText(err); e != l.boardErr {
+		l.boardErr = e
+		if e != "" {
+			l.note("Board: "+e, cRed)
+		}
+	}
 }
 
 func errText(err error) string {
