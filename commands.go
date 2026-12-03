@@ -28,18 +28,9 @@ const commandsUsage = `usage: foreman agents [--json] [--prs]   every dispatched
        foreman report KEY                the agent's report and its evidence files
        foreman screen [--lines N] KEY     the end of the agent's pane (0: all of it), then its seen token
        foreman reply [--now] [--seen TOKEN] KEY TEXT|-
-                                          type TEXT into the agent's pane and press enter (options before KEY);
-                                          to an agent waiting in foreman ask, TEXT is the answer.
+                                          type TEXT into the agent's pane and press enter (options before KEY).
                                           --seen TOKEN: refuse unless the pane still shows what screen or
                                           agents --json printed TOKEN for; answer what you read with it
-       foreman ask [--timeout D] [--option CHOICE]… [--recommend CHOICE] [--proceed] TEXT|-
-                                          from an agent: put a question to me in the queue and print the answer.
-                                          --option, once per choice (at most 9), and --recommend, the one
-                                          you would take, let me answer with a key. --proceed, with
-                                          --recommend: return at once and go on with it; I confirm it
-                                          or send another answer as a message
-       foreman answer KEY TEXT|-          answer the question KEY asked: read by its foreman ask while that
-                                          waits, else typed into its pane as a message
        foreman oracle [--stays-green] NAME red|green [NOTE]
                                           from an agent: record the result of running the oracle NAME, which
                                           my queue counts (3/5 green). --stays-green: nothing can make it
@@ -49,7 +40,8 @@ const commandsUsage = `usage: foreman agents [--json] [--prs]   every dispatched
                                           0 done (idle, done, closed): the report's first line
                                           2 blocked (blocked, error): what its pane asks, and the seen
                                             token reply --seen takes, as screen prints it
-                                          3 asked: its question in foreman ask; the first line is KEY asked
+                                          3 asked: its question in Plannotator's Inbox and the thread's
+                                            URL, where I answer it; the first line is KEY asked
                                           4 timeout: still working after D, on stderr
                                           1 wait failed, as for an unknown KEY
        foreman cleanup [--dry-run] [KEY…] remove finished worktrees, as ^x on the board
@@ -89,14 +81,8 @@ type agentInfo struct {
 	Videos      int         `json:"videos,omitempty"`
 	// Seen is the token reply --seen takes, for what the pane shows now.
 	Seen string `json:"seen,omitempty"`
-	// Question is the one the agent asked in foreman ask and I haven't answered. Left says nothing
-	// waits on it any more: the answer goes to the agent as a message.
-	Question *Question `json:"question,omitempty"`
-	Left     bool      `json:"left,omitempty"`
 	// Inbox are the questions it has open in Plannotator's Inbox, each with the page that answers it.
 	Inbox []inboxAsk `json:"inbox,omitempty"`
-	// Decisions are the questions the agent went on without, taking what it recommended.
-	Decisions []Question `json:"decisions,omitempty"`
 	// Oracles are the checks it recorded with foreman oracle: each one's last result, and whether
 	// it was ever red.
 	Oracles []Oracle `json:"oracles,omitempty"`
@@ -128,8 +114,7 @@ func agentInfoOf(it queueItem, s State) agentInfo {
 	a := agentInfo{
 		Key: it.Key, Kind: kindName(it), Group: groupNames[it.Group], State: cmp.Or(it.Agent, "closed"),
 		Title: it.Title, Session: it.Session, Pane: it.Block, WaitsFor: it.Waits, Dir: it.Dir, Report: it.Report,
-		Screenshots: it.Shots, Videos: it.Videos, Question: it.Question, Left: it.Left, Decisions: it.Decisions,
-		Oracles: it.Oracles, Inbox: it.Inbox,
+		Screenshots: it.Shots, Videos: it.Videos, Oracles: it.Oracles, Inbox: it.Inbox,
 	}
 	if it.Kind == prItem {
 		a.State, a.Session, a.Pane, a.URL, a.Status, a.WaitsFor = "", "", "", it.Pr.URL, it.Pr.Status, it.Wait
@@ -224,10 +209,6 @@ func writeAgents(out io.Writer, infos []agentInfo) error {
 		switch {
 		case a.Kind == "pr":
 			state = a.Status
-		case a.Question != nil && a.Left:
-			state = "left a question"
-		case a.Question != nil:
-			state = "asks you"
 		case len(a.Inbox) > 0 && a.Group == groupNames[needsYou] && a.State != "blocked" && a.State != "error":
 			state = "asks in the Inbox"
 		}
@@ -407,18 +388,6 @@ func runReply(argv []string, stdin io.Reader, out io.Writer) error {
 		return err
 	}
 	by := role()
-	// An agent waiting in foreman ask gets the reply as its answer, not as typing.
-	if asking(it) {
-		// What the caller read on the pane isn't what this answers.
-		if *seen != "" {
-			return fmt.Errorf("not sent: %s now waits in foreman ask on %q; answer that with foreman answer %s", it.Key, it.Question.Text, it.Key)
-		}
-		if err := answerQuestion(it.Key, text, by); err != nil {
-			return err
-		}
-		fmt.Fprintln(out, "✓ Answered "+it.Key)
-		return nil
-	}
 	if err := replyAllowed(it, *now, by); err != nil {
 		return err
 	}
@@ -463,6 +432,7 @@ func runWait(argv []string, out io.Writer) error {
 	}
 	key := args[0]
 	look := func() (queueItem, error) {
+		setInbox(readInbox())
 		_, it, err := lookup(key)
 		return it, err
 	}
@@ -492,21 +462,19 @@ type exitError struct {
 
 func (e exitError) Error() string { return e.msg }
 
-// asking is whether the agent waits in foreman ask. A question nothing waits on any more, its
-// session closed or its foreman ask gone, doesn't count.
-func asking(it queueItem) bool { return it.Question != nil && !it.Left }
+// asking is whether the agent asks me in Plannotator's Inbox: one that ended its turn on the
+// question, or went on while it waits on me under needs you.
+func asking(it queueItem) bool {
+	_, ok := it.asksInbox()
+	return ok || (len(it.Inbox) > 0 && it.Agent != "working")
+}
 
 // writeStopped prints the agent's key and state, the line wait has always printed, then why it
-// stopped, and returns wait's exit code for that. An agent that asks shows as working to Rex, so
-// its first line says asked instead.
+// stopped, and returns wait's exit code for that. A prompt in its pane comes before a question in
+// the Inbox; an agent that asks there shows as done or working to Rex, so its first line says asked
+// instead.
 func writeStopped(out io.Writer, it queueItem, capture func(queueItem) (string, error)) int {
 	switch {
-	case asking(it):
-		q := it.Question
-		fmt.Fprintf(out, "%s asked\n", it.Key)
-		fmt.Fprintln(out, "asked: "+strings.ReplaceAll(strings.TrimSpace(q.Text), "\n", "\n  "))
-		fmt.Fprintf(out, "it waits on me in the queue; foreman answer %s TEXT passes my answer on\n", it.Key)
-		return waitAsked
 	case it.Agent == "blocked" || it.Agent == "error":
 		fmt.Fprintf(out, "%s %s\n", it.Key, it.Agent)
 		screen, err := capture(it)
@@ -524,6 +492,16 @@ func writeStopped(out io.Writer, it queueItem, capture func(queueItem) (string, 
 		}
 		fmt.Fprintln(out, seenHint(it, screen))
 		return waitBlocked
+	case asking(it):
+		a := it.Inbox[0]
+		fmt.Fprintf(out, "%s asked\n", it.Key)
+		fmt.Fprintln(out, "asked: "+strings.ReplaceAll(strings.TrimSpace(a.Prompt), "\n", "\n  "))
+		more := ""
+		if open := a.Open - 1; open > 0 {
+			more = ", with " + plural(open, "more question")
+		}
+		fmt.Fprintf(out, "it waits on me in Plannotator's Inbox%s: %s\n", more, a.URL)
+		return waitAsked
 	}
 	fmt.Fprintf(out, "%s %s\n", it.Key, cmp.Or(it.Agent, "closed"))
 	if line := reportLine(it.Report); line != "" {
@@ -610,7 +588,7 @@ const (
 	waitSettle = 10 * time.Second
 )
 
-// waitIdle polls look until the agent stops working: it asks in foreman ask, is blocked, fails,
+// waitIdle polls look until the agent stops working: it asks in the Inbox, is blocked, fails,
 // finishes or its session closes. An agent not working at the start gets settle to begin; one
 // that asks returns at once.
 func waitIdle(look func() (queueItem, error), timeout, settle, poll time.Duration, sleep func(time.Duration)) (queueItem, error) {

@@ -25,7 +25,7 @@ var orchestratorGuide = strings.ReplaceAll(`# Foreman orchestrator
 
 I talk to you to get work done across my repos. A change to a repo's code goes to an agent through §foreman dispatch§, which gives it a worktree, a report and a row in my queue. Here you brief the agents, bring their finished work together, and answer what I ask about code, reports and tickets.
 
-My queue, in the foreman pane, shows me every agent, its report, and what it waits on, and I answer agents there. Tell me what it can't show: what several reports add up to, where they overlap, what to do next.
+My queue, in the foreman pane, shows me every agent, its report, and what it waits on, and I answer agents there or in Plannotator's Inbox. Tell me what it can't show: what several reports add up to, where they overlap, what to do next.
 
 §foreman --help§ lists every command with its options: read it before your first foreman command in a conversation. Run each foreman command on its own, unpiped and unchained: that form runs without my approval. Your Rex session is named §`+orchestratorName+`§; keep that name.
 
@@ -43,11 +43,10 @@ The agent starts from your text alone, plus the ticket or PR when there is one. 
 §foreman wait KEY§ holds your turn until the agent stops and prints why: use it when I ask you to wait, one call per agent.
 
 - **Done**: summarise §foreman report KEY§, outcome first, then what's left open. For several, add where they touch the same files or depend on each other's choices.
-- **Blocked or asked**: the agent waits on me, and I answer on its row in the queue. Tell me in a line which agent and what it wants, with what the command would change when its text doesn't say, then wait on it again.
-- **Went on without me**: when an agent is done, read its entry in §foreman agents --json§. Its §decisions§ are questions it answered for itself: tell me each one with the §recommended§ answer it went on with. I confirm it in the queue, or give you another answer to pass on with §foreman answer KEY§.
-- **Oracles**: that entry's §oracles§ are the checks the agent recorded, each with its last §result§. When the agent is done, tell me how many are green, and name each that is §red§ and each that is green with neither §wasRed§ nor §staysGreen§: it was never seen failing, so it may check nothing.
-- **Left a question**: a §question§ marked §left§ in that entry is one the agent stopped waiting on. Tell me the question. §foreman answer KEY§ types my answer into its pane while its §state§ isn't §closed§; a closed agent is mine to resume, with §f§ on its row.
-- What I tell you to pass on goes with §foreman answer KEY§ to an agent that asked, with §foreman reply KEY§ to any other. Write it to stand alone: my words, with what "yes" or "the second option" refers to spelled out.
+- **Blocked**: the agent waits on a prompt in its pane, and I answer on its row in the queue. Tell me in a line which agent and what it wants, with what the command would change when its text doesn't say, then wait on it again.
+- **Asked**: the agent asks me in Plannotator's Inbox, and waits on me there; my answer there reaches it. Tell me in a line which agent and what it asks, with the link to its thread that §foreman wait§ printed (or the §url§ under §inbox§ in its entry in §foreman agents --json§), then wait on it again.
+- **Oracles**: the §oracles§ in its entry in §foreman agents --json§ are the checks the agent recorded, each with its last §result§. When the agent is done, tell me how many are green, and name each that is §red§ and each that is green with neither §wasRed§ nor §staysGreen§: it was never seen failing, so it may check nothing.
+- What I tell you to pass on to an agent that didn't ask goes with §foreman reply KEY§. Write it to stand alone: my words, with what "yes" or "the second option" refers to spelled out.
 - A reply to something you read on an agent's pane passes the token §foreman screen§ or §foreman wait§ printed under it: §foreman reply --seen TOKEN KEY "…"§. foreman refuses it when the pane has changed since; then read the pane again and check with me whether the answer still fits.
 
 ## Bringing work together
@@ -58,9 +57,8 @@ Agents commit on their branch and stop there. Merging, pushing, opening a PR and
 - §foreman cleanup§ runs with §--dry-run§ unless I ask for the removal.
 `, "§", "`")
 
-// orchestratorTools run without a permission prompt: they read, pass my answer to an agent that
-// waits in foreman ask, message an agent (foreman refuses to type into a blocked one), or clean
-// up, which never forces. dispatch stays off the list.
+// orchestratorTools run without a permission prompt: they read, message an agent (foreman refuses
+// to type into a blocked one), or clean up, which never forces. dispatch stays off the list.
 var orchestratorTools = []string{
 	"Bash(foreman --help)",
 	"Bash(foreman agents:*)",
@@ -68,7 +66,6 @@ var orchestratorTools = []string{
 	"Bash(foreman report:*)",
 	"Bash(foreman screen:*)",
 	"Bash(foreman wait:*)",
-	"Bash(foreman answer:*)",
 	"Bash(foreman reply:*)",
 	"Bash(foreman cleanup:*)",
 }

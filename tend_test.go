@@ -205,6 +205,37 @@ func TestTickAlertsOfDispatchedAgents(t *testing.T) {
 	}
 }
 
+// Each question a dispatched agent has open in the Inbox is told once, and a new one in its thread
+// again; a click shows the agent's session.
+func TestTickTellsOfInboxQuestions(t *testing.T) {
+	f := useFakeRex(t)
+	tempHome(t)
+	l, _, _ := testLoop(t)
+	var told, shown []string
+	notify = func(_, text, session string) error {
+		told, shown = append(told, text), append(shown, session)
+		return nil
+	}
+	task := filepath.Join(home, "tasks", "task-1")
+	putLines(t, filepath.Join(claudeProjectDir(task), "s-one.jsonl"), "{}")
+	if _, err := updateState(func(s *State) { s.Dispatched["task:1"] = Dispatched{Dir: task, Session: "s1"} }); err != nil {
+		t.Fatal(err)
+	}
+	f.open = []rexSession{{ID: "s1", Label: "task-1", State: "done"}}
+	useInbox(t, inboxThreads)
+	l.tick()
+	l.tick()
+	want := []string{"task:1 asks in the Inbox: Should the queue row show this question?"}
+	if !slices.Equal(told, want) || !slices.Equal(shown, []string{"s1"}) {
+		t.Fatalf("told %q, showing %q; want %q, showing s1", told, shown, want)
+	}
+	useInbox(t, strings.NewReplacer("2026-12-03T12:15:57.775Z", "2026-12-03T13:00:00.000Z", "Should the queue row show this question?", "And this one?").Replace(inboxThreads))
+	l.tick()
+	if want = append(want, "task:1 asks in the Inbox: And this one?"); !slices.Equal(told, want) {
+		t.Errorf("a new question in the thread: told %q", told)
+	}
+}
+
 // A wake moves the watcher's checkout to the tip of origin/develop before its pass, fetching
 // first; a checkout on a branch stays where it is, and one that can't move holds the pass back.
 func TestWakeMovesCheckoutForward(t *testing.T) {

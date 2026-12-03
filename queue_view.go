@@ -81,7 +81,7 @@ func (q *queueModel) detailLines(it queueItem) []string {
 	// Under a prompt or a question, which the detail starts with, else over the rest.
 	switch {
 	case len(it.Ports) == 0:
-	case it.Agent == "blocked" || it.Question != nil || len(it.Inbox) > 0:
+	case it.Agent == "blocked" || len(it.Inbox) > 0:
 		lines = append(slices.Clone(lines), "", portsLine(it.Ports))
 	default:
 		lines = append([]string{portsLine(it.Ports), ""}, lines...)
@@ -150,16 +150,6 @@ func itemLabel(it queueItem) (string, string) {
 		if it.Agent == "" {
 			what = "not running, enter starts it"
 		}
-	}
-	switch {
-	case it.Question != nil && it.Left && it.Agent == "":
-		return fg(cRed, "●"), fg(cRed, "left a question") + fg(cOverlay, " (closed)")
-	case it.Question != nil && it.Left:
-		return fg(cRed, "●"), fg(cRed, "left a question")
-	case it.Question != nil:
-		return fg(cRed, "●"), fg(cRed, "asks you")
-	case len(it.Decisions) > 0 && it.Group == toReview:
-		return fg(cGreen, "✓"), fg(cGreen, fmt.Sprintf("went on, %d to confirm", len(it.Decisions)))
 	}
 	if _, ok := it.asksInbox(); ok {
 		return fg(cRed, "●"), fg(cRed, "asks in the Inbox")
@@ -266,11 +256,7 @@ func (q *queueModel) doc(it queueItem) doc {
 func (q *queueModel) render(width, h int) []string {
 	var box []string
 	if f := q.feedback; f != nil {
-		verb := "Reply to "
-		if f.answer {
-			verb = "Answer "
-		}
-		box = append(box, fg(cSurface, strings.Repeat("─", width)), " "+bold(verb+f.key))
+		box = append(box, fg(cSurface, strings.Repeat("─", width)), " "+bold("Reply to "+f.key))
 		for _, l := range wrap(cursorText(f.text, f.back), width-4) {
 			box = append(box, "   "+l)
 		}
@@ -358,9 +344,6 @@ func (q *queueModel) card(it queueItem, sel bool, width int) []string {
 	cw := paneText(width)
 	mark, what := itemLabel(it)
 	when := it.When
-	if asked, _, ok := it.pendingQuestion(); ok && when.IsZero() {
-		when = asked.At
-	}
 	if ask, ok := it.asksInbox(); ok && when.IsZero() {
 		when = ask.Since
 	}
@@ -382,16 +365,9 @@ func (q *queueModel) card(it queueItem, sel bool, width int) []string {
 	return append(out, bar+paint(bg, "", width-1))
 }
 
-// cardBody is what a card says under its title: the question and its choices, what the pane
+// cardBody is what a card says under its title: the question it asks in the Inbox, what the pane
 // asks, or the report's headline and a line of its facts.
 func (q *queueModel) cardBody(it queueItem, width int) []string {
-	if asked, decision, ok := it.pendingQuestion(); ok {
-		out := wrapN(asked.Text, width, 6)
-		if rows := choiceRows(asked, decision, width, 2); len(rows) > 0 {
-			out = append(append(out, ""), rows...)
-		}
-		return out
-	}
 	if it.Kind == prItem {
 		return factsLine(prFacts(it), width)
 	}
@@ -433,7 +409,7 @@ func (q *queueModel) cardBody(it queueItem, width int) []string {
 // workingRow is an agent at work: its title, and under it what it says it is doing.
 func (q *queueModel) workingRow(it queueItem, sel bool, width int) []string {
 	mark, what := itemLabel(it)
-	if it.Question == nil && it.Doing != "" {
+	if it.Doing != "" {
 		what = fg(cYellow, it.Doing)
 	}
 	second := fg(cOverlay, shortKey(it)+" · ") + what
@@ -559,24 +535,11 @@ func (q *queueModel) keys() string {
 
 // rowKeys are the keys of the row under the cursor, the likeliest first.
 func (q *queueModel) rowKeys(it queueItem) []string {
-	asked, decision, asks := it.pendingQuestion()
 	_, inbox := it.asksInbox()
-	pick := ""
-	if n := len(asked.Options); n > 0 {
-		pick = fmt.Sprintf("1–%d choose", n)
-	}
 	var keys []string
 	switch {
 	case it.Fold > 0:
 		return []string{"enter list them", "space read", "^l board"}
-	case asks && decision:
-		keys = nonEmpty("a confirm", pick, "x confirm all", "f another answer", "space read")
-	case asks:
-		recommended := ""
-		if asked.Recommended != "" {
-			recommended = "a take the recommended"
-		}
-		keys = nonEmpty(pick, recommended, "f write an answer", "space read", "enter go to it")
 	case inbox && it.Agent == "":
 		keys = []string{"i open its Inbox thread", "space read", "enter resume", "x reviewed"}
 	case inbox:

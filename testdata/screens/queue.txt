@@ -1,23 +1,22 @@
- Your move                                                                                        1
+ Your move                                                                                        2
     1-9 bold
     98-98 fg=#8087a2
 
 ▌
     0-0 fg=ansi5
     1-99 bg=#363a4f
-▌  ✓ FLD-2 done (closed)                                                                    now
+▌  ● FLD-3 asks in the Inbox                                                                now
     0-0 fg=ansi5
     1-2 bg=#363a4f
-    3-3 fg=ansi2 bg=#363a4f
+    3-3 fg=ansi1 bg=#363a4f
     4-4 bg=#363a4f
     5-9 bg=#363a4f bold
     10-10 bg=#363a4f
-    11-14 fg=ansi2 bg=#363a4f
-    15-23 fg=#8087a2 bg=#363a4f
-    24-91 bg=#363a4f
+    11-27 fg=ansi1 bg=#363a4f
+    28-91 bg=#363a4f
     92-94 fg=#8087a2 bg=#363a4f
     95-99 bg=#363a4f
-▌  FLD-2
+▌  Three
     0-0 fg=ansi5
     1-2 bg=#363a4f
     3-7 fg=#a5adcb bg=#363a4f
@@ -25,29 +24,50 @@
 ▌
     0-0 fg=ansi5
     1-99 bg=#363a4f
-▌  The log outlives cleanup, in events.jsonl.
+▌  Which store: Redis or Postgres?
     0-0 fg=ansi5
     1-99 bg=#363a4f
 ▌
     0-0 fg=ansi5
     1-99 bg=#363a4f
-▌  2 left open
+▌  i opens its thread
     0-0 fg=ansi5
     1-2 bg=#363a4f
-    3-13 fg=ansi3 bg=#363a4f
-    14-99 bg=#363a4f
+    3-20 fg=#8087a2 bg=#363a4f
+    21-99 bg=#363a4f
 ▌
     0-0 fg=ansi5
     1-99 bg=#363a4f
 
- Agents at work
-    1-14 fg=#a5adcb
- ● Three
-    1-1 fg=ansi3
-    3-7 fg=#a5adcb
-   FLD-3 · Running the tests
-    3-10 fg=#8087a2
-    11-27 fg=ansi3
+
+    1-99 bg=#2b2e42
+   ✓ FLD-2 done (closed)                                                                    now
+    1-2 bg=#2b2e42
+    3-3 fg=ansi2 bg=#2b2e42
+    4-4 bg=#2b2e42
+    5-9 bg=#2b2e42 bold
+    10-10 bg=#2b2e42
+    11-14 fg=ansi2 bg=#2b2e42
+    15-23 fg=#8087a2 bg=#2b2e42
+    24-91 bg=#2b2e42
+    92-94 fg=#8087a2 bg=#2b2e42
+    95-99 bg=#2b2e42
+   FLD-2
+    1-2 bg=#2b2e42
+    3-7 fg=#a5adcb bg=#2b2e42
+    8-99 bg=#2b2e42
+
+    1-99 bg=#2b2e42
+   The log outlives cleanup, in events.jsonl.
+    1-99 bg=#2b2e42
+
+    1-99 bg=#2b2e42
+   2 left open
+    1-2 bg=#2b2e42
+    3-13 fg=ansi3 bg=#2b2e42
+    14-99 bg=#2b2e42
+
+    1-99 bg=#2b2e42
 
 
 
@@ -67,22 +87,17 @@
 
 
 
-
-
-
-
-
- space read   x reviewed   d diff   r review it   enter go to it   ? keys
-    1-5 fg=#a5adcb
-    7-10 fg=#8087a2
-    14-14 fg=#a5adcb
-    16-23 fg=#8087a2
-    27-27 fg=#a5adcb
-    29-32 fg=#8087a2
-    36-36 fg=#a5adcb
-    38-46 fg=#8087a2
-    50-54 fg=#a5adcb
-    56-63 fg=#8087a2
+ i open its Inbox thread   space read   enter go to it   f reply   x reviewed   ? keys
+    1-1 fg=#a5adcb
+    3-23 fg=#8087a2
+    27-31 fg=#a5adcb
+    33-36 fg=#8087a2
+    40-44 fg=#a5adcb
+    46-53 fg=#8087a2
+    57-57 fg=#a5adcb
+    59-63 fg=#8087a2
     67-67 fg=#a5adcb
-    69-72 fg=#8087a2
+    69-76 fg=#8087a2
+    80-80 fg=#a5adcb
+    82-85 fg=#8087a2
 

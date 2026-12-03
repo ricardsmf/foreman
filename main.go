@@ -748,7 +748,7 @@ const usage = `usage: foreman [PROJECT | JQL]   the board of tickets and PRs bes
        foreman watch      start the watchers and wake them, sync the Plannotator Board, for launchd
        foreman dispatch   start an agent on a task, a ticket or a PR
        foreman orchestrator [--new]   Claude Code that hands work to agents (^g on the board)
-       foreman agents | repos | report | screen | reply | wait | cleanup | ask | answer
+       foreman agents | repos | report | screen | reply | wait | cleanup
                           read and steer the agents from scripts
        foreman today | stats   what is in progress, up next and done; what the agents used
        foreman --logout   forget the Atlassian sign-in`
@@ -818,10 +818,6 @@ func run() error {
 			return runWait(rest, os.Stdout)
 		case "cleanup":
 			return runCleanup(rest, os.Stdout)
-		case "ask":
-			return runAsk(rest, os.Stdin, os.Stdout)
-		case "answer":
-			return runAnswer(rest, os.Stdin, os.Stdout)
 		case "oracle":
 			return runOracle(rest, os.Stdout)
 		case "today":

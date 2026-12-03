@@ -45,9 +45,9 @@ func TestGlanceOfTheQueue(t *testing.T) {
 	}
 
 	// A glance whose foreman is gone is none.
-	old := askRuns
-	askRuns = func(int) bool { return false }
-	t.Cleanup(func() { askRuns = old })
+	old := pidRuns
+	pidRuns = func(int) bool { return false }
+	t.Cleanup(func() { pidRuns = old })
 	if readGlance() != nil {
 		t.Error("read the glance of a foreman that no longer runs")
 	}

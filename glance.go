@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -108,10 +110,36 @@ func readGlance() *glance {
 		return nil
 	}
 	var g glance
-	if json.Unmarshal(b, &g) != nil || g.Pid == 0 || !askRuns(g.Pid) {
+	if json.Unmarshal(b, &g) != nil || g.Pid == 0 || !pidRuns(g.Pid) {
 		return nil
 	}
 	return &g
+}
+
+// pidRuns is whether the process with that pid still runs.
+var pidRuns = func(pid int) bool {
+	err := syscall.Kill(pid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
+}
+
+// askerKey is the dispatch whose agent runs in the pane block, which Rex names in REX_BLOCK, else
+// the one whose directory holds cwd. By the pane first: a ticket's agent and the one fixing its PR
+// may share a worktree.
+func askerKey(s State, block, cwd string) (string, error) {
+	if block != "" {
+		for key, d := range s.Dispatched {
+			if d.Session != "" && s.Panes[d.Session] == block {
+				return key, nil
+			}
+		}
+	}
+	cwd = filepath.Clean(cwd)
+	for key, d := range s.Dispatched {
+		if cwd == d.Dir || strings.HasPrefix(cwd, d.Dir+string(filepath.Separator)) {
+			return key, nil
+		}
+	}
+	return "", errors.New("not a dispatched agent's session or worktree; pass --key")
 }
 
 // statusLine is the line: the dispatch, the PR on its branch with what that waits on, and how

@@ -8,6 +8,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -37,6 +38,21 @@ type logEntry struct {
 // byForeman is foreman itself, noting what it saw: a report, a PR, a ticket, a worktree gone.
 const byForeman = "foreman"
 
+const (
+	byAgent        = "agent"
+	byOrchestrator = "orchestrator"
+	byMe           = "me"
+	// roleEnv tells foreman, in the orchestrator's commands, who is acting.
+	roleEnv = "FOREMAN_ROLE"
+)
+
+func role() string {
+	if os.Getenv(roleEnv) == byOrchestrator {
+		return byOrchestrator
+	}
+	return byMe
+}
+
 // The kinds of the events that aren't questions and what answers them.
 const (
 	kindDispatched      = "dispatched"
@@ -46,7 +62,8 @@ const (
 	kindCleanedUp       = "cleaned-up"
 )
 
-// questionKinds are the entries the queue's Questions section lists.
+// questionKinds are the entries the queue's Questions section lists. question, decision, answer,
+// confirm, aside and expired are foreman ask's, which agents no longer have: its entries still show.
 var questionKinds = []string{"question", "decision", "answer", "confirm", "aside", "reply", "expired", "review"}
 
 // endedKinds name the event for each of finished's reasons.
@@ -57,8 +74,8 @@ func eventsFile() string { return filepath.Join(filepath.Dir(stateFile), "events
 // newDispatchID names a dispatch by when it started, to the millisecond.
 func newDispatchID() string { return time.Now().UTC().Format("20060102T150405.000Z") }
 
-// withEvents runs fn on the event log opened for appending, holding an exclusive lock on it: foreman
-// ask, the queue and foreman watch are separate processes that append at once.
+// withEvents runs fn on the event log opened for appending, holding an exclusive lock on it: foreman's
+// commands, the queue and foreman watch are separate processes that append at once.
 func withEvents(fn func(f *os.File) error) error {
 	if err := os.MkdirAll(filepath.Dir(eventsFile()), 0o755); err != nil {
 		return err
@@ -319,4 +336,21 @@ func noteOwnPrsEnded(gone map[string]Dispatched) {
 			_ = writeEvents(*event)
 		}
 	}
+}
+
+// logLines renders the log for the queue's detail pane.
+func logLines(entries []logEntry) []string {
+	if len(entries) == 0 {
+		return nil
+	}
+	verbs := map[string]string{"question": "asks", "decision": "asks, and goes on", "answer": "answers", "confirm": "confirms", "reply": "sends", "expired": "gave up", "aside": "sets the question aside", "review": "sends"}
+	out := []string{"## Questions", ""}
+	for _, e := range entries {
+		line := fmt.Sprintf("- %s **%s %s**", e.At.Local().Format("15:04"), e.By, verbs[e.Kind])
+		if e.Text != "" {
+			line += ": " + strings.Join(strings.Fields(e.Text), " ")
+		}
+		out = append(out, line)
+	}
+	return out
 }

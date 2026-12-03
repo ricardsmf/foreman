@@ -611,7 +611,7 @@ func dispatchNoRepoTask(d TaskDispatch, task, title, skill string, progress func
 	if err := resetEvidence(key); err != nil {
 		return "", err
 	}
-	prompt := noRepoTaskPrompt(key, title, task, cwd, skill)
+	prompt := noRepoTaskPrompt(key, title, task, d.Agent, cwd, skill)
 	session, name, err := start(d.Agent, key, prompt, cwd, sessionLabel(key, title), progress)
 	if err != nil {
 		return "", err
@@ -622,7 +622,7 @@ func dispatchNoRepoTask(d TaskDispatch, task, title, skill string, progress func
 
 // noRepoTaskPrompt is what the agent on a task with no repo starts with: most are questions, so
 // the report is where the work lands, and there is no branch to commit on.
-func noRepoTaskPrompt(key, title, task, cwd, skill string) string {
+func noRepoTaskPrompt(key, title, task, agent, cwd, skill string) string {
 	lines := []string{
 		fmt.Sprintf("# %s: %q", key, title),
 		"",
@@ -642,7 +642,7 @@ func noRepoTaskPrompt(key, title, task, cwd, skill string) string {
 		"2. **Do the task**, and only it: find the answer from the sources that hold it (files on this machine, the tools you have, the web), and say where a fact came from. Change nothing outside the working directory unless the task asks for it.",
 		"3. **Report**: write the report below, then finish with the same summary in your final message.",
 	)
-	lines = append(lines, askSection()...)
+	lines = append(lines, askSection(agent)...)
 	dir := evidenceDir(key)
 	return strings.Join(append(lines,
 		"",
@@ -687,7 +687,7 @@ func taskPrompt(key, title, task, agent, cwd, branch string, worktree bool, skil
 		"7. **Report**: write the report below (for a change, with the oracle's result before and after), then finish with the same summary in your final message.",
 	)
 	lines = append(lines, oracleSection()...)
-	lines = append(lines, askSection()...)
+	lines = append(lines, askSection(agent)...)
 	lines = append(lines, reportSection(key, true)...)
 	return strings.Join(lines, "\n")
 }
@@ -767,7 +767,7 @@ func ticketPrompt(d Dispatch, cwd, branch, ticket, skill string) string {
 		"7. **Report**: write the report below, with each oracle's result before and after the change, then finish with the same summary in your final message.",
 	)
 	lines = append(lines, oracleSection()...)
-	lines = append(lines, askSection()...)
+	lines = append(lines, askSection(d.Agent)...)
 	lines = append(lines, reportSection(issue.Key, true)...)
 	return strings.Join(lines, "\n")
 }
@@ -1004,7 +1004,7 @@ func fixPrompt(d PrDispatch, v PrView, discussion, ticketKey, ticket, cwd string
 		"",
 		"Leave pushing and answering the reviewers to me: do not push, reply to or resolve comments, or change the PR or the Jira ticket.",
 	)
-	lines = append(lines, askSection()...)
+	lines = append(lines, askSection(d.Agent)...)
 	lines = append(lines, reportSection(fixKey(pr.Key), true)...)
 	return strings.Join(lines, "\n")
 }
@@ -1039,24 +1039,31 @@ func agentArgs(agent string) []string {
 	case "Claude (yolo)":
 		cmd = append(cmd, "--dangerously-skip-permissions")
 	}
-	// foreman ask and foreman oracle without a permission prompt: a prompt would park the
-	// question, or a result, on me.
-	cmd = append(cmd, "--allowedTools", "Bash(foreman ask:*)", "Bash(foreman oracle:*)")
+	// The Inbox and foreman oracle without a permission prompt: a prompt would park the question,
+	// or a result, on me.
+	cmd = append(cmd, "--allowedTools", "mcp__plannotator__plannotator_inbox", "Bash(foreman oracle:*)")
 	// The report and evidence go outside the working directory.
 	return append(cmd, "--add-dir", evidenceRoot)
 }
 
-// askSection tells an implementing agent to put its questions through foreman ask, which waits for
-// my answer.
-func askSection() []string {
+// askSection tells an implementing agent how to ask me: a Claude agent in Plannotator's Inbox,
+// whose answer starts its next turn; pi, which has no Inbox tool, in its report.
+func askSection(agent string) []string {
+	if agent == agentPi {
+		return []string{
+			"",
+			"## Asking",
+			"",
+			"When you need an answer from me to go on, put the question in your report, with the choices you see and the one you would take, and stop to ask me. My answer comes as a message.",
+		}
+	}
 	return []string{
 		"",
 		"## Asking",
 		"",
-		"When you need an answer from me to go on, run `foreman ask \"<question>\"`, giving the command a 10-minute timeout. The question shows in my queue; the command prints my answer and you carry on.",
-		"Name the choices you see with `--option \"<choice>\"`, once each, and the one you would take with `--recommend \"<choice>\"`: I answer those with one key.",
-		"When a wrong guess would be cheap to undo, add `--proceed` to a question with `--recommend`: the command returns at once, you go on with your recommendation, and I confirm it or send another answer as a message.",
-		"If it reports no answer, put the question in your report and stop to ask me.",
+		"When you need an answer from me, ask with your `plannotator_inbox` tool (`send_message`): the question in a `:::question` block, each choice you see on a `- [ ] <choice>` line, and the one you would take on a `Recommended: <choice>` line.",
+		"When you can't go on without the answer, add a `Stopped: <why>` line and end your turn: my answer starts your next one.",
+		"When a wrong guess would be cheap to undo, add a `Holds up: <what waits on the answer>` line instead and go on with your recommendation: my answer reaches you once you are idle.",
 	}
 }
 
@@ -1133,8 +1140,6 @@ func markDispatched(key, title, cwd, session, agent, from string) {
 	id := newDispatchID()
 	_, err := updateState(func(s *State) {
 		s.Dispatched[key] = Dispatched{Dir: cwd, Session: session, Agent: agent, Title: title, StartedFrom: from, ID: id}
-		delete(s.Questions, key)
-		delete(s.Decisions, key)
 		delete(s.Dismissed, key)
 		delete(s.Branches, key)
 	})

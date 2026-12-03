@@ -79,7 +79,7 @@ type watchLoop struct {
 	note     func(text string, c color.Color)
 	lastErr  map[string]string // each watcher's last failure, and the last one starting them
 	rexDown  string            // why Rex didn't answer, while it doesn't
-	alerted  map[string]string // what each watcher and dispatched agent waited on when it last told me
+	alerted  map[string]string // what each watcher and dispatched agent, and each Inbox thread, waited on when it last told me
 	jira     *Jira             // for the Board's sync, which runs while plannotatorBoard is set
 	boardErr string            // the Board sync's last failure
 }
@@ -174,10 +174,21 @@ func (l *watchLoop) tick() time.Duration {
 		s, _ := findWatcher(sessions, w, recorded[w.Name])
 		l.alert(w.Name, s)
 	}
+	inboxOpen := readInbox()
+	setInbox(inboxOpen)
+	asked := map[string]bool{}
 	// In order, so two that stop in one poll are told the same way each time.
 	for _, key := range slices.Sorted(maps.Keys(st.Dispatched)) {
 		s, _ := findSession(sessions, key, st.Dispatched[key].Session)
 		l.alert(key, s)
+		l.alertInbox(key, inboxAsks(st.Dispatched[key].Dir), s.ID, asked)
+	}
+	// An Inbox that doesn't answer reads as one with nothing open: what it told of stays, so the
+	// Inbox coming back doesn't tell it again.
+	for name := range l.alerted {
+		if inboxOpen != nil && strings.HasPrefix(name, inboxAlert) && !asked[name] {
+			delete(l.alerted, name)
+		}
 	}
 	wakeWatchers(sessions, recorded, l.note, l.lastErr)
 	l.syncBoard()
@@ -214,7 +225,7 @@ func errText(err error) string {
 // alert tells me, once, that a watcher or a dispatched agent, by its name or key, stopped on
 // something only I can settle: a permission prompt or a question in its pane, where it stalls until
 // I answer, or a failure. With the board closed nothing else would say so outside Rex. A question
-// in foreman ask raises its own notification as it is asked: its agent shows as working here.
+// in the Inbox is alertInbox's.
 func (l *watchLoop) alert(name string, s rexSession) {
 	what := ""
 	switch s.State {
@@ -229,6 +240,28 @@ func (l *watchLoop) alert(name string, s rexSession) {
 	l.alerted[name] = what
 	if what != "" {
 		l.tell(what, s.ID, cRed)
+	}
+}
+
+// inboxAlert starts the alerted entry of an Inbox thread, which no key or watcher's name does.
+const inboxAlert = "inbox "
+
+// alertInbox tells me, once, of each question the dispatched agent has open in Plannotator's Inbox,
+// and again of a new one in the same thread. The agent shows as done or working to Rex, so outside
+// the queue only the Inbox's own window says it waits on me. Each thread goes in asked, and is told
+// of as the first dispatch's that holds it: two in one worktree share its conversations.
+func (l *watchLoop) alertInbox(key string, asks []inboxAsk, session string, asked map[string]bool) {
+	for _, a := range asks {
+		name := inboxAlert + a.Thread
+		if asked[name] {
+			continue
+		}
+		asked[name] = true
+		what := key + " asks in the Inbox: " + strings.Join(strings.Fields(a.Prompt), " ")
+		if seen := a.Since.String() + " " + what; seen != l.alerted[name] {
+			l.alerted[name] = seen
+			l.tell(what, session, cRed)
+		}
 	}
 }
 

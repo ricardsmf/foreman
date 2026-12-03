@@ -1,21 +1,60 @@
 
     0-99 bg=#2b2e42
-   FLD-3 · 3
+   FLD-2 · 2                                                                                now
     0-2 bg=#2b2e42
     3-11 fg=#8087a2 bg=#2b2e42
-    12-99 bg=#2b2e42
+    12-91 bg=#2b2e42
+    92-94 fg=#8087a2 bg=#2b2e42
+    95-99 bg=#2b2e42
 
     0-99 bg=#2b2e42
-   Three
+   FLD-2
     0-2 bg=#2b2e42
     3-7 bg=#2b2e42 bold
     8-99 bg=#2b2e42
 
     0-99 bg=#2b2e42
-   Running the tests
+   The log outlives cleanup, in events.jsonl.
+    0-99 bg=#2b2e42
+
+    0-99 bg=#2b2e42
+   session closed
     0-2 bg=#2b2e42
-    3-19 fg=ansi3 bg=#2b2e42
-    20-99 bg=#2b2e42
+    3-10 fg=#8087a2 bg=#2b2e42
+    11-16 fg=#a5adcb bg=#2b2e42
+    17-99 bg=#2b2e42
+
+    0-99 bg=#2b2e42
+   Open points
+    0-2 bg=#2b2e42
+    3-13 bg=#2b2e42 bold
+    14-99 bg=#2b2e42
+   · Not installed: it needs a build and a restart.
+    0-2 bg=#2b2e42
+    3-4 fg=#8087a2 bg=#2b2e42
+    5-99 bg=#2b2e42
+   · First poll logs old reports.
+    0-2 bg=#2b2e42
+    3-4 fg=#8087a2 bg=#2b2e42
+    5-99 bg=#2b2e42
+
+    0-99 bg=#2b2e42
+   Also in the report
+    0-2 bg=#2b2e42
+    3-20 fg=#8087a2 bg=#2b2e42
+    21-99 bg=#2b2e42
+     What changed                                   2 lines
+    0-4 bg=#2b2e42
+    5-16 fg=#a5adcb bg=#2b2e42
+    17-51 bg=#2b2e42
+    52-58 fg=#8087a2 bg=#2b2e42
+    59-99 bg=#2b2e42
+     Checks                                          1 line
+    0-4 bg=#2b2e42
+    5-10 fg=#a5adcb bg=#2b2e42
+    11-52 bg=#2b2e42
+    53-58 fg=#8087a2 bg=#2b2e42
+    59-99 bg=#2b2e42
 
     0-99 bg=#2b2e42
 
@@ -60,37 +99,17 @@
     0-99 bg=#2b2e42
 
     0-99 bg=#2b2e42
-
-    0-99 bg=#2b2e42
-
-    0-99 bg=#2b2e42
-
-    0-99 bg=#2b2e42
-
-    0-99 bg=#2b2e42
-
-    0-99 bg=#2b2e42
-
-    0-99 bg=#2b2e42
-
-    0-99 bg=#2b2e42
-
-    0-99 bg=#2b2e42
-
-    0-99 bg=#2b2e42
-
-    0-99 bg=#2b2e42
- space the whole text   esc back   enter go to it   f reply   ^l board   ? keys
+ space the whole text   esc back   x reviewed   d diff   r review it   ? keys
     1-5 fg=#a5adcb
     7-20 fg=#8087a2
     24-26 fg=#a5adcb
     28-31 fg=#8087a2
-    35-39 fg=#a5adcb
-    41-48 fg=#8087a2
-    52-52 fg=#a5adcb
-    54-58 fg=#8087a2
-    62-63 fg=#a5adcb
-    65-69 fg=#8087a2
-    73-73 fg=#a5adcb
-    75-78 fg=#8087a2
+    35-35 fg=#a5adcb
+    37-44 fg=#8087a2
+    48-48 fg=#a5adcb
+    50-53 fg=#8087a2
+    57-57 fg=#a5adcb
+    59-67 fg=#8087a2
+    71-71 fg=#a5adcb
+    73-76 fg=#8087a2
 

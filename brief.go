@@ -245,32 +245,6 @@ func bullets(points []string, n, width int) []string {
 	return out
 }
 
-// choiceRows are a question's choices, numbered for the digit that picks each, the one the
-// agent recommends or went on with marked.
-func choiceRows(q Question, decision bool, width, lines int) []string {
-	mark := "recommended"
-	if decision {
-		mark = "went on with this"
-	}
-	var out []string
-	for n, o := range q.Options {
-		if o == q.Recommended {
-			o += fg(cGreen, "  "+mark)
-		}
-		for i, l := range wrapN(o, width-4, lines) {
-			lead := "    "
-			if i == 0 {
-				lead = " " + fg(cMauve, fmt.Sprint(n+1)) + "  "
-			}
-			out = append(out, lead+l)
-		}
-	}
-	if len(q.Options) == 0 && q.Recommended != "" {
-		out = append(out, " "+fg(cMauve, "a")+"  "+q.Recommended+fg(cGreen, "  "+mark))
-	}
-	return out
-}
-
 // itemKicker is the brief's first line: what the item is, and how old.
 func (q *queueModel) itemKicker(it queueItem) (left, right string) {
 	switch {
@@ -400,32 +374,8 @@ func (q *queueModel) itemBrief(it queueItem, width, h int) []string {
 	out = append(out, "")
 	detail := q.details[detailKey(it)]
 	d := q.doc(it)
-	asked, decision, asks := it.pendingQuestion()
 	ask, inbox := it.asksInbox()
 	switch {
-	case asks:
-		label := fg(cRed, "Asks you")
-		switch {
-		case decision:
-			label = fg(cGreen, "Went on without an answer")
-		case it.Left:
-			label = fg(cRed, "Left a question") + fg(cOverlay, ": an answer is typed into its pane")
-			if it.Agent == "" {
-				label = fg(cRed, "Left a question") + fg(cOverlay, ": an answer resumes it")
-			}
-		}
-		out = append(out, label, "")
-		out = append(out, wrap(asked.Text, width)...)
-		if rows := choiceRows(asked, decision, width, 3); len(rows) > 0 {
-			out = append(append(out, ""), rows...)
-		}
-		if n := len(it.Decisions); n > 1 || (n > 0 && !decision) {
-			out = append(out, "", fg(cOverlay, plural(n, "more question")+" it went on without, in the whole text"))
-		}
-		if d.head != "" {
-			out = append(append(out, ""), wrapN(inline(d.head), width, 3)...)
-			out = append(out, outlineLines(d, "Also in the report", width)...)
-		}
 	case inbox:
 		out = append(out, fg(cRed, "Asks in the Inbox")+fg(cOverlay, ": "+inboxNote(it)), "")
 		out = append(out, wrap(ask.Prompt, width)...)

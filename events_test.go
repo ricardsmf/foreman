@@ -123,7 +123,7 @@ func TestLegacyQuestionsStillShow(t *testing.T) {
 	}
 }
 
-// foreman ask, the queue and foreman watch append from separate processes: no line is torn.
+// foreman's commands, the queue and foreman watch append from separate processes: no line is torn.
 func TestEventsAppendWholeAcrossProcesses(t *testing.T) {
 	const writers, each = 4, 25
 	if name := os.Getenv("FOREMAN_TEST_EVENT_WRITER"); name != "" {

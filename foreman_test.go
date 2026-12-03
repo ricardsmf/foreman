@@ -1135,7 +1135,8 @@ func TestStateReadsDispatchesKeptAsMaps(t *testing.T) {
 	tempState(t)
 	legacy := `{"dispatched":{"FLD-1":"/w/1","FLD-2":"/w/2"},"sessions":{"FLD-1":"s1"},
 		"agents":{"FLD-1":"pi","FLD-9":"pi"},"titles":{"FLD-1":"One"},"startedFrom":{"FLD-1":"abc"},
-		"hidden":{"FLD-2":true},"dismissed":{"FLD-1":"sig"}}`
+		"hidden":{"FLD-2":true},"dismissed":{"FLD-1":"sig"},
+		"questions":{"FLD-1":{"text":"Which?","at":"2026-11-22T12:06:28Z"}},"decisions":{"FLD-1":[{"text":"Flag it?"}]}}`
 	if err := os.WriteFile(stateFile, []byte(legacy), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -2107,20 +2108,27 @@ func TestWaitIdle(t *testing.T) {
 		t.Errorf("an agent that keeps working: after %s, %v", slept, err)
 	}
 
-	// An agent in foreman ask shows as working; wait returns on its question, settle or not.
-	q := &Question{Text: "Which repo?"}
+	// An agent that asks in the Inbox and goes on shows as working; wait returns on its question.
 	n := 0
 	look := func() (queueItem, error) {
 		n++
-		it := queueItem{Key: "FLD-1", Agent: "working"}
+		it := queueItem{Key: "FLD-1", Agent: "working", Group: working}
 		if n == 3 {
-			it.Question = q
+			it.Inbox, it.Group = []inboxAsk{{Prompt: "Which repo?"}}, needsYou
 		}
 		return it, nil
 	}
 	var slept time.Duration
-	if it, err := waitIdle(look, time.Minute, 10*time.Second, 2*time.Second, func(d time.Duration) { slept += d }); err != nil || it.Question != q || slept != 4*time.Second {
+	if it, err := waitIdle(look, time.Minute, 10*time.Second, 2*time.Second, func(d time.Duration) { slept += d }); err != nil || len(it.Inbox) != 1 || slept != 4*time.Second {
 		t.Errorf("an agent that asks: %+v after %s, %v", it, slept, err)
+	}
+	// One that ended its turn on the question returns at once, settle or not, marked reviewed or not.
+	slept = 0
+	look = func() (queueItem, error) {
+		return queueItem{Key: "FLD-1", Agent: "done", Group: idle, Inbox: []inboxAsk{{Prompt: "Which repo?"}}}, nil
+	}
+	if _, err := waitIdle(look, time.Minute, 10*time.Second, 2*time.Second, func(d time.Duration) { slept += d }); err != nil || slept != 0 {
+		t.Errorf("an agent that stopped to ask: after %s, %v", slept, err)
 	}
 }
 
@@ -2173,16 +2181,22 @@ func TestWaitSaysWhy(t *testing.T) {
 	})
 
 	t.Run("asked", func(t *testing.T) {
-		it := queueItem{Key: "FLD-3", Agent: "working", Question: &Question{Text: "Which repo?\nreports-app or api?"}}
+		ask := inboxAsk{Prompt: "Which repo?\nreports-app or api?", Open: 2, URL: "http://127.0.0.1:1/#thread=msg_1"}
+		it := queueItem{Key: "FLD-3", Agent: "done", Group: needsYou, Inbox: []inboxAsk{ask}}
 		out, code := stopped(it, noPane)
 		if code != waitAsked || out != "FLD-3 asked\nasked: Which repo?\n  reports-app or api?\n"+
-			"it waits on me in the queue; foreman answer FLD-3 TEXT passes my answer on\n" {
+			"it waits on me in Plannotator's Inbox, with 1 more question: http://127.0.0.1:1/#thread=msg_1\n" {
 			t.Errorf("exit %d:\n%s", code, out)
 		}
-		// A question a closed session left behind isn't one it waits on.
-		it.Agent, it.Left = "", true
+		// A prompt in its pane comes first.
+		it.Agent = "error"
+		if _, code := stopped(it, func(queueItem) (string, error) { return "", errors.New("no block") }); code != waitBlocked {
+			t.Errorf("failed with a question open: exit %d", code)
+		}
+		// One that went on working, its question marked reviewed, isn't stopped on it.
+		it.Agent, it.Group = "working", working
 		if _, code := stopped(it, noPane); code != waitDone {
-			t.Errorf("closed with a question: exit %d", code)
+			t.Errorf("working with a question reviewed: exit %d", code)
 		}
 	})
 }
@@ -2481,151 +2495,8 @@ func TestAskerKey(t *testing.T) {
 	}
 }
 
-// ask waits inside the agent's command and prints the answer; the log keeps both.
-func TestAskAnswered(t *testing.T) {
-	tempState(t)
-	dispatched(t, "FLD-1", "/w/app-fld-1")
-	sleep := func(time.Duration) {
-		if err := answerQuestion("FLD-1", "Use the v2 endpoint", byMe); err != nil {
-			t.Error(err)
-		}
-	}
-	answer, err := ask("FLD-1", Question{Text: "Which endpoint?"}, time.Minute, time.Second, sleep, nobodyTyped)
-	if err != nil || answer != "Use the v2 endpoint" {
-		t.Fatalf("ask = %q, %v", answer, err)
-	}
-	if _, ok := loadState().Questions["FLD-1"]; ok {
-		t.Error("the answered question is still pending")
-	}
-	var kinds []string
-	for _, e := range readLog("FLD-1") {
-		kinds = append(kinds, e.By+" "+e.Kind)
-	}
-	if !slices.Equal(kinds, []string{"agent question", "me answer"}) {
-		t.Errorf("log = %q", kinds)
-	}
-}
-
-func nobodyTyped() (string, bool) { return "", false }
-
-// What I type into the agent's session while it waits in foreman ask answers it too.
-func TestAskAnsweredInItsSession(t *testing.T) {
-	tempState(t)
-	dispatched(t, "FLD-1", "/w/app-fld-1")
-	looks := 0
-	typed := func() (string, bool) {
-		looks++
-		return "use the v2 endpoint", looks == 2
-	}
-	answer, err := ask("FLD-1", Question{Text: "Which endpoint?"}, time.Minute, time.Second, func(time.Duration) {}, typed)
-	if err != nil || !strings.Contains(answer, "use the v2 endpoint") || !strings.Contains(answer, "one answer, not two") {
-		t.Fatalf("ask = %q, %v", answer, err)
-	}
-	if _, ok := loadState().Questions["FLD-1"]; ok {
-		t.Error("the answered question is still pending")
-	}
-	if log := readLog("FLD-1"); len(log) != 2 || log[1].By != byMe || log[1].Kind != "answer" || log[1].Text != "(typed in its session) use the v2 endpoint" {
-		t.Errorf("log = %+v", log)
-	}
-}
-
-// What I type is what Claude Code queues from me in the agent's conversation after it asks: not
-// what was there before, what Claude Code queues itself, or another conversation.
-func TestTypedInto(t *testing.T) {
-	oldHome := home
-	home = t.TempDir()
-	t.Cleanup(func() { home = oldHome })
-	dir := "/w/app-fld-1"
-	if _, ok := typedInto(dir)(); ok {
-		t.Error("typed with no conversation")
-	}
-	conv := filepath.Join(claudeProjectDir(dir), "a.jsonl")
-	add := func(file, text string) {
-		t.Helper()
-		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		f, err := os.OpenFile(file, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = f.Close() }()
-		if _, err := f.WriteString(text); err != nil {
-			t.Fatal(err)
-		}
-	}
-	queued := func(content string) string {
-		b, _ := json.Marshal(map[string]any{"type": "queue-operation", "operation": "enqueue", "timestamp": "2026-11-19T12:00:00Z", "content": content})
-		return string(b)
-	}
-	add(conv, queued("typed before it asked")+"\n")
-	typed := typedInto(dir)
-	if said, ok := typed(); ok {
-		t.Errorf("typed before it asked: %q", said)
-	}
-	add(conv, `{"type":"assistant","message":{"content":"queue-operation"}}`+"\n"+
-		queued(`<event nonce="x" kind="repl-eval">done</event>`)+"\n"+queued("<task-notification>done</task-notification>")+"\n"+
-		`{"type":"queue-operation","operation":"dequeue"}`+"\n")
-	add(filepath.Join(claudeProjectDir(dir), "b.jsonl"), queued("typed into another conversation")+"\n")
-	if said, ok := typed(); ok {
-		t.Errorf("queued by Claude Code, or elsewhere: %q", said)
-	}
-	// A line is read once it is whole.
-	line := queued("  go with <Tabs>, not a select\n")
-	add(conv, line[:20])
-	if said, ok := typed(); ok {
-		t.Errorf("half a line: %q", said)
-	}
-	add(conv, line[20:]+"\n")
-	if said, ok := typed(); !ok || said != "go with <Tabs>, not a select" {
-		t.Errorf("typed = %q, %t", said, ok)
-	}
-}
-
-// Unanswered, ask gives up and says so.
-func TestAskUnanswered(t *testing.T) {
-	tempState(t)
-	dispatched(t, "FLD-1", "/w/app-fld-1")
-	pending := false
-	sleep := func(time.Duration) { _, pending = loadState().Questions["FLD-1"] }
-	_, err := ask("FLD-1", Question{Text: "Which endpoint?"}, 3*time.Second, time.Second, sleep, nobodyTyped)
-	if err == nil || !strings.Contains(err.Error(), "stop to ask me") || !pending {
-		t.Fatalf("err %v, pending while it waited %t", err, pending)
-	}
-	// It stays mine to answer, marked as one nothing waits on, so no answer is left in the state
-	// file where nobody reads it.
-	if q, ok := loadState().Questions["FLD-1"]; !ok || !q.GaveUp {
-		t.Errorf("the expired question: %+v, kept %t", q, ok)
-	}
-	if err := answerQuestion("FLD-1", "v2", byMe); err == nil || !strings.Contains(err.Error(), "stopped waiting") {
-		t.Errorf("an answer left for a foreman ask that gave up: %v", err)
-	}
-	if log := readLog("FLD-1"); len(log) != 2 || log[1].Kind != "expired" {
-		t.Errorf("log = %+v", log)
-	}
-}
-
-// Dispatching the agent again withdraws its question.
-func TestAskWithdrawn(t *testing.T) {
-	tempState(t)
-	dispatched(t, "FLD-1", "/w/app-fld-1")
-	sleep := func(time.Duration) { markDispatched("FLD-1", "t", "/w/app-fld-1", "s2", agentPi, "") }
-	if _, err := ask("FLD-1", Question{Text: "?"}, time.Minute, time.Second, sleep, nobodyTyped); err == nil || !strings.Contains(err.Error(), "withdrawn") {
-		t.Errorf("err = %v", err)
-	}
-}
-
-// A question is answered once, and the orchestrator never types into a blocked agent.
+// The orchestrator never types into a blocked agent.
 func TestOrchestratorLimits(t *testing.T) {
-	tempState(t)
-	dispatched(t, "FLD-1", "/w/app-fld-1")
-	_, _ = updateState(func(s *State) { s.Questions["FLD-1"] = Question{Text: "?", At: time.Now()} })
-	if err := answerQuestion("FLD-1", "yes", byOrchestrator); err != nil {
-		t.Errorf("passing my answer on: %v", err)
-	}
-	if err := answerQuestion("FLD-1", "again", byMe); err == nil {
-		t.Error("answered a question that was already answered")
-	}
 	if err := replyAllowed(queueItem{Key: "FLD-1", Agent: "blocked"}, false, byOrchestrator); err == nil || !strings.Contains(err.Error(), "permission prompt") {
 		t.Errorf("the orchestrator typed into a blocked agent: %v", err)
 	}
@@ -2634,50 +2505,27 @@ func TestOrchestratorLimits(t *testing.T) {
 	}
 }
 
-// The queue lists an agent that asks with what needs me, until I mark it.
-func TestQueueShowsQuestions(t *testing.T) {
-	tempState(t)
-	dispatched(t, "FLD-1", "/w/app-fld-1")
-	at := time.Now()
-	_, _ = updateState(func(s *State) {
-		s.change("FLD-1", func(d *Dispatched) { d.Session = "s1" })
-		s.Questions["FLD-1"] = Question{Text: "Which endpoint?", At: at}
-	})
-	_ = appendLog("FLD-1", logEntry{At: at, By: byAgent, Kind: "question", Text: "Which endpoint?"})
-	sessions := []rexSession{{ID: "s1", Label: "fld-1", State: "working"}}
-	it := queueItems(loadState(), sessions, nil)[0]
-	if _, label := itemLabel(it); it.Group != needsYou || !strings.Contains(label, "asks you") {
-		t.Errorf("asking: group %d, label %q", it.Group, label)
-	}
-	detail := strings.Join(itemDetail(it), "\n")
-	for _, want := range []string{"Which endpoint?", "**agent asks**: Which endpoint?"} {
-		if !strings.Contains(detail, want) {
-			t.Errorf("detail lacks %q:\n%s", want, detail)
-		}
-	}
-	q := &queueModel{state: loadState(), items: []queueItem{it}, details: map[string][]string{}}
-	q.input(tea.KeyPressMsg{Code: 'f', Text: "f"})
-	if q.feedback == nil || !q.feedback.answer {
-		t.Fatalf("f on a question: %+v", q.feedback)
-	}
-}
-
+// A Claude agent asks in Plannotator's Inbox, without a permission prompt; pi, which has no Inbox
+// tool, in its report.
 func TestAgentsAsk(t *testing.T) {
 	tempState(t)
 	p := taskPrompt("task:app-1", "t", "do it", agentClaude, "/w", "b", true, "")
-	if !strings.Contains(p, "## Asking") || !strings.Contains(p, "`foreman ask") {
-		t.Errorf("the task prompt doesn't say how to ask:\n%s", p)
+	for _, want := range []string{"## Asking", "`plannotator_inbox`", "`:::question`", "`Recommended: <choice>`", "`Stopped: <why>`", "`Holds up: "} {
+		if !strings.Contains(p, want) {
+			t.Errorf("the task prompt lacks %q:\n%s", want, p)
+		}
+	}
+	p = taskPrompt("task:app-1", "t", "do it", agentPi, "/w", "b", true, "")
+	if !strings.Contains(p, "## Asking") || !strings.Contains(p, "put the question in your report") || strings.Contains(p, "plannotator_inbox") {
+		t.Errorf("pi's prompt doesn't ask in its report:\n%s", p)
 	}
 	cmd := agentArgs(agentClaude)
 	at, add := slices.Index(cmd, "--allowedTools"), slices.Index(cmd, "--add-dir")
-	if at < 0 || cmd[at+1] != "Bash(foreman ask:*)" || cmd[at+2] != "Bash(foreman oracle:*)" || add != at+3 {
+	if at < 0 || cmd[at+1] != "mcp__plannotator__plannotator_inbox" || cmd[at+2] != "Bash(foreman oracle:*)" || add != at+3 {
 		t.Errorf("claude's args = %q", cmd)
 	}
-	if strings.Contains(orchestratorGuide, "§") || !strings.Contains(orchestratorGuide, "`foreman answer KEY`") {
+	if strings.Contains(orchestratorGuide, "§") || strings.Contains(orchestratorGuide, "foreman answer") || !strings.Contains(orchestratorGuide, "Plannotator's Inbox") {
 		t.Errorf("guide:\n%s", orchestratorGuide)
-	}
-	if !slices.Contains(orchestratorTools, "Bash(foreman answer:*)") {
-		t.Errorf("the orchestrator would ask before passing my answer on: %q", orchestratorTools)
 	}
 }
 
@@ -2903,7 +2751,7 @@ func TestFixPrompt(t *testing.T) {
 		"## Jira ticket\n\nthe ticket",
 		"Address each unresolved review thread",
 		"do not push, reply to or resolve comments",
-		"foreman ask",
+		"## Asking",
 		evidenceDir("fix:reports-app#1260") + "/report.md",
 	} {
 		if !strings.Contains(p, want) {
@@ -3052,7 +2900,7 @@ func TestQueueFoldKeys(t *testing.T) {
 func TestItemRecords(t *testing.T) {
 	got := itemRecords([]queueItem{
 		{Key: "FLD-1", Title: "One", Group: needsYou, Agent: "blocked"},
-		{Key: "task:repo-2", Group: needsYou, Agent: "working", Question: &Question{Text: "Which\none?"}},
+		{Key: "task:repo-2", Group: needsYou, Agent: "done", Inbox: []inboxAsk{{Prompt: "Which\none?"}}},
 		{Key: "repo#9", Group: toReview, Kind: prItem, Pr: &Pr{Status: "approved", Category: "Done"}},
 		{Key: "FLD-4", Group: toReview, Agent: "idle"},
 		{Key: "FLD-5", Group: working, Agent: "working"},
@@ -3060,7 +2908,7 @@ func TestItemRecords(t *testing.T) {
 	b64 := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
 	want := map[string]string{
 		"FLD-1":       "\x1b]7501;state=blocked:id=FLD-1:app=foreman:kind=permission:title=" + b64("FLD-1: One") + ":msg=" + b64("waits on a prompt") + "\x1b\\",
-		"task-repo-2": "\x1b]7501;state=blocked:id=task-repo-2:app=foreman:kind=question:title=" + b64("task:repo-2") + ":msg=" + b64("asks: Which one?") + "\x1b\\",
+		"task-repo-2": "\x1b]7501;state=blocked:id=task-repo-2:app=foreman:kind=question:title=" + b64("task:repo-2") + ":msg=" + b64("asks in the Inbox: Which one?") + "\x1b\\",
 		"pr-repo-9":   "\x1b]7501;state=done:id=pr-repo-9:app=foreman:title=" + b64("repo#9") + ":msg=" + b64("PR approved") + "\x1b\\",
 		"FLD-4":       "\x1b]7501;state=done:id=FLD-4:app=foreman:title=" + b64("FLD-4") + ":msg=" + b64("report ready") + "\x1b\\",
 	}

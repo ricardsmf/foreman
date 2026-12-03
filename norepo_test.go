@@ -37,7 +37,7 @@ func TestTaskWithoutARepo(t *testing.T) {
 		"no repo",
 		"Working directory: " + want,
 		"## Task\n\nWhat does the queue's g key do?",
-		"foreman ask",
+		"put the question in your report",
 		evidenceDir("task:1") + "/report.md",
 	} {
 		if !strings.Contains(prompt, want) {
