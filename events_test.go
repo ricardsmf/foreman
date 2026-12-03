@@ -52,7 +52,7 @@ func eventsOf(evs []map[string]any, kind string) []map[string]any {
 func TestEventSurvivesDiscardAndRedispatch(t *testing.T) {
 	tempState(t)
 	dir := t.TempDir()
-	markDispatched("FLD-1", "One", dir, "s1", agentPi, "abc")
+	markDispatched("FLD-1", "One", dir, "s1", agentPi, "abc", cardFrom{}, func(string) {})
 	if err := appendLog("FLD-1", logEntry{By: byAgent, Kind: "question", Text: "Which store?"}); err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestEventSurvivesDiscardAndRedispatch(t *testing.T) {
 	if err := resetEvidence("FLD-1"); err != nil {
 		t.Fatal(err)
 	}
-	markDispatched("FLD-1", "One again", dir, "s2", agentPi, "def")
+	markDispatched("FLD-1", "One again", dir, "s2", agentPi, "def", cardFrom{}, func(string) {})
 
 	evs := loggedEvents(t)
 	var kinds []string
@@ -86,12 +86,12 @@ func TestEventSurvivesDiscardAndRedispatch(t *testing.T) {
 func TestQuestionsShowOnlyTheLatestDispatch(t *testing.T) {
 	tempState(t)
 	dir := t.TempDir()
-	markDispatched("FLD-1", "One", dir, "s1", agentPi, "")
+	markDispatched("FLD-1", "One", dir, "s1", agentPi, "", cardFrom{}, func(string) {})
 	_ = appendLog("FLD-1", logEntry{By: byAgent, Kind: "question", Text: "First run?"})
 	if err := resetEvidence("FLD-1"); err != nil {
 		t.Fatal(err)
 	}
-	markDispatched("FLD-1", "One", dir, "s2", agentPi, "")
+	markDispatched("FLD-1", "One", dir, "s2", agentPi, "", cardFrom{}, func(string) {})
 	_ = appendLog("FLD-1", logEntry{By: byAgent, Kind: "question", Text: "Second run?"})
 
 	detail := strings.Join(itemDetail(queueItems(loadState(), nil, nil)[0]), "\n")
@@ -167,12 +167,12 @@ func TestPrAndEndLoggedOnce(t *testing.T) {
 	}
 	_ = os.WriteFile(filepath.Join(dir, ".git", "HEAD"), []byte("ref: refs/heads/feat\n"), 0o644)
 	_ = os.WriteFile(filepath.Join(dir, ".git", "refs", "heads", "feat"), []byte("abc\n"), 0o644)
-	markDispatched("FLD-1", "One", dir, "s1", agentPi, "")
-	markDispatched("app#5", "A review", dir, "s2", agentPi, "")
+	markDispatched("FLD-1", "One", dir, "s1", agentPi, "", cardFrom{}, func(string) {})
+	markDispatched("app#5", "A review", dir, "s2", agentPi, "", cardFrom{}, func(string) {})
 	prs := []Pr{{Key: "app#5", URL: "https://github.com/o/app/pull/5", Mine: true, Branch: "feat", Checkout: dir}}
 	s := loadState()
 	for range 2 {
-		s = notePrs(s, prs)
+		s, _ = notePrs(s, prs)
 		noteEnded("FLD-1", "done")
 	}
 	evs := loggedEvents(t)

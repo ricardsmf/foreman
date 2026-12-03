@@ -35,6 +35,10 @@ type Dispatched struct {
 	Pr       string    `json:"pr,omitempty"`
 	PrEnded  string    `json:"prEnded,omitempty"`
 	Ended    string    `json:"ended,omitempty"`
+	// Card is its card on Plannotator's Board and CardDir the project that holds it, "" when it has
+	// none: a ticket's is the Board sync's own, anything else's one of its own.
+	Card    string `json:"card,omitempty"`
+	CardDir string `json:"cardDir,omitempty"`
 }
 
 type State struct {

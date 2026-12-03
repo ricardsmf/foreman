@@ -953,6 +953,25 @@ Board is on in the Inbox's Settings.
   signs in. A failure (the Board off, the Inbox not running, Jira not answering) is printed once,
   until it changes.
 
+### Dispatches on Plannotator's Board
+
+Each dispatch gets a card on Plannotator's Board too, in progress, through the same
+`plannotator card` CLI, and the card follows the dispatch to done.
+
+- A ticket's card is the one the [sync](#tickets-on-plannotators-board) keeps, in
+  `plannotatorBoard`'s `dir`, made there when it has none. The dispatch moves it to in progress,
+  unless I dropped it, and records the ticket's Jira status as synced: the next sync leaves the
+  card there until Jira moves on.
+- Anything else, and a ticket without `plannotatorBoard`, gets a card of its own in its repo's
+  main checkout, the project Plannotator folds a worktree into: its title, cut to 60 characters,
+  and for a review or a fix the PR. A task with no repo gets none.
+- The card then moves with the dispatch: the PR a ticket's or task's agent opens is linked and
+  moves it to in review; that PR merging, a review's or fix's PR merging, or the ticket going Done
+  ships it; the PR closing drops it; `^x` or `foreman cleanup` on a task ships it. A card shipped
+  or dropped stays.
+- A folder the Inbox doesn't know has no Board, and nothing is said. Any other failure is a line
+  in the dispatch's progress, and the dispatch goes on; each card command gives up after 5 seconds.
+
 ## Cleaning up
 
 `^x` lists the dispatches whose ticket is Done, whose PR is merged or closed, or whose task's session
@@ -1003,7 +1022,7 @@ see [Waking a watcher](#waking-a-watcher). `at` is optional too, with `prs` or w
 
 ## State
 
-- State (repo per project, last agent per repo, dispatched tickets, PRs and tasks with their sessions and titles, each session's agent pane, the last task number per repo, queue items
+- State (repo per project, last agent per repo, dispatched tickets, PRs and tasks with their sessions, titles and [Board cards](#dispatches-on-plannotators-board) (`card`, `cardDir`), each session's agent pane, the last task number per repo, queue items
   marked reviewed, each watcher's PR signatures at its last wake, each scheduled watcher's last time, the watchers you stopped, the Jira status each ticket's Board card was last synced to, the branch each cleaned-up ticket's worktree was on) is in
   `~/.local/state/foreman/state.json`, written atomically. foreman and its commands (`dispatch`, `cleanup`…) all write it,
   so each write holds `state.json.lock`, and foreman re-reads it every few seconds. An unreadable

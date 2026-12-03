@@ -468,7 +468,7 @@ func dispatch(ctx context.Context, jira *Jira, d Dispatch, progress func(string)
 	if err != nil {
 		return "", err
 	}
-	markDispatched(issue.Key, issue.Summary, cwd, session, d.Agent, from)
+	markDispatched(issue.Key, issue.Summary, cwd, session, d.Agent, from, cardFrom{Issue: &issue}, progress)
 	return fmt.Sprintf("✓ %s is working on %s in session %s · %s (%s)", d.Agent, issue.Key, name, tilde(cwd), branch), nil
 }
 
@@ -595,7 +595,7 @@ func dispatchTask(d TaskDispatch, progress func(string)) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	markDispatched(key, title, cwd, session, d.Agent, from)
+	markDispatched(key, title, cwd, session, d.Agent, from, cardFrom{}, progress)
 	return fmt.Sprintf("✓ %s is working on %s in session %s · %s (%s)", d.Agent, key, name, tilde(cwd), branch), nil
 }
 
@@ -616,7 +616,7 @@ func dispatchNoRepoTask(d TaskDispatch, task, title, skill string, progress func
 	if err != nil {
 		return "", err
 	}
-	markDispatched(key, title, cwd, session, d.Agent, "")
+	markDispatched(key, title, cwd, session, d.Agent, "", cardFrom{}, progress)
 	return fmt.Sprintf("✓ %s is working on %s in session %s · %s (no repo)", d.Agent, key, name, tilde(cwd)), nil
 }
 
@@ -908,7 +908,7 @@ func dispatchReview(ctx context.Context, jira *Jira, d PrDispatch, progress func
 		return "", err
 	}
 	// A review changes no code, so it has no work to diff from a start.
-	markDispatched(pr.Key, v.Title, cwd, session, d.Agent, "")
+	markDispatched(pr.Key, v.Title, cwd, session, d.Agent, "", cardFrom{PrURL: cmp.Or(v.URL, pr.URL)}, progress)
 	return fmt.Sprintf("✓ %s is reviewing %s in session %s · %s", d.Agent, pr.Key, name, tilde(cwd)), nil
 }
 
@@ -952,7 +952,7 @@ func dispatchFix(ctx context.Context, jira *Jira, d PrDispatch, progress func(st
 	if err != nil {
 		return "", err
 	}
-	markDispatched(key, title, cwd, session, d.Agent, from)
+	markDispatched(key, title, cwd, session, d.Agent, from, cardFrom{PrURL: cmp.Or(v.URL, pr.URL)}, progress)
 	return fmt.Sprintf("✓ %s is fixing %s in session %s · %s (%s)", d.Agent, pr.Key, name, tilde(cwd), v.HeadRefName), nil
 }
 
@@ -1135,17 +1135,23 @@ func headCommit(dir string) string {
 	return strings.TrimSpace(out)
 }
 
-// markDispatched records the dispatch. from is the commit the agent starts from, "" for none.
-func markDispatched(key, title, cwd, session, agent, from string) {
+// markDispatched records the dispatch and puts it on Plannotator's Board. from is the commit the
+// agent starts from, "" for none; card what its card is made from. A Board that fails is a line in
+// progress, and the dispatch goes on.
+func markDispatched(key, title, cwd, session, agent, from string, card cardFrom, progress func(string)) {
 	id := newDispatchID()
 	_, err := updateState(func(s *State) {
 		s.Dispatched[key] = Dispatched{Dir: cwd, Session: session, Agent: agent, Title: title, StartedFrom: from, ID: id}
 		delete(s.Dismissed, key)
 		delete(s.Branches, key)
 	})
-	if err == nil {
-		_ = writeEvents(logEntry{Key: key, Dispatch: id, By: role(), Kind: kindDispatched,
-			Title: title, Agent: agent, Dir: cwd, Repo: mainCheckout(cwd), StartedFrom: from})
+	if err != nil {
+		return
+	}
+	_ = writeEvents(logEntry{Key: key, Dispatch: id, By: role(), Kind: kindDispatched,
+		Title: title, Agent: agent, Dir: cwd, Repo: mainCheckout(cwd), StartedFrom: from})
+	if line := dispatchCard(key, id, title, cwd, card); line != "" {
+		progress(line)
 	}
 }
 

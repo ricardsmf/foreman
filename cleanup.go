@@ -101,28 +101,34 @@ func defaultPicked(c cleanupCandidate) bool { return !c.Dirty && !agentActive(c.
 const cleanupWorkers = 8
 
 // discard forgets the dispatches and removes their reports and evidence, logging each as cleaned
-// up by by, for the reason reasons gives by its key.
+// up by by, for the reason reasons gives by its key. A task's card ships, when its PR hasn't
+// ended it already: a ticket's and a PR's follow their ticket and PR instead.
 func discard(reasons map[string]string, by string) {
 	if len(reasons) == 0 {
 		return
 	}
 	keys := slices.Sorted(maps.Keys(reasons))
-	ids := map[string]string{}
+	was := map[string]Dispatched{}
 	_, err := updateState(func(s *State) {
 		for _, k := range keys {
-			ids[k] = s.Dispatched[k].ID
+			was[k] = s.Dispatched[k]
 		}
 		forget(s, keys)
 	})
 	var events []logEntry
 	for _, k := range keys {
-		_ = keepLegacyLog(k, ids[k])
+		_ = keepLegacyLog(k, was[k].ID)
 		_ = os.RemoveAll(evidenceDir(k))
 		if err == nil {
-			events = append(events, logEntry{Key: k, Dispatch: ids[k], By: by, Kind: kindCleanedUp, Text: reasons[k]})
+			events = append(events, logEntry{Key: k, Dispatch: was[k].ID, By: by, Kind: kindCleanedUp, Text: reasons[k]})
 		}
 	}
 	_ = writeEvents(events...)
+	for _, k := range keys {
+		if isTask(k) {
+			endCard(was[k], "cleaned up")
+		}
+	}
 }
 
 // forget drops keys from the state with their dismissals.

@@ -946,8 +946,11 @@ func (q *queueModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			break
 		}
 		q.prs = msg.prs
-		q.state = notePrs(q.state, q.prs)
-		var ended tea.Cmd
+		var linked, ended tea.Cmd
+		var link func()
+		if q.state, link = notePrs(q.state, q.prs); link != nil {
+			linked = func() tea.Msg { link(); return nil }
+		}
 		if gone := goneOwnPrs(q.state, q.prs); len(gone) > 0 {
 			// GitHub says how each ended; the next poll reads what that logged.
 			ended = func() tea.Msg {
@@ -962,7 +965,7 @@ func (q *queueModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			})
 		}
-		return q, tea.Batch(q.rebuild(), ended)
+		return q, tea.Batch(q.rebuild(), linked, ended)
 	case queueTicketsMsg:
 		q.issues = msg.issues
 		if q.tab == todayTab {

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 )
 
 // PlannotatorBoard is the config's plannotatorBoard: which tickets go on the Board and which
@@ -227,6 +228,143 @@ func placeCard(ctx context.Context, b PlannotatorBoard, i Issue, cards map[strin
 		return "", err
 	}
 	return fmt.Sprintf("%s moved to %s (%s)", i.Key, column, i.Status), nil
+}
+
+// Each dispatch has a card on the Board too, in progress from its start, that follows its PR to
+// review and its end to done. A ticket's is the sync's own card; anything else gets one of its own
+// in its repo's main checkout, the project Plannotator folds a worktree into.
+
+// cardTimeout bounds each card command: the Board mirrors the work, and neither a dispatch nor a
+// poll waits long on it.
+const cardTimeout = 5 * time.Second
+
+// A cardFrom is what a dispatch's card is made from beyond its record: the ticket, for a ticket's
+// dispatch, and the PR's URL, for a review's or a fix's.
+type cardFrom struct {
+	Issue *Issue
+	PrURL string
+}
+
+// cardCommand runs plannotator card op in dir's project.
+func cardCommand(ctx context.Context, dir, op string, args ...string) ([]byte, error) {
+	return plannotator(ctx, append(append([]string{"card", op}, args...), "--project", dir)...)
+}
+
+// noProject is whether the card command failed because the Inbox doesn't know its folder: there is
+// no Board there, which is no failure.
+func noProject(err error) bool { return err != nil && strings.Contains(err.Error(), "card_no_project") }
+
+// createCard makes a card in dir's project and returns its ID.
+func createCard(ctx context.Context, dir, title, column string, flags ...string) (string, error) {
+	out, err := cardCommand(ctx, dir, "create", append([]string{title, "--column", column, "--json"}, flags...)...)
+	if err != nil {
+		return "", err
+	}
+	var v struct {
+		Card struct {
+			ID string `json:"id"`
+		} `json:"card"`
+	}
+	if json.Unmarshal(out, &v) != nil || v.Card.ID == "" {
+		return "", fmt.Errorf("plannotator card create: no card in %q", firstLine(string(out)))
+	}
+	return v.Card.ID, nil
+}
+
+// dispatchCard puts key's dispatch, id, on the Board in progress and keeps its card on the record.
+// A ticket's card, in plannotatorBoard's project, is the sync's own: its status is recorded as
+// synced, so the next sync leaves the card where the dispatch put it. Without plannotatorBoard a
+// ticket gets a card of its own, as a task does. A task with no repo has no checkout to hold one.
+// It returns what went wrong, in a line, or "".
+func dispatchCard(key, id, title, cwd string, from cardFrom) string {
+	ctx, cancel := context.WithTimeout(context.Background(), cardTimeout)
+	defer cancel()
+	ticket := isTicket(key) && plannotatorBoard != nil && from.Issue != nil
+	var dir, card string
+	var err error
+	switch {
+	case ticket:
+		dir = plannotatorBoard.Dir
+		card, err = ticketCard(ctx, dir, *from.Issue)
+	case noRepoTask(key):
+		return ""
+	default:
+		if dir = mainCheckout(cwd); dir == "" {
+			return ""
+		}
+		// The key makes a retried create return the card the first one made.
+		flags := []string{"--key", "foreman:" + key + ":" + id}
+		if from.PrURL != "" {
+			flags = append(flags, "--pr", from.PrURL)
+		}
+		card, err = createCard(ctx, dir, cardTitle(title), "in_progress", flags...)
+	}
+	if noProject(err) {
+		return ""
+	}
+	if err == nil {
+		_, err = updateState(func(s *State) {
+			if ticket && from.Issue.Status != "" {
+				s.BoardSynced[key] = from.Issue.Status
+			}
+			if card != "" && s.Dispatched[key].ID == id {
+				s.change(key, func(d *Dispatched) { d.Card, d.CardDir = card, dir })
+			}
+		})
+	}
+	if err != nil {
+		return "Board: " + firstLine(err.Error())
+	}
+	return ""
+}
+
+// ticketCard is the ticket's card in dir's project, made or moved to in progress. A card I dropped
+// stays dropped, and isn't the dispatch's: "".
+func ticketCard(ctx context.Context, dir string, i Issue) (string, error) {
+	cards, err := jiraCards(ctx, dir)
+	if err != nil {
+		return "", err
+	}
+	c, has := cards[i.Key]
+	switch {
+	case !has:
+		return createCard(ctx, dir, cardTitle(i.Summary), "in_progress", "--ref", site+"/browse/"+i.Key)
+	case c.Column == "dropped":
+		return "", nil
+	case c.Column != "in_progress":
+		if _, err := cardCommand(ctx, dir, "move", c.ID, "in_progress"); err != nil {
+			return "", err
+		}
+	}
+	return c.ID, nil
+}
+
+// cardOp runs a card command on the dispatch's card, when it has one. Nothing waits on it and
+// nothing reports its failure: the Board catches up at the dispatch's next change, or I move it.
+func cardOp(d Dispatched, op string, args ...string) {
+	if d.Card == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), cardTimeout)
+	defer cancel()
+	_, _ = cardCommand(ctx, d.CardDir, op, append([]string{d.Card}, args...)...)
+}
+
+// endCard ships the dispatch's card when its work merged, its ticket is done or its task cleaned
+// up, and drops it when its PR closed. One already shipped or dropped, as its record's ends tell,
+// stays.
+func endCard(d Dispatched, how string) {
+	if d.PrEnded != "" || d.Ended != "" {
+		return
+	}
+	switch how {
+	case "merged", "done":
+		cardOp(d, "ship")
+	case "cleaned up":
+		cardOp(d, "ship", "--say", "Cleaned up")
+	case "closed":
+		cardOp(d, "drop", "PR closed")
+	}
 }
 
 // expandHome turns a leading ~/ into the home directory.

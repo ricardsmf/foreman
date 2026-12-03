@@ -228,7 +228,9 @@ func noteReports(s State) State {
 
 // notePrs logs, once each, the PR of mine that a ticket's or task's dispatch opened: the one on the
 // branch its worktree has checked out, in its repo. A review's or a fix's PR was there before it.
-func notePrs(s State, prs []Pr) State {
+// link links each to the dispatch's card, moved to in review: it runs the plannotator CLI, so the
+// queue calls it off its update loop. nil when no PR is new.
+func notePrs(s State, prs []Pr) (updated State, link func()) {
 	seen := map[string]Pr{}
 	for key, d := range s.Dispatched {
 		if strings.Contains(key, "#") {
@@ -239,40 +241,52 @@ func notePrs(s State, prs []Pr) State {
 		}
 	}
 	if len(seen) == 0 {
-		return s
+		return s, nil
 	}
 	var events []logEntry
+	opened := map[string]Dispatched{}
 	updated, err := updateState(func(s *State) {
 		for key, p := range seen {
 			if d, ok := s.Dispatched[key]; ok && d.Pr != p.Key {
 				events = append(events, logEntry{Key: key, Dispatch: d.ID, By: byForeman, Kind: kindPrOpened, Text: p.Key + " " + p.URL})
 				s.change(key, func(d *Dispatched) { d.Pr, d.PrEnded = p.Key, "" })
+				opened[key] = d
 			}
 		}
 	})
 	if err != nil {
-		return s
+		return s, nil
 	}
 	_ = writeEvents(events...)
-	return updated
+	if len(opened) == 0 {
+		return updated, nil
+	}
+	return updated, func() {
+		for key, d := range opened {
+			cardOp(d, "link", "--pr", seen[key].URL)
+			cardOp(d, "move", "in_review")
+		}
+	}
 }
 
 // noteEnded logs, once per dispatch, why key's dispatch is over: its PR merged or closed, its
-// ticket done, as finished tells.
+// ticket done, as finished tells; and ships or drops its card.
 func noteEnded(key, reason string) {
 	kind := endedKinds[reason]
 	if kind == "" {
 		return
 	}
 	var event *logEntry
+	var was Dispatched
 	_, err := updateState(func(s *State) {
 		if d, ok := s.Dispatched[key]; ok && d.Ended != reason {
-			event = &logEntry{Key: key, Dispatch: d.ID, By: byForeman, Kind: kind}
+			event, was = &logEntry{Key: key, Dispatch: d.ID, By: byForeman, Kind: kind}, d
 			s.change(key, func(d *Dispatched) { d.Ended = reason })
 		}
 	})
 	if err == nil && event != nil {
 		_ = writeEvents(*event)
+		endCard(was, reason)
 	}
 }
 
@@ -313,9 +327,10 @@ func goneOwnPrs(s State, prs []Pr) map[string]Dispatched {
 	return gone
 }
 
-// noteOwnPrsEnded logs, once each, how those PRs ended, at the time GitHub gives: a ticket's or
-// a task's PR merging is what its dispatch was for, and nothing else tells foreman of it. One
-// GitHub still has open, past the PRs foreman loads, is asked about again at the next load.
+// noteOwnPrsEnded logs, once each, how those PRs ended, at the time GitHub gives, and ships or
+// drops the dispatch's card: a ticket's or a task's PR merging is what its dispatch was for, and
+// nothing else tells foreman of it. One GitHub still has open, past the PRs foreman loads, is
+// asked about again at the next load.
 func noteOwnPrsEnded(gone map[string]Dispatched) {
 	for _, key := range slices.Sorted(maps.Keys(gone)) {
 		d := gone[key]
@@ -326,14 +341,16 @@ func noteOwnPrsEnded(gone map[string]Dispatched) {
 		}
 		how := strings.ToLower(state)
 		var event *logEntry
+		var was Dispatched
 		_, err = updateState(func(s *State) {
 			if now, ok := s.Dispatched[key]; ok && now.Pr == d.Pr && now.PrEnded == "" {
-				event = &logEntry{At: at, Key: key, Dispatch: now.ID, By: byForeman, Kind: "pr-" + how, Text: d.Pr}
+				event, was = &logEntry{At: at, Key: key, Dispatch: now.ID, By: byForeman, Kind: "pr-" + how, Text: d.Pr}, now
 				s.change(key, func(d *Dispatched) { d.PrEnded = how })
 			}
 		})
 		if err == nil && event != nil {
 			_ = writeEvents(*event)
+			endCard(was, how)
 		}
 	}
 }

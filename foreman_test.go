@@ -742,7 +742,7 @@ func TestCleanupRemembersTheTicketsBranch(t *testing.T) {
 	if got := loadState().Branches; !maps.Equal(got, map[string]string{"FLD-1": "rf/fld-1-page"}) {
 		t.Errorf("branches = %v, want FLD-1 on rf/fld-1-page", got)
 	}
-	markDispatched("FLD-1", "Page", ticket, "", agentPi, "")
+	markDispatched("FLD-1", "Page", ticket, "", agentPi, "", cardFrom{}, func(string) {})
 	if got := loadState().Branches; len(got) != 0 {
 		t.Errorf("after the next dispatch: branches = %v", got)
 	}
@@ -770,7 +770,7 @@ func TestDiffFromReusedBranch(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := headCommit(cwd)
-	markDispatched("FLD-5", "Thing", cwd, "s", agentPi, start)
+	markDispatched("FLD-5", "Thing", cwd, "s", agentPi, start, cardFrom{}, func(string) {})
 	writeFile(t, filepath.Join(cwd, "mine.txt"), "this agent's\n")
 	git(t, cwd, "add", ".")
 	git(t, cwd, "commit", "-q", "-m", "my work")
@@ -792,7 +792,7 @@ func TestDiffFromReusedBranch(t *testing.T) {
 	}
 
 	// Dispatching again, as a review would, records no start and drops the old one.
-	markDispatched("FLD-5", "Thing", cwd, "s", agentPi, "")
+	markDispatched("FLD-5", "Thing", cwd, "s", agentPi, "", cardFrom{}, func(string) {})
 	if got := loadState().Dispatched["FLD-5"].StartedFrom; got != "" {
 		t.Errorf("a dispatch without a start kept %q", got)
 	}
@@ -3022,6 +3022,10 @@ func TestMain(m *testing.M) {
 		inboxRegistry = filepath.Join(dir, "inbox.json")
 		// Nor shows a notification on this Mac, unless it puts its own in notify's place.
 		notify = func(string, string, string) error { return nil }
+		// Nor puts cards on its Board: the Inbox knows no project, unless a test fakes the Board.
+		plannotator = func(_ context.Context, args ...string) ([]byte, error) {
+			return nil, errors.New("plannotator card: card_no_project: not a project")
+		}
 		code := m.Run()
 		_ = os.RemoveAll(dir)
 		os.Exit(code)

@@ -456,7 +456,7 @@ func dispatchWorkReview(ctx context.Context, jira *Jira, r WorkReview, progress 
 		return "", err
 	}
 	// A review changes no code, so it has no work to diff from a start.
-	markDispatched(key, title, cwd, session, r.Agent, "")
+	markDispatched(key, title, cwd, session, r.Agent, "", cardFrom{}, progress)
 	return fmt.Sprintf("✓ %s is reviewing %s's work as %s in session %s · %s", r.Agent, r.Key, key, name, tilde(cwd)), nil
 }
 
