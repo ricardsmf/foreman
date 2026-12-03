@@ -479,6 +479,7 @@ var queueHelp = []helpKey{
 	{"t", "on a PR with review threads to answer: have its agent address them, or open the form for a fix that does"},
 	{"v", "show the evidence in a browser beside the board"},
 	{"p", "open a port the agent's session listens on in a browser beside the board; again for the next"},
+	{"i", "open the thread of a question the agent asks in Plannotator's Inbox, in a browser beside the board"},
 	{"o", "open the ticket or PR in a browser beside the board"},
 	{"O", "open the ticket or PR in the system browser"},
 	{"K K", "close the agent's session, or drop a closed agent from the queue"},

@@ -316,7 +316,9 @@ foreman stats [--days N] [--by ticket|repo] [--json]
   programs in its session [listen on](#ports), each with its `port`, `process` and `url`), `dir`,
   `report` and `reportAt`, evidence counts, `seen`, the seen token of an agent whose session
   is open, `question`, the one it asked and I haven't answered (its `text`, `options` and
-  `recommended`; `left` says nothing waits on it any more), `decisions`, the questions it
+  `recommended`; `left` says nothing waits on it any more), `inbox`, the questions it has open in
+  [Plannotator's Inbox](#questions-in-the-plannotator-inbox) (each thread's `thread`, first open
+  `prompt`, count of `open` questions, `since` when it waits, and `url`), `decisions`, the questions it
   [went on without](#going-on-without-an-answer), and `oracles`, the [checks it recorded](#oracles),
   each with its `name`, last `result` and `note`, `wasRed` and `staysGreen`. The plain listing ends a row with those URLs.
 - `reply` refuses a closed session, and a working agent unless `--now`: pi and Claude Code each
@@ -443,6 +445,30 @@ turn. Its row stays under **needs you**, `left a question`.
 - `x` sets it aside, for one I answered in the agent's session or that needs no answer: it leaves
   the queue. A new question from the agent replaces it too.
 
+### Questions in the Plannotator Inbox
+
+An agent that has [Plannotator](https://github.com/backnotprop/plannotator)'s `plannotator_inbox`
+tool can put a question in the Inbox rather than in `foreman ask`. It ends its turn there, so
+Rex shows it as done, and the answer given in the Inbox's window starts its next turn. The queue
+shows the question on the agent's row.
+
+- While a thread of the agent's has a question open, its row sits under **needs you** as `asks
+  in the Inbox`, with the thread's first open question on its card and over its whole text. An
+  agent that waits on a prompt, failed or asks in `foreman ask` shows that first.
+- `i` opens the thread in a browser [beside the board](#pages-beside-the-board), where the
+  answer is given. foreman doesn't answer it: `1`–`9` and `a` are for `foreman ask`, and `f`
+  types into the agent's pane as on any row.
+- `x` sets it aside, until the agent asks again or the question is answered.
+- Each poll reads where the Inbox runs from `~/.plannotator/inbox/inbox.json` (under
+  `$PLANNOTATOR_DATA_DIR` when that is set) and asks it for its threads. With no Inbox running,
+  no row shows one.
+- A thread is the dispatch's whose directory holds the conversation that wrote it, in Claude
+  Code's `~/.claude/projects`. So it takes a Claude agent with a worktree, or a task with
+  [no repo](#a-task-with-no-repo): a dispatch with no worktree shares its checkout's
+  conversations with every session started there, and shows none.
+- `foreman agents` says `asks in the Inbox`, and with `--json` lists the questions as `inbox`.
+  `foreman wait` doesn't know of them: to it the agent is done.
+
 ## Reviews
 
 - The PR view lists open PRs in the GitHub repos checked out under `~/work/code`, from `gh` (its own
@@ -556,7 +582,7 @@ rest is a line each, quieter: under **Waiting on others** the PRs, under **At re
 closed agents. The row under the cursor shows a few lines of what it holds under itself: the end
 of a working agent's screen, a PR's first sentence and facts, a report's headline.
 
-1. **needs you**: agents that stopped to ask something, [left a question](#a-question-that-outlives-its-asker) or failed (`●` red), with their report or,
+1. **needs you**: agents that stopped to ask something, [left a question](#a-question-that-outlives-its-asker), ask one in [Plannotator's Inbox](#questions-in-the-plannotator-inbox) or failed (`●` red), with their report or,
    without one, the end of their screen (less the input box Claude Code ends it with, so it ends on
    what the agent last wrote); then your PRs with failed CI (the row names
    the check, `✗ Tests (2/4) +1`), changes requested, a review thread to answer or a conflict (`✗`).
@@ -599,7 +625,8 @@ session with no recorded pane (an older dispatch, a watcher started by hand) get
 whose program reports a status.
 
 It reads the state file every few seconds, since `foreman dispatch`, `ask` and the other commands
-write it too, and takes your PRs from the board's load, every five minutes. The Rex sessions
+write it too, asks [Plannotator's Inbox](#questions-in-the-plannotator-inbox) as often for the
+questions open there, and takes your PRs from the board's load, every five minutes. The Rex sessions
 foreman follows by their events, for the board and the queue alike: one Lua listener
 (`rex do --all`) prints each status a program reports, with the record itself, and each change to
 the ports a pane's programs listen on, with the list, and foreman applies them to the picture of
@@ -614,7 +641,7 @@ under **needs you**, else `done` while anything is under **review**, else `idle`
 aren't reported, since their own sessions show that. Each item in those two groups is a record of
 its own under the queue's, with its key and title and what it waits for (the agent's own `kind` and message for one
 that is blocked, `kind=permission` when it names none; `kind=question` for one that asks through
-`foreman ask`), cleared when it leaves them. Quitting the
+`foreman ask` or in Plannotator's Inbox), cleared when it leaves them. Quitting the
 queue clears them all.
 
 Keys: `↑↓` pick, `enter` go to the agent's session, resuming a closed one (a PR goes to the agent of
@@ -622,7 +649,7 @@ the ticket its title or branch names; with no agent, to the board's dispatch for
 with no ticket, the browser), `f` type a reply that is sent to the agent's pane, or the answer to its question, `1`–`9` or `a` answer a question with one of its [choices](#choices) or the recommended one, `y` or `n` answer the prompt an agent waits on (see [Answering a
 prompt](#answering-a-prompt)), `v` show its videos, screenshots and captures in a browser beside the board (see [Reports and
 evidence](#reports-and-evidence)), `d` the worktree's diff in git's
-pager, `r` that diff in the queue, to [comment on its lines](#reviewing-work-before-its-pr), `m` have the agent on a PR that [conflicts](#a-pr-that-conflicts) merge its base in, `t` have the agent on a PR with [review threads](#a-pr-with-review-threads) address them, `o` the ticket or PR in a browser [beside the board](#pages-beside-the-board), `O` in the system browser (either way a PR's news is then read), `p` a [port](#ports) its session listens on, `x` mark reviewed (the agent moves to idle or closed
+pager, `r` that diff in the queue, to [comment on its lines](#reviewing-work-before-its-pr), `m` have the agent on a PR that [conflicts](#a-pr-that-conflicts) merge its base in, `t` have the agent on a PR with [review threads](#a-pr-with-review-threads) address them, `o` the ticket or PR in a browser [beside the board](#pages-beside-the-board), `O` in the system browser (either way a PR's news is then read), `p` a [port](#ports) its session listens on, `i` the thread of a question it asks in [Plannotator's Inbox](#questions-in-the-plannotator-inbox), `x` mark reviewed (the agent moves to idle or closed
 until it writes a new report, what it went on with is confirmed, and a question it left is set aside; a PR moves to **waiting** until what it waits on changes or someone writes on it), `K` twice close the agent's Rex
 session, or on a closed one drop it from the queue (its worktree and report stay), `c` list or fold
 the closed agents, `space` or `→` read the row (again for its whole text, which `space` then

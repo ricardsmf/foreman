@@ -81,7 +81,7 @@ func (q *queueModel) detailLines(it queueItem) []string {
 	// Under a prompt or a question, which the detail starts with, else over the rest.
 	switch {
 	case len(it.Ports) == 0:
-	case it.Agent == "blocked" || it.Question != nil:
+	case it.Agent == "blocked" || it.Question != nil || len(it.Inbox) > 0:
 		lines = append(slices.Clone(lines), "", portsLine(it.Ports))
 	default:
 		lines = append([]string{portsLine(it.Ports), ""}, lines...)
@@ -160,6 +160,11 @@ func itemLabel(it queueItem) (string, string) {
 		return fg(cRed, "●"), fg(cRed, "asks you")
 	case len(it.Decisions) > 0 && it.Group == toReview:
 		return fg(cGreen, "✓"), fg(cGreen, fmt.Sprintf("went on, %d to confirm", len(it.Decisions)))
+	}
+	if _, ok := it.asksInbox(); ok {
+		return fg(cRed, "●"), fg(cRed, "asks in the Inbox")
+	}
+	switch {
 	case it.Agent == "working":
 		return fg(cYellow, "●"), fg(cYellow, "working")
 	case it.Agent == "blocked" && it.Waits == "auth":
@@ -356,6 +361,9 @@ func (q *queueModel) card(it queueItem, sel bool, width int) []string {
 	if asked, _, ok := it.pendingQuestion(); ok && when.IsZero() {
 		when = asked.At
 	}
+	if ask, ok := it.asksInbox(); ok && when.IsZero() {
+		when = ask.Since
+	}
 	body := []string{lr(mark+" "+bold(shortKey(it))+" "+what, fg(cOverlay, age(when)), cw)}
 	for _, l := range wrapN(itemTitle(it), cw, 2) {
 		body = append(body, fg(cSubtext, l))
@@ -386,6 +394,9 @@ func (q *queueModel) cardBody(it queueItem, width int) []string {
 	}
 	if it.Kind == prItem {
 		return factsLine(prFacts(it), width)
+	}
+	if ask, ok := it.asksInbox(); ok {
+		return append(wrapN(ask.Prompt, width, 6), "", fg(cOverlay, inboxNote(it)))
 	}
 	var out []string
 	if it.Agent == "blocked" {
@@ -549,6 +560,7 @@ func (q *queueModel) keys() string {
 // rowKeys are the keys of the row under the cursor, the likeliest first.
 func (q *queueModel) rowKeys(it queueItem) []string {
 	asked, decision, asks := it.pendingQuestion()
+	_, inbox := it.asksInbox()
 	pick := ""
 	if n := len(asked.Options); n > 0 {
 		pick = fmt.Sprintf("1–%d choose", n)
@@ -565,6 +577,10 @@ func (q *queueModel) rowKeys(it queueItem) []string {
 			recommended = "a take the recommended"
 		}
 		keys = nonEmpty(pick, recommended, "f write an answer", "space read", "enter go to it")
+	case inbox && it.Agent == "":
+		keys = []string{"i open its Inbox thread", "space read", "enter resume", "x reviewed"}
+	case inbox:
+		keys = []string{"i open its Inbox thread", "space read", "enter go to it", "f reply", "x reviewed"}
 	case pressable(it) && q.seen[detailKey(it)] != "":
 		keys = []string{"y press enter", "n press esc", "space read", "enter go to it", "f reply"}
 	case it.Kind == prItem:

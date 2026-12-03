@@ -401,6 +401,7 @@ func (q *queueModel) itemBrief(it queueItem, width, h int) []string {
 	detail := q.details[detailKey(it)]
 	d := q.doc(it)
 	asked, decision, asks := it.pendingQuestion()
+	ask, inbox := it.asksInbox()
 	switch {
 	case asks:
 		label := fg(cRed, "Asks you")
@@ -421,6 +422,13 @@ func (q *queueModel) itemBrief(it queueItem, width, h int) []string {
 		if n := len(it.Decisions); n > 1 || (n > 0 && !decision) {
 			out = append(out, "", fg(cOverlay, plural(n, "more question")+" it went on without, in the whole text"))
 		}
+		if d.head != "" {
+			out = append(append(out, ""), wrapN(inline(d.head), width, 3)...)
+			out = append(out, outlineLines(d, "Also in the report", width)...)
+		}
+	case inbox:
+		out = append(out, fg(cRed, "Asks in the Inbox")+fg(cOverlay, ": "+inboxNote(it)), "")
+		out = append(out, wrap(ask.Prompt, width)...)
 		if d.head != "" {
 			out = append(append(out, ""), wrapN(inline(d.head), width, 3)...)
 			out = append(out, outlineLines(d, "Also in the report", width)...)

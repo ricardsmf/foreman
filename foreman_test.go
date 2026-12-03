@@ -3170,6 +3170,8 @@ func TestMain(m *testing.M) {
 			panic(err)
 		}
 		stateFile = filepath.Join(dir, "state.json")
+		// Nor asks a Plannotator Inbox that runs on this Mac for its threads.
+		inboxRegistry = filepath.Join(dir, "inbox.json")
 		// Nor shows a notification on this Mac, unless it puts its own in notify's place.
 		notify = func(string, string, string) error { return nil }
 		code := m.Run()

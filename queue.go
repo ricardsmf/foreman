@@ -87,6 +87,8 @@ type queueItem struct {
 	// nothing waits on any more: its session closed, or its foreman ask is gone.
 	Question *Question
 	Left     bool
+	// Inbox are the questions it has open in Plannotator's Inbox, the longest wait first.
+	Inbox []inboxAsk
 	// Decisions are the questions the agent went on without, oldest first.
 	Decisions []Question
 	// Oracles are the checks the agent recorded with foreman oracle, as each stands.
@@ -199,12 +201,22 @@ func (it queueItem) pendingQuestion() (q Question, decision, ok bool) {
 func (it queueItem) pending() bool { return it.Group == needsYou || it.Group == toReview }
 
 // urgent is whether the item is blocked on me rather than done: an agent that asks, failed, or
-// put a question to me in foreman ask that I haven't answered, whether it still waits there or not.
+// put a question to me that I haven't answered, in foreman ask, whether it still waits there or
+// not, or in Plannotator's Inbox.
 func (it queueItem) urgent() bool {
 	if it.Kind == prItem {
 		return it.Group == needsYou
 	}
-	return it.Agent == "blocked" || it.Agent == "error" || it.Question != nil
+	return it.Agent == "blocked" || it.Agent == "error" || it.Question != nil || len(it.Inbox) > 0
+}
+
+// asksInbox is the question the row shows from the Inbox, while it waits on me: the agent's own
+// prompt, its failure and a question in foreman ask come before it.
+func (it queueItem) asksInbox() (inboxAsk, bool) {
+	if len(it.Inbox) == 0 || it.Group != needsYou || it.Agent == "blocked" || it.Agent == "error" || it.Question != nil {
+		return inboxAsk{}, false
+	}
+	return it.Inbox[0], true
 }
 
 // queuedPr is whether the PR waits on me: mine and blocked, or mine and approved (the board files
@@ -462,6 +474,10 @@ func queueItems(s State, sessions []rexSession, prs []Pr) []queueItem {
 			if it.Left = it.Agent == "" || q.GaveUp || (q.Pid != 0 && !askRuns(q.Pid)); it.Left {
 				it.Sig += " left"
 			}
+		}
+		it.Inbox = inboxAsks(d.Dir)
+		for _, a := range it.Inbox {
+			it.Sig += fmt.Sprintf(" i%s %d", a.Thread, a.Since.Unix())
 		}
 		it.Decisions = s.Decisions[key]
 		it.Oracles = readOracles(key)
@@ -730,8 +746,10 @@ func (q *queueModel) say(text string, c color.Color) {
 }
 
 // pollQueue reads the state file and the sessions: from Rex's events while they arrive, which
-// costs no call, else by listing them. It logs the reports written since the last poll.
+// costs no call, else by listing them, and asks Plannotator's Inbox what waits there. It logs the
+// reports written since the last poll.
 func pollQueue() tea.Msg {
+	setInbox(readInbox())
 	sessions, err := agentSessions()
 	return queueStateMsg{noteReports(loadState()), sessions, err == nil, watchRuns()}
 }
@@ -883,7 +901,7 @@ func itemDetail(it queueItem) []string {
 		}
 		return append(prWaitLines(it), strings.Split(prMarkdown(*it.Pr, v), "\n")...)
 	}
-	out := questionLines(it)
+	out := append(questionLines(it), inboxLines(it)...)
 	if it.Report != "" {
 		b, err := os.ReadFile(it.Report)
 		if err != nil {
@@ -1173,6 +1191,13 @@ func (q *queueModel) input(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		q.say(said, cOverlay)
 		return q.browse(it.Ports[n].url())
+	case "i":
+		if len(it.Inbox) == 0 {
+			q.say(it.Key+" asks nothing in the Plannotator Inbox", cOverlay)
+			return nil
+		}
+		q.say("Opened the Inbox thread "+it.Key+" asks in", cOverlay)
+		return q.browse(it.Inbox[0].URL)
 	case "o", "O":
 		url := ""
 		switch {

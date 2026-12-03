@@ -93,6 +93,8 @@ type agentInfo struct {
 	// waits on it any more: the answer goes to the agent as a message.
 	Question *Question `json:"question,omitempty"`
 	Left     bool      `json:"left,omitempty"`
+	// Inbox are the questions it has open in Plannotator's Inbox, each with the page that answers it.
+	Inbox []inboxAsk `json:"inbox,omitempty"`
 	// Decisions are the questions the agent went on without, taking what it recommended.
 	Decisions []Question `json:"decisions,omitempty"`
 	// Oracles are the checks it recorded with foreman oracle: each one's last result, and whether
@@ -127,7 +129,7 @@ func agentInfoOf(it queueItem, s State) agentInfo {
 		Key: it.Key, Kind: kindName(it), Group: groupNames[it.Group], State: cmp.Or(it.Agent, "closed"),
 		Title: it.Title, Session: it.Session, Pane: it.Block, WaitsFor: it.Waits, Dir: it.Dir, Report: it.Report,
 		Screenshots: it.Shots, Videos: it.Videos, Question: it.Question, Left: it.Left, Decisions: it.Decisions,
-		Oracles: it.Oracles,
+		Oracles: it.Oracles, Inbox: it.Inbox,
 	}
 	if it.Kind == prItem {
 		a.State, a.Session, a.Pane, a.URL, a.Status, a.WaitsFor = "", "", "", it.Pr.URL, it.Pr.Status, it.Wait
@@ -197,6 +199,7 @@ func runAgents(argv []string, out io.Writer) error {
 	}
 	s := loadState()
 	infos := []agentInfo{}
+	setInbox(readInbox())
 	items := queueItems(s, sessions, prs)
 	for _, it := range items {
 		infos = append(infos, agentInfoOf(it, s))
@@ -225,6 +228,8 @@ func writeAgents(out io.Writer, infos []agentInfo) error {
 			state = "left a question"
 		case a.Question != nil:
 			state = "asks you"
+		case len(a.Inbox) > 0 && a.Group == groupNames[needsYou] && a.State != "blocked" && a.State != "error":
+			state = "asks in the Inbox"
 		}
 		note := ""
 		if a.Report != "" {
