@@ -468,6 +468,11 @@ shows the question on the agent's row.
   conversations with every session started there, and shows none.
 - `foreman agents` says `asks in the Inbox`, and with `--json` lists the questions as `inbox`.
   `foreman wait` doesn't know of them: to it the agent is done.
+- The Inbox shows where each agent runs, with its Rex status, and goes to its pane. It takes
+  that from `REX_SESSION` and `REX_BLOCK`, and Rex gives a pane `REX_BLOCK` alone. So every
+  session foreman starts (an agent's, a watcher's, the orchestrator's) asks `rex whoami` for
+  its session and sets `REX_SESSION` before it runs its command. A dispatch from before that
+  shows in the Inbox with no pane.
 
 ## Reviews
 

@@ -130,9 +130,26 @@ func decodeSessions(out string) ([]rexSession, error) {
 	return sessions, nil
 }
 
+// sessionEnv sets REX_SESSION to the session the pane is in, then runs the command it is given.
+// Rex gives a pane its block alone, and the session's ID exists only once the session does, so
+// the pane asks for it. Without Rex's answer the command runs all the same.
+const sessionEnv = `s=$("${REX_BIN_DIR:+$REX_BIN_DIR/}rex" --timeout 3s whoami --json 2>/dev/null |
+  sed -n 's/.*"session_id": *"\(session:[^"]*\)".*/\1/p' | head -n 1)
+[ -n "$s" ] && export REX_SESSION="$s"
+exec "$@"`
+
+// inSession is the command run with REX_SESSION set: Plannotator's Inbox takes an agent's pane
+// from REX_SESSION and REX_BLOCK, to show its Rex status and go to it.
+func inSession(cmd []string) []string {
+	if len(cmd) == 0 {
+		return cmd
+	}
+	return append([]string{"/bin/sh", "-c", sessionEnv, "sh"}, cmd...)
+}
+
 func (rexCLI) newSession(label, cwd, window string, cmd []string) (id, block string, err error) {
 	// `rex new` starts the session in the background; the app stays where it is.
-	args := append([]string{"new", label, "--json", "--cwd", cwd, "--window", window, "--"}, cmd...)
+	args := append([]string{"new", label, "--json", "--cwd", cwd, "--window", window, "--"}, inSession(cmd)...)
 	out, err := sh("", "rex", args...)
 	if err != nil {
 		return "", "", err
