@@ -42,8 +42,6 @@ func (q *queueModel) body(width, h int) []string {
 	switch {
 	case q.help:
 		return indent(renderHelp("queue", queueHelp, width-2, h, &q.helpScroll), 1)
-	case q.review != nil:
-		return indent(q.renderReview(width-2, h), 1)
 	case q.tab == todayTab:
 		return indent(q.renderToday(width-2, h), 1)
 	case q.tab == statsTab:
@@ -59,7 +57,7 @@ func (q *queueModel) statusLine() (string, color.Color, time.Time) {
 // reader is the reading pane of the item under the cursor: its brief, or its whole text.
 func (q *queueModel) reader(width, h int) []string {
 	it, ok := q.current()
-	if q.reading == 0 || !ok || q.help || q.review != nil || q.tab != listTab || q.feedback != nil {
+	if q.reading == 0 || !ok || q.help || q.tab != listTab || q.feedback != nil {
 		return nil
 	}
 	tw := paneText(width)
@@ -508,8 +506,6 @@ func (q *queueModel) keys() string {
 	switch {
 	case q.help:
 		return "↑↓ scroll · any other key back"
-	case q.review != nil:
-		return q.reviewKeys()
 	case q.tab == todayTab:
 		return "↑↓ pick · enter go to it, dispatch or open · o open · space scroll · tab stats · ? keys"
 	case q.tab == statsTab:

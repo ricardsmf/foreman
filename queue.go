@@ -639,7 +639,7 @@ type queueModel struct {
 	docs         map[string]doc      // by key + sig: the item's report, read for its card and brief
 	details      map[string][]string // by key + sig
 	feedback     *reply              // the reply being typed to an agent
-	review       *diffReview         // the diff of an agent's work, where I comment on lines
+	reviewing    map[string]bool     // by key: the agents whose diff is open in plannotator review
 	confirmKill  string              // the session the first K asked to close
 	seen         map[string]string   // by key + sig: the seen token of the prompt a detail shows
 	portNext     map[string]int      // by key: which of an agent's ports p opens next
@@ -971,8 +971,8 @@ func (q *queueModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if q.tab == todayTab {
 			q.loadToday()
 		}
-	case queueDiffMsg:
-		q.takeDiff(msg)
+	case queueReviewedMsg:
+		return q, q.takeReview(msg)
 	case queueStatsMsg:
 		q.statsLoading = false
 		// A count of the days or the grouping I have since left is counted again.
@@ -995,9 +995,6 @@ func (q *queueModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return q, q.loadPrs()
 		}
 	case tea.PasteMsg:
-		if r := q.review; r != nil && r.typing {
-			r.text = insertText(r.text, r.back, strings.Join(strings.Fields(msg.Content), " "))
-		}
 		if q.feedback != nil {
 			q.feedback.text = insertText(q.feedback.text, q.feedback.back, strings.Join(strings.Fields(msg.Content), " "))
 		}
@@ -1005,9 +1002,6 @@ func (q *queueModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if q.help {
 			q.help = helpInput(msg, &q.helpScroll)
 			return q, nil
-		}
-		if q.review != nil {
-			return q, q.reviewInput(msg)
 		}
 		if q.feedback != nil {
 			return q, q.feedbackInput(msg)

@@ -2,9 +2,12 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -88,167 +91,105 @@ func TestOracleCountsAndFlagsNeverRed(t *testing.T) {
 	}
 }
 
-const sampleDiff = `diff --git a/app.go b/app.go
-index 1111111..2222222 100644
---- a/app.go
-+++ b/app.go
-@@ -10,3 +10,4 @@ func run() {
- 	a := 1
--	b := 2
-+	b := 3
-+	c := 4
- 	return a
-@@ -40 +41 @@ func other() {
---- a dashed line that was removed
-+++ a plus line that was added
-diff --git a/gone.txt b/gone.txt
-deleted file mode 100644
---- a/gone.txt
-+++ /dev/null
-@@ -1,2 +0,0 @@
--first
--second
-\ No newline at end of file
-`
-
-// A diff's lines know their file and their number, in the new file or for a removed line in the
-// old, and a hunk's lines are counted off its header, whatever they look like.
-func TestParseDiff(t *testing.T) {
-	lines := parseDiff(sampleDiff)
-	at := func(text string) diffLine {
-		t.Helper()
-		for _, l := range lines {
-			if l.text == text {
-				return l
-			}
-		}
-		t.Fatalf("no line %q", text)
-		return diffLine{}
-	}
-	for _, tc := range []struct {
-		text  string
-		hunk  bool
-		where string
-	}{
-		{" 	a := 1", true, "app.go:10"},
-		{"-	b := 2", true, "app.go, removed line 11"},
-		{"+	b := 3", true, "app.go:11"},
-		{"+	c := 4", true, "app.go:12"},
-		{" 	return a", true, "app.go:13"},
-		{"--- a dashed line that was removed", true, "app.go, removed line 40"},
-		{"+++ a plus line that was added", true, "app.go:41"},
-		{"-second", true, "gone.txt, removed line 2"},
-	} {
-		if l := at(tc.text); l.hunk != tc.hunk || l.where() != tc.where {
-			t.Errorf("%q: hunk %t, %s; want %t, %s", tc.text, l.hunk, l.where(), tc.hunk, tc.where)
-		}
-	}
-	for _, text := range []string{"diff --git a/app.go b/app.go", "+++ b/app.go", "@@ -10,3 +10,4 @@ func run() {", "\\ No newline at end of file", "+++ /dev/null"} {
-		if at(text).hunk {
-			t.Errorf("%q takes a comment; it is no line of the change", text)
-		}
-	}
-}
-
-// r on an agent shows its diff; comments go on lines of the change and reach the agent as one
-// reply that names the file they are written to.
-func TestReviewSendsCommentsAsOneReply(t *testing.T) {
+// r opens the agent's work since its dispatch in plannotator review, one at a time; what I annotate
+// there reaches the agent as review.md and a pointer typed into its pane, and an approval sends
+// nothing.
+func TestReviewInPlannotator(t *testing.T) {
 	rex := useFakeRex(t)
 	tempState(t)
 	dir := t.TempDir()
+	git(t, dir, "init", "-q", "-b", "main")
+	git(t, dir, "commit", "-q", "--allow-empty", "-m", "base")
+	start := git(t, dir, "rev-parse", "HEAD")
+	git(t, dir, "commit", "-q", "--allow-empty", "-m", "the work")
 	dispatched(t, "FLD-1", dir)
-	_, _ = updateState(func(s *State) { s.change("FLD-1", func(d *Dispatched) { d.Session, d.ID = "s1", "a" }) })
+	_, _ = updateState(func(s *State) {
+		s.change("FLD-1", func(d *Dispatched) { d.Session, d.ID, d.StartedFrom = "s1", "a", start })
+	})
+	var calls [][]string
+	reply, fail := "", error(nil)
+	old := plannotator
+	t.Cleanup(func() { plannotator = old })
+	plannotator = func(_ context.Context, args ...string) ([]byte, error) {
+		calls = append(calls, args)
+		return []byte(reply), fail
+	}
 	q := &queueModel{details: map[string][]string{}, width: 100, height: 30, state: loadState(),
 		sessions: []rexSession{{ID: "s1", Label: "fld-1", State: "idle", Block: "b1"}}}
 	q.rebuild()
-	press := func(key tea.KeyPressMsg) tea.Cmd {
-		_, cmd := q.Update(key)
+	press := func() tea.Cmd {
+		_, cmd := q.Update(tea.KeyPressMsg{Code: 'r', Text: "r"})
 		return cmd
 	}
-	letter := func(r rune) tea.KeyPressMsg { return tea.KeyPressMsg{Code: r, Text: string(r)} }
-	typeText := func(text string) {
-		for _, r := range text {
-			press(letter(r))
-		}
+	review := press()
+	if review == nil {
+		t.Fatalf("r: no review started: %q", q.status)
 	}
-	if cmd := press(letter('r')); cmd == nil || q.review == nil || !q.review.loading {
-		t.Fatalf("r: no diff asked for")
+	if again := press(); again != nil || !strings.Contains(q.status, "open in Plannotator already") {
+		t.Errorf("r again while the review is open: %q", q.status)
 	}
-	q.Update(queueDiffMsg{key: "FLD-1", from: "abcdef123456", out: sampleDiff})
-	r := q.review
-	if r.loading || r.lines[r.cursor].text != " 	a := 1" {
-		t.Fatalf("the cursor starts on %q; want the first line of the change", r.lines[r.cursor].text)
+	reply = `{"decision":"annotated","message":"## app.go:11\n\nwhy 3?"}`
+	_, send := q.Update(review())
+	if len(calls) != 1 {
+		t.Fatalf("plannotator ran %d times; want once", len(calls))
 	}
-	// A header takes no comment.
-	press(tea.KeyPressMsg{Code: tea.KeyUp})
-	if press(letter('c')); r.typing {
-		t.Error("c on a hunk's header opened a comment")
+	args := calls[0]
+	if args[0] != "review" || args[len(args)-1] != dir || argOf(args, "--base") != start ||
+		argOf(args, "--diff-type") != "since-base" || argOf(args, "--title") != "FLD-1: FLD-1" || !slices.Contains(args, "--json") {
+		t.Errorf("plannotator %q", args)
 	}
-	press(tea.KeyPressMsg{Code: tea.KeyDown})
-	press(tea.KeyPressMsg{Code: tea.KeyDown})
-	press(tea.KeyPressMsg{Code: tea.KeyDown})
-	press(letter('c'))
-	typeText("why 3?")
-	press(tea.KeyPressMsg{Code: tea.KeyEnter})
-	press(letter('n'))
-	if r.lines[r.cursor].text != "--- a dashed line that was removed" {
-		t.Fatalf("n went to %q; want the next hunk's first line", r.lines[r.cursor].text)
+	if send == nil {
+		t.Fatalf("annotated: nothing sent: %q", q.status)
 	}
-	press(letter('c'))
-	typeText("keep it")
-	press(tea.KeyPressMsg{Code: tea.KeyEnter})
-	// One more, then dropped.
-	press(tea.KeyPressMsg{Code: tea.KeyDown})
-	press(letter('c'))
-	typeText("x")
-	press(tea.KeyPressMsg{Code: tea.KeyEnter})
-	press(letter('x'))
-	screen := ansi.Strip(q.content())
-	for _, want := range []string{"Review · FLD-1 · since abcdef12 · 2 comments", "↳ keep it", "s send them to the agent"} {
-		if !strings.Contains(screen, want) {
-			t.Errorf("the review lacks %q:\n%s", want, screen)
-		}
-	}
-	if n := len(strings.Split(q.content(), "\n")); n != 30 {
-		t.Errorf("the review is %d lines; want the pane's 30", n)
-	}
-	// esc with comments unsent asks first.
-	if press(tea.KeyPressMsg{Code: tea.KeyEscape}); q.review == nil {
-		t.Fatal("esc dropped the comments unasked")
-	}
-	send := press(letter('s'))
-	if send == nil || q.review != nil {
-		t.Fatalf("s: nothing sent, or the review still shows")
-	}
-	said := deliverNow(t, send)
-	if said != "✓ Sent FLD-1 2 comments in its pane" {
+	if said := deliverNow(t, send); said != "✓ Sent FLD-1 the review in its pane" {
 		t.Errorf("said %q", said)
 	}
 	file := filepath.Join(evidenceDir("FLD-1"), "review.md")
-	b, err := os.ReadFile(file)
-	if err != nil {
-		t.Fatal(err)
+	if b, err := os.ReadFile(file); err != nil || string(b) != "## app.go:11\n\nwhy 3?\n" {
+		t.Errorf("review.md: %q, %v", b, err)
 	}
-	want := "# Review of FLD-1's changes\n\n2 comments on the diff of your work since it started. Each names the file and line it is on, then shows the line.\n\n" +
-		"## 1. app.go:11\n\n    +	b := 3\n\nwhy 3?\n\n## 2. app.go, removed line 40\n\n    --- a dashed line that was removed\n\nkeep it\n"
-	if string(b) != want {
-		t.Errorf("review.md:\n%s\nwant:\n%s", b, want)
-	}
-	typed := "send s1 b1 I reviewed your changes and left 2 comments on lines of the diff, in " + file + ". Read it and address each one."
+	typed := "send s1 b1 I reviewed your changes and left my review in " + file + ". Read it and address each point."
 	if len(rex.calls) != 2 || rex.calls[0] != typed || rex.calls[1] != "press s1 b1 enter" {
 		t.Errorf("typed into the pane: %q", rex.calls)
 	}
-	if log := logLines(readLog("FLD-1")); len(log) != 3 || !strings.HasSuffix(log[2], "**me sends**: 2 comments on its diff") {
+	if log := logLines(readLog("FLD-1")); len(log) != 3 || !strings.HasSuffix(log[2], "**me sends**: my review of its diff") {
 		t.Errorf("the log: %q", log)
 	}
 
-	// Nothing to review, and what r doesn't take.
-	press(letter('r'))
-	if q.Update(queueDiffMsg{key: "FLD-1"}); q.review != nil || !strings.Contains(q.status, "changed nothing") {
-		t.Errorf("an empty diff: review %v, status %q", q.review, q.status)
+	// Closed, the review can be opened again; an approval, a closed page and a failure send nothing.
+	rex.calls = nil
+	for _, tc := range []struct {
+		reply  string
+		fail   error
+		status string
+	}{
+		{`{"decision":"approved","message":"# Code Review\nCode review completed — no changes requested."}`, nil, "✓ FLD-1: approved in Plannotator"},
+		{`{"decision":"dismissed","message":"Review session closed without feedback."}`, nil, "nothing went to the agent"},
+		{`{"decision":"annotated","message":""}`, nil, "nothing went to the agent"},
+		{"", errors.New("plannotator review: no such folder\nmore"), "plannotator review: no such folder"},
+	} {
+		reply, fail = tc.reply, tc.fail
+		review := press()
+		if review == nil {
+			t.Fatalf("r after the last review closed: %q", q.status)
+		}
+		if _, cmd := q.Update(review()); cmd != nil || !strings.Contains(q.status, tc.status) {
+			t.Errorf("%s: status %q, sent %t", tc.reply, q.status, cmd != nil)
+		}
 	}
-	if cmd := q.openReview(queueItem{Kind: agentItem, Key: "app#3", Dir: dir}); cmd != nil || q.review != nil {
-		t.Error("r opened a review agent's diff")
+	if len(rex.calls) != 0 {
+		t.Errorf("sent the agent %q", rex.calls)
+	}
+	// Approved with notes, the notes go as a review does.
+	reply, fail = `{"decision":"approved","message":"# Code Review — Approved with Notes\nname it better"}`, nil
+	if _, send := q.Update(press()()); send == nil || deliverNow(t, send) != "✓ Sent FLD-1 the review in its pane" {
+		t.Errorf("approved with notes: %q", q.status)
+	}
+
+	// What r doesn't take.
+	n := len(calls)
+	if cmd := q.openReview(queueItem{Kind: agentItem, Key: "app#3", Dir: dir}); cmd != nil || len(calls) != n {
+		t.Error("r reviewed a review agent's work")
 	}
 }
 

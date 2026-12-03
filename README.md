@@ -214,7 +214,7 @@ one without `--repo`.
   nothing outside its directory unless the task asks. It has no branch to commit on and gets no
   oracles.
 - Its agent is remembered apart from every repo's, and starts on Claude until one is picked.
-- In the queue it is a task like the others: `d` has no diff to show, `r` no commits to review,
+- In the queue it is a task like the others: `d` and `r` have no diff to show,
   and `^x` lists it once its session is closed and removes its scratch directory with the rest.
 
 ### `foreman dispatch`
@@ -413,7 +413,7 @@ with `f` or `foreman reply`.
   its session and sets `REX_SESSION` before it runs its command. A dispatch from before that
   shows in the Inbox with no pane.
 - What agents asked with `foreman ask`, before the Inbox, stays in the [event log](#state). The
-  current dispatch's entries, with the messages the orchestrator sent the agent and my comments on
+  current dispatch's entries, with the messages the orchestrator sent the agent and my reviews of
   its diff, are shown under **Questions** in the item's whole text.
 
 ## Reviews
@@ -496,14 +496,16 @@ them.
 An agent commits on its branch and stops there, so its work has no PR to review yet. Two ways to
 review it first:
 
-- `r` on its row in the queue shows the diff `d` shows, from the commit its dispatch started on,
-  in the queue's own pane. `↑↓` pick a line (`^u`/`^d` move ten, `n`/`p` to the next or the
-  previous hunk, `g`/`G` to the ends); `c` or `enter` writes a comment on it, or changes the one
-  it has, and `x` drops it. A commented line is marked `●`, with the comment under it. `s` sends
-  them as one reply: they are written to `review.md` beside the agent's report, each with its file
-  and line and the line itself, and the agent is told to read that file and address each one, in
-  its pane, or for a closed agent as the first turn of its resumed session. `esc` goes back to
-  the queue, and asks once more while comments are unsent.
+- `r` on its row in the queue opens the diff `d` shows in `plannotator review`, in the browser:
+  `--base` the commit its dispatch started on and `--diff-type since-base`, so what it committed
+  and what it hasn't, untracked files too, titled `KEY: title`. It runs in the background until
+  you submit the review or close its page, for up to eight hours; `r` again meanwhile says it is
+  open rather than opening another. Annotated, or approved with notes, the review Plannotator
+  prints is written to `review.md` beside the agent's report, and the agent is told to read that
+  file and address each point, in its pane, or for a closed agent as the first turn of its resumed
+  session. Approved with no notes, the status line says so (`✓ KEY: approved in Plannotator`);
+  closed with nothing to send, it says nothing went to the agent; either way the agent hears
+  nothing. A failing `plannotator` shows its first line there.
 - `foreman dispatch --review KEY` puts another agent on it: a read-only review of the commits
   KEY's agent made since its dispatch, so of at least one. KEY is a ticket's, a task's or a fix's
   dispatch. The reviewer is a task of the same repo, `task:<repo>-<n>`, titled `Review KEY: …`,
@@ -594,7 +596,7 @@ the ticket its title or branch names; with no agent, to the board's dispatch for
 with no ticket, the browser), `f` type a reply that is sent to the agent's pane, `y` or `n` answer the prompt an agent waits on (see [Answering a
 prompt](#answering-a-prompt)), `v` show its videos, screenshots and captures in a browser beside the board (see [Reports and
 evidence](#reports-and-evidence)), `d` the worktree's diff in git's
-pager, `r` that diff in the queue, to [comment on its lines](#reviewing-work-before-its-pr), `m` have the agent on a PR that [conflicts](#a-pr-that-conflicts) merge its base in, `t` have the agent on a PR with [review threads](#a-pr-with-review-threads) address them, `o` the ticket or PR in a browser [beside the board](#pages-beside-the-board), `O` in the system browser (either way a PR's news is then read), `p` a [port](#ports) its session listens on, `i` the thread of a question it asks in [Plannotator's Inbox](#questions-from-agents), `x` mark reviewed (the agent moves to idle or closed
+pager, `r` that diff in [Plannotator's review](#reviewing-work-before-its-pr), sent to the agent when you submit it, `m` have the agent on a PR that [conflicts](#a-pr-that-conflicts) merge its base in, `t` have the agent on a PR with [review threads](#a-pr-with-review-threads) address them, `o` the ticket or PR in a browser [beside the board](#pages-beside-the-board), `O` in the system browser (either way a PR's news is then read), `p` a [port](#ports) its session listens on, `i` the thread of a question it asks in [Plannotator's Inbox](#questions-from-agents), `x` mark reviewed (the agent moves to idle or closed
 until it writes a new report or asks a new question; a PR moves to **waiting** until what it waits on changes or someone writes on it), `K` twice close the agent's Rex
 session, or on a closed one drop it from the queue (its worktree and report stay), `c` list or fold
 the closed agents, `space` or `→` read the row (again for its whole text, which `space` then
@@ -1043,7 +1045,7 @@ see [Waking a watcher](#waking-a-watcher). `at` is optional too, with `prs` or w
   `orchestrator`, `me` or `foreman`, for what foreman saw itself. `kind` is one of:
   - `dispatched`, with `title`, `agent`, `dir` (where the agent works), `repo` (its main checkout)
     and `startedFrom`.
-  - `reply` (a message the orchestrator sent it) and `review` (my comments on its diff, sent),
+  - `reply` (a message the orchestrator sent it) and `review` (my review of its diff in Plannotator, sent),
     and from before agents asked in the Inbox, `foreman ask`'s `question`, `decision`, `answer`,
     `confirm`, `aside` and `expired`: what the queue lists under **Questions**.
   - `reported` the first time the queue or `foreman watch` sees its `report.md`, and

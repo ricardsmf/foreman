@@ -1,274 +1,105 @@
 package main
 
-// Reviewing an agent's work before any of it is in a PR: the queue's r shows the diff since its
-// dispatch, where I comment on lines and send the comments to the agent as one reply, and
-// foreman dispatch --review puts another agent on it.
+// Reviewing an agent's work before any of it is in a PR: the queue's r opens the diff since its
+// dispatch in plannotator review and sends the agent what I submit there, and foreman dispatch
+// --review puts another agent on it.
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 )
 
-// A diffLine is a line of a diff as git prints it, and where it is in the change: its file and,
-// in a hunk, its number in the new file, or for a removed line in the old one.
-type diffLine struct {
-	text    string
-	file    string
-	line    int
-	removed bool
-	hunk    bool // a line of a hunk, which a comment can be on
+// reviewWait is how long r waits on a review in Plannotator, which ends when I submit it or close
+// its page: hours, it may be.
+const reviewWait = 8 * time.Hour
+
+// plannotatorApproved is what plannotator review prints for an approval with no notes.
+const plannotatorApproved = "# Code Review\nCode review completed — no changes requested."
+
+type queueReviewedMsg struct {
+	key string
+	out []byte
+	err error
 }
 
-var hunkHead = regexp.MustCompile(`^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
-
-// parseDiff reads git's unified diff. A hunk's lines are counted off its header, so a line of
-// content that looks like a header ("--- a") stays content.
-func parseDiff(out string) []diffLine {
-	var lines []diffLine
-	file := ""
-	oldAt, newAt, oldLeft, newLeft := 0, 0, 0, 0
-	for _, text := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
-		l := diffLine{text: text, file: file}
-		switch {
-		case oldLeft > 0 || newLeft > 0:
-			l.hunk = true
-			switch {
-			case strings.HasPrefix(text, "+"):
-				l.line = newAt
-				newAt, newLeft = newAt+1, newLeft-1
-			case strings.HasPrefix(text, "-"):
-				l.line, l.removed = oldAt, true
-				oldAt, oldLeft = oldAt+1, oldLeft-1
-			case strings.HasPrefix(text, "\\"):
-				l.hunk = false
-			default:
-				l.line = newAt
-				oldAt, newAt, oldLeft, newLeft = oldAt+1, newAt+1, oldLeft-1, newLeft-1
-			}
-		case strings.HasPrefix(text, "diff --git "):
-			file, l.file = "", ""
-		case strings.HasPrefix(text, "--- a/") && file == "":
-			// Until +++ names the new file: a deleted one has only this name.
-			file = strings.TrimPrefix(text, "--- a/")
-			l.file = file
-		case strings.HasPrefix(text, "+++ b/"):
-			file = strings.TrimPrefix(text, "+++ b/")
-			l.file = file
-		default:
-			if m := hunkHead.FindStringSubmatch(text); m != nil {
-				oldAt, oldLeft = hunkRange(m[1], m[2])
-				newAt, newLeft = hunkRange(m[3], m[4])
-			}
-		}
-		lines = append(lines, l)
-	}
-	return lines
-}
-
-// hunkRange is a hunk header's start and count, the count being 1 when it is left out.
-func hunkRange(start, count string) (int, int) {
-	s, _ := strconv.Atoi(start)
-	n := 1
-	if count != "" {
-		n, _ = strconv.Atoi(count)
-	}
-	return s, n
-}
-
-// where names the line for the agent: its file and number.
-func (l diffLine) where() string {
-	if l.removed {
-		return fmt.Sprintf("%s, removed line %d", l.file, l.line)
-	}
-	return fmt.Sprintf("%s:%d", l.file, l.line)
-}
-
-// A diffReview is the queue's view of an agent's diff, with the comments I put on its lines.
-type diffReview struct {
-	key      string
-	from     string // the commit the diff starts from, "" for the index
-	loading  bool
-	lines    []diffLine
-	cursor   int
-	top      int
-	comments map[int]string // by the line's place in lines
-	typing   bool           // a comment on the cursor's line is being typed
-	text     string
-	back     int
-	leaving  bool // esc was pressed once with comments unsent
-}
-
-type queueDiffMsg struct {
-	key, from, out string
-	err            error
-}
-
-// openReview shows the diff of the agent's work since its dispatch, as d does in git's pager.
+// openReview opens the agent's work since its dispatch, committed or not, in plannotator review,
+// which waits until I submit it or close its page.
 func (q *queueModel) openReview(it queueItem) tea.Cmd {
 	switch {
 	case it.Kind != agentItem || it.Watcher || it.Orchestrator || it.review():
-		q.say("r comments on the work of a ticket's, a task's or a fix's agent", cOverlay)
+		q.say("r reviews the work of a ticket's, a task's or a fix's agent", cOverlay)
+		return nil
+	case noRepoTask(it.Key):
+		q.say("A task with no repo has no diff", cOverlay)
 		return nil
 	case !exists(it.Dir):
 		q.say(tilde(it.Dir)+" is gone", cOverlay)
 		return nil
+	case q.reviewing[it.Key]:
+		q.say(it.Key+"'s review is open in Plannotator already", cOverlay)
+		return nil
 	}
-	q.review = &diffReview{key: it.Key, loading: true, comments: map[int]string{}}
-	key, dir, started := it.Key, it.Dir, q.state.Dispatched[it.Key].StartedFrom
+	if q.reviewing == nil {
+		q.reviewing = map[string]bool{}
+	}
+	q.reviewing[it.Key] = true
+	q.say("Opening "+it.Key+"'s diff in Plannotator; what you submit there goes to the agent", cSubtext)
+	key, title, dir, started := it.Key, it.Title, it.Dir, q.state.Dispatched[it.Key].StartedFrom
 	return func() tea.Msg {
-		from := diffFrom(dir, false, started)
-		args := []string{"diff", "--no-color"}
-		if from != "" {
-			args = append(args, from)
+		// since-base shows the work from the merge base with HEAD to the working tree, untracked
+		// files too: what d shows.
+		args := []string{"review", "--diff-type", "since-base", "--title", key + ": " + title, "--json"}
+		if from := diffFrom(dir, false, started); from != "" {
+			args = append(args, "--base", from)
 		}
-		out, err := sh(dir, "git", args...)
-		return queueDiffMsg{key, from, out, err}
+		ctx, cancel := context.WithTimeout(context.Background(), reviewWait)
+		defer cancel()
+		out, err := plannotator(ctx, append(args, dir)...)
+		return queueReviewedMsg{key, out, err}
 	}
 }
 
-// takeDiff puts a loaded diff in the view that asked for it, the cursor on its first line of a hunk.
-func (q *queueModel) takeDiff(msg queueDiffMsg) {
-	r := q.review
-	if r == nil || r.key != msg.key || !r.loading {
-		return
-	}
-	if msg.err != nil || strings.TrimSpace(msg.out) == "" {
-		q.review = nil
-		if msg.err != nil {
-			q.say("git diff: "+firstLine(msg.err.Error()), cRed)
-		} else {
-			q.say(msg.key+" has changed nothing since it was dispatched", cOverlay)
-		}
-		return
-	}
-	r.loading, r.from, r.lines = false, msg.from, parseDiff(msg.out)
-	r.cursor = max(0, slices.IndexFunc(r.lines, func(l diffLine) bool { return l.hunk }))
-}
-
-// reviewInput takes a key on the diff: moving, commenting on the line under the cursor, sending.
-func (q *queueModel) reviewInput(msg tea.KeyPressMsg) tea.Cmd {
-	r := q.review
-	key := msg.String()
-	if key == "ctrl+c" {
-		return tea.Quit
-	}
-	if r.typing {
-		switch key {
-		case "esc":
-			r.typing = false
-		case "enter":
-			r.typing = false
-			if text := strings.TrimSpace(r.text); text != "" {
-				r.comments[r.cursor] = text
-			} else {
-				delete(r.comments, r.cursor)
-			}
-		default:
-			if text, back, ok := editText(r.text, r.back, msg); ok {
-				r.text, r.back = text, back
-			}
-		}
+// takeReview sends the agent what I submitted in Plannotator: my annotations, or the notes of an
+// approval. A bare approval or a closed page sends nothing.
+func (q *queueModel) takeReview(msg queueReviewedMsg) tea.Cmd {
+	delete(q.reviewing, msg.key)
+	if msg.err != nil {
+		q.say(firstLine(msg.err.Error()), cRed)
 		return nil
 	}
-	if key != "esc" && key != "q" {
-		r.leaving = false
-	}
-	move := func(to int) { r.cursor = max(0, min(to, len(r.lines)-1)) }
-	// hunk moves to the next line that starts a hunk, forwards or back.
-	hunk := func(step int) {
-		for n := r.cursor + step; n >= 0 && n < len(r.lines); n += step {
-			if strings.HasPrefix(r.lines[n].text, "@@") && !r.lines[n].hunk {
-				move(n + 1)
-				return
-			}
-		}
-	}
-	switch key {
-	case "esc", "q":
-		if len(r.comments) > 0 && !r.leaving {
-			r.leaving = true
-			q.say(fmt.Sprintf("%s unsent: s sends them, %s again drops them", plural(len(r.comments), "comment"), key), cYellow)
-			return nil
-		}
-		q.review = nil
-	case "up", "k", "ctrl+p":
-		move(r.cursor - 1)
-	case "down", "j", "ctrl+n":
-		move(r.cursor + 1)
-	case "ctrl+u", "pgup":
-		move(r.cursor - 10)
-	case "ctrl+d", "pgdown", "space":
-		move(r.cursor + 10)
-	case "g", "home":
-		move(0)
-	case "G", "end":
-		move(len(r.lines) - 1)
-	case "n":
-		hunk(1)
-	case "p":
-		hunk(-1)
-	case "c", "enter":
-		if r.loading || len(r.lines) == 0 {
-			return nil
-		}
-		if !r.lines[r.cursor].hunk {
-			q.say("A comment goes on a line of the change", cOverlay)
-			return nil
-		}
-		r.typing, r.text, r.back = true, r.comments[r.cursor], 0
-	case "x":
-		delete(r.comments, r.cursor)
-	case "s":
-		return q.sendReview()
-	}
-	return nil
-}
-
-// reviewText is the comments as the agent reads them, in the diff's order: each with the file
-// and line it is on, and the line itself.
-func reviewText(key string, r *diffReview) string {
-	out := []string{"# Review of " + key + "'s changes", "",
-		plural(len(r.comments), "comment") + " on the diff of your work since it started. Each names the file and line it is on, then shows the line."}
-	n := 0
-	for at, l := range r.lines {
-		c, ok := r.comments[at]
-		if !ok {
-			continue
-		}
-		n++
-		out = append(out, "", fmt.Sprintf("## %d. %s", n, l.where()), "", "    "+l.text, "", c)
-	}
-	return strings.Join(out, "\n") + "\n"
-}
-
-// sendReview writes the comments beside the agent's report and tells the agent to read them:
-// typed into its pane, or for a closed session, as the turn the resumed agent starts with.
-func (q *queueModel) sendReview() tea.Cmd {
-	r := q.review
-	if len(r.comments) == 0 {
-		q.say("No comment yet: c puts one on the line under the cursor", cOverlay)
+	var r struct{ Decision, Message string }
+	if err := json.Unmarshal(msg.out, &r); err != nil {
+		q.say("plannotator review: "+firstLine(err.Error()), cRed)
 		return nil
 	}
-	n := slices.IndexFunc(q.all, func(it queueItem) bool { return it.Kind == agentItem && it.Key == r.key })
+	text := strings.TrimSpace(r.Message)
+	switch {
+	case r.Decision == "approved" && (text == "" || text == plannotatorApproved):
+		q.say("✓ "+msg.key+": approved in Plannotator", cGreen)
+		return nil
+	case r.Decision == "dismissed" || text == "":
+		q.say(msg.key+"'s review closed with nothing to send; nothing went to the agent", cOverlay)
+		return nil
+	}
+	n := slices.IndexFunc(q.all, func(it queueItem) bool { return it.Kind == agentItem && it.Key == msg.key })
 	if n < 0 {
-		q.say(r.key+" is gone from the queue; nothing was sent", cYellow)
+		q.say(msg.key+" is gone from the queue; its review wasn't sent", cYellow)
 		return nil
 	}
-	it, state, text, count := q.all[n], q.state, reviewText(r.key, r), plural(len(r.comments), "comment")
-	q.review = nil
-	q.say("Sending "+it.Key+" "+count+"…", cSubtext)
+	it, state := q.all[n], q.state
+	q.say("Sending "+it.Key+" the review…", cSubtext)
 	return tea.Sequence(func() tea.Msg {
-		said, err := deliverReview(state, it, text, count)
+		said, err := deliverReview(state, it, text+"\n")
 		if err != nil {
 			return queueStatusMsg{text: "Review of " + it.Key + ": " + firstLine(err.Error()), color: cRed}
 		}
@@ -276,10 +107,12 @@ func (q *queueModel) sendReview() tea.Cmd {
 	}, pollQueue)
 }
 
-// reviewFile is where my comments on a dispatch's diff are kept for its agent to read.
+// reviewFile is where my review of a dispatch's diff is kept for its agent to read.
 func reviewFile(key string) string { return filepath.Join(evidenceDir(key), "review.md") }
 
-func deliverReview(s State, it queueItem, text, count string) (string, error) {
+// deliverReview writes the review beside the agent's report and tells the agent to read it: typed
+// into its pane, or for a closed session, as the turn the resumed agent starts with.
+func deliverReview(s State, it queueItem, text string) (string, error) {
 	file := reviewFile(it.Key)
 	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 		return "", err
@@ -287,112 +120,18 @@ func deliverReview(s State, it queueItem, text, count string) (string, error) {
 	if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
 		return "", err
 	}
-	message := fmt.Sprintf("I reviewed your changes and left %s on lines of the diff, in %s. Read it and address each one.", count, file)
-	said := "✓ Sent " + it.Key + " " + count + " in its pane"
+	message := fmt.Sprintf("I reviewed your changes and left my review in %s. Read it and address each point.", file)
+	said := "✓ Sent " + it.Key + " the review in its pane"
 	if it.Agent == "" {
 		if _, err := resumeAgent(s, it.Key, it.Title, it.Dir, message); err != nil {
 			return "", err
 		}
-		said = "✓ Resumed " + it.Key + " with " + count
+		said = "✓ Resumed " + it.Key + " with the review"
 	} else if err := sendToAgent(it.Session, it.Block, message); err != nil {
 		return "", err
 	}
-	_ = appendLog(it.Key, logEntry{By: byMe, Kind: "review", Text: count + " on its diff"})
+	_ = appendLog(it.Key, logEntry{By: byMe, Kind: "review", Text: "my review of its diff"})
 	return said, nil
-}
-
-func (q *queueModel) renderReview(width, h int) []string {
-	r := q.review
-	dot := fg(cSurface, " · ")
-	head := bold("Review") + dot + fg(cSubtext, r.key)
-	if r.from != "" {
-		head += dot + fg(cOverlay, "since "+short(r.from))
-	}
-	if n := len(r.comments); n > 0 {
-		head += dot + fg(cYellow, plural(n, "comment"))
-	}
-	var box []string
-	if r.typing {
-		box = append(box, fg(cSurface, strings.Repeat("─", width)), bold("Comment on "+r.lines[r.cursor].where()))
-		for _, l := range wrap(cursorText(r.text, r.back), width-2) {
-			box = append(box, "  "+l)
-		}
-	}
-	rows := max(1, h-1-len(box))
-	out := []string{head}
-	if r.loading {
-		out = append(out, fg(cOverlay, "  Loading the diff…"))
-	}
-	// A line with a comment takes more rows than one, so the top moves until the cursor's fits.
-	var body []string
-	r.top = min(r.top, r.cursor)
-	for {
-		body = body[:0]
-		for n := r.top; n < len(r.lines) && len(body) < rows; n++ {
-			body = append(body, r.lineRows(n, width)...)
-			if n == r.cursor && len(body) > rows && r.top < r.cursor {
-				break
-			}
-		}
-		through := 0
-		for n := r.top; n <= r.cursor && n < len(r.lines); n++ {
-			through += len(r.lineRows(n, width))
-		}
-		if through <= rows || r.top >= r.cursor {
-			break
-		}
-		r.top++
-	}
-	body = body[:min(len(body), rows)]
-	out = append(out, body...)
-	for len(out) < 1+rows {
-		out = append(out, "")
-	}
-	return append(out, box...)
-}
-
-// reviewKeys are the diff review's.
-func (q *queueModel) reviewKeys() string {
-	if q.review.typing {
-		return "type the comment · enter keep it · esc cancel"
-	}
-	return "↑↓ line · n p hunk · c comment · x drop it · s send them to the agent · esc back"
-}
-
-// lineRows are the rows a line of the diff takes: itself, coloured by what it does, and under
-// it the comment on it.
-func (r *diffReview) lineRows(n, width int) []string {
-	l := r.lines[n]
-	text := strings.ReplaceAll(l.text, "\t", "    ")
-	number := "     "
-	c := cOverlay
-	switch {
-	case !l.hunk && strings.HasPrefix(l.text, "@@"):
-		c = cBlue
-	case !l.hunk:
-		text = bold(text)
-	case strings.HasPrefix(l.text, "+"):
-		number, c = fmt.Sprintf("%4d ", l.line), cGreen
-	case l.removed:
-		c = cRed
-	default:
-		number, c = fmt.Sprintf("%4d ", l.line), cSubtext
-	}
-	mark := " "
-	if _, ok := r.comments[n]; ok {
-		mark = fg(cYellow, "●")
-	}
-	row := mark + fg(cOverlay, number) + fg(c, ansi.Truncate(text, max(0, width-7), "…"))
-	if n == r.cursor {
-		row = selected(row, width)
-	}
-	rows := []string{row}
-	if comment, ok := r.comments[n]; ok {
-		for _, w := range wrap(comment, max(10, width-10)) {
-			rows = append(rows, "       "+fg(cYellow, "↳ "+w))
-		}
-	}
-	return rows
 }
 
 // A WorkReview asks for a review of what a dispatch's agent did, before any of it is pushed.

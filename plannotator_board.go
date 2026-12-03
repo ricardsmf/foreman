@@ -62,7 +62,11 @@ var plannotator = func(ctx context.Context, args ...string) ([]byte, error) {
 	out, err := cmd.Output()
 	if err != nil {
 		msg := firstLine(strings.TrimSpace(cmp.Or(stderr.String(), string(out))))
-		return nil, fmt.Errorf("plannotator %s: %s", args[0]+" "+args[1], cmp.Or(msg, err.Error()))
+		what := args[0]
+		if what == "card" {
+			what += " " + args[1]
+		}
+		return nil, fmt.Errorf("plannotator %s: %s", what, cmp.Or(msg, err.Error()))
 	}
 	return out, nil
 }
