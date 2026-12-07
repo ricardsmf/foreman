@@ -200,8 +200,8 @@ func TestBrowserWaitScript(t *testing.T) {
 		checks int // how many size checks still find the placeholder
 		want   []string
 	}{
-		{"sized at once", 3, []string{"terminal-browser open https://x.test --no-merge"}},
-		{"sized late", 40, []string{wait, "terminal-browser open https://x.test --no-merge"}},
+		{"sized at once", 3, []string{"terminal-browser open https://x.test"}},
+		{"sized late", 40, []string{wait, "terminal-browser open https://x.test"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			bin := t.TempDir()
