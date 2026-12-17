@@ -749,6 +749,7 @@ const usage = `usage: foreman [PROJECT | JQL]   the board of tickets and PRs bes
        foreman agents | repos | report | screen | reply | wait | cleanup
                           read and steer the agents from scripts
        foreman today | stats   what is in progress, up next and done; what the agents used
+       foreman stack sync PR   merge each PR of PR's stack into the one on top of it, and push
        foreman --logout   forget the Atlassian sign-in`
 
 // onTerminal is whether foreman's output goes to a terminal, which the board draws on.
@@ -816,6 +817,8 @@ func run() error {
 			return runStats(rest, os.Stdout)
 		case "page":
 			return runPage(rest, os.Stdout)
+		case "stack":
+			return runStack(rest, os.Stdout)
 		case "statusline":
 			// Run by hand, there is nothing to read: a terminal would be waited on.
 			var in io.Reader = os.Stdin

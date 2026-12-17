@@ -1,0 +1,518 @@
+{
+ "data": {
+  "all": {
+   "pageInfo": {
+    "hasNextPage": false,
+    "endCursor": "Y3Vyc29yOjg="
+   },
+   "nodes": [
+    {
+     "number": 1702,
+     "title": "feat: [FLD-2174] Partner report PDF",
+     "url": "https://github.com/bloqit/reports-app/pull/1702",
+     "headRefName": "rf/FLD-2174-partner-report-pdf",
+     "isDraft": false,
+     "updatedAt": "2026-12-16T17:40:00Z",
+     "repository": {
+      "name": "reports-app",
+      "nameWithOwner": "bloqit/reports-app"
+     },
+     "author": {
+      "__typename": "User",
+      "login": "rf"
+     }
+    },
+    {
+     "number": 1650,
+     "title": "fix: [FLD-2101] Partner filter",
+     "url": "https://github.com/bloqit/reports-app/pull/1650",
+     "headRefName": "ana/fld-2101-partner-filter",
+     "isDraft": false,
+     "updatedAt": "2026-12-16T15:00:00Z",
+     "repository": {
+      "name": "reports-app",
+      "nameWithOwner": "bloqit/reports-app"
+     },
+     "author": {
+      "__typename": "User",
+      "login": "ana"
+     }
+    },
+    {
+     "number": 1637,
+     "title": "docs: [FLD-2021] Partner page",
+     "url": "https://github.com/bloqit/reports-app/pull/1637",
+     "headRefName": "rf/FLD-2021-partner-page-docs",
+     "isDraft": false,
+     "updatedAt": "2026-12-16T12:10:00Z",
+     "repository": {
+      "name": "reports-app",
+      "nameWithOwner": "bloqit/reports-app"
+     },
+     "author": {
+      "__typename": "User",
+      "login": "rf"
+     }
+    },
+    {
+     "number": 1636,
+     "title": "feat: [FLD-2021] Partner page",
+     "url": "https://github.com/bloqit/reports-app/pull/1636",
+     "headRefName": "rf/FLD-2021-partner-page",
+     "isDraft": false,
+     "updatedAt": "2026-12-16T12:00:00Z",
+     "repository": {
+      "name": "reports-app",
+      "nameWithOwner": "bloqit/reports-app"
+     },
+     "author": {
+      "__typename": "User",
+      "login": "rf"
+     }
+    },
+    {
+     "number": 1635,
+     "title": "feat: [FLD-2020] Public report links",
+     "url": "https://github.com/bloqit/reports-app/pull/1635",
+     "headRefName": "rf/FLD-2020-public-report-links",
+     "isDraft": false,
+     "updatedAt": "2026-12-16T11:50:00Z",
+     "repository": {
+      "name": "reports-app",
+      "nameWithOwner": "bloqit/reports-app"
+     },
+     "author": {
+      "__typename": "User",
+      "login": "rf"
+     }
+    },
+    {
+     "number": 1635,
+     "title": "fix: [OO-412] Retry the unlock",
+     "url": "https://github.com/bloqit/locker-api/pull/1635",
+     "headRefName": "rf/oo-412-retry-the-unlock",
+     "isDraft": false,
+     "updatedAt": "2026-12-15T10:00:00Z",
+     "repository": {
+      "name": "locker-api",
+      "nameWithOwner": "bloqit/locker-api"
+     },
+     "author": {
+      "__typename": "User",
+      "login": "rf"
+     }
+    },
+    {
+     "number": 1634,
+     "title": "feat: [FLD-2019] Partner role",
+     "url": "https://github.com/bloqit/reports-app/pull/1634",
+     "headRefName": "rf/FLD-2019-partner-role",
+     "isDraft": false,
+     "updatedAt": "2026-12-16T11:40:00Z",
+     "repository": {
+      "name": "reports-app",
+      "nameWithOwner": "bloqit/reports-app"
+     },
+     "author": {
+      "__typename": "User",
+      "login": "rf"
+     }
+    },
+    {
+     "number": 1610,
+     "title": "fix: [FLD-2008] Submit validation guard",
+     "url": "https://github.com/bloqit/reports-app/pull/1610",
+     "headRefName": "rf/fld-2008-submit-validation-guard",
+     "isDraft": false,
+     "updatedAt": "2026-12-12T09:00:00Z",
+     "repository": {
+      "name": "reports-app",
+      "nameWithOwner": "bloqit/reports-app"
+     },
+     "author": {
+      "__typename": "User",
+      "login": "rf"
+     }
+    }
+   ]
+  },
+  "requested": {
+   "nodes": [
+    {
+     "number": 1650,
+     "repository": {
+      "nameWithOwner": "bloqit/reports-app"
+     }
+    }
+   ]
+  },
+  "mine": {
+   "nodes": [
+    {
+     "number": 1702,
+     "reviewDecision": "",
+     "mergeable": "MERGEABLE",
+     "baseRefName": "rf/FLD-2021-partner-page",
+     "headRefOid": "d52b93d7b1c0a6e4f2a9b8c7d6e5f4a3b2c1d0e9",
+     "createdAt": "2026-12-10T10:00:00Z",
+     "repository": {
+      "nameWithOwner": "bloqit/reports-app"
+     },
+     "timelineItems": {
+      "nodes": []
+     },
+     "comments": {
+      "nodes": []
+     },
+     "reviews": {
+      "nodes": []
+     },
+     "reviewRequests": {
+      "nodes": [
+       {
+        "requestedReviewer": {
+         "login": "ana"
+        }
+       }
+      ]
+     },
+     "reviewThreads": {
+      "nodes": []
+     },
+     "commits": {
+      "nodes": [
+       {
+        "commit": {
+         "committedDate": "2026-12-16T11:00:00Z",
+         "statusCheckRollup": {
+          "contexts": {
+           "nodes": [
+            {
+             "name": "Tests",
+             "status": "COMPLETED",
+             "conclusion": "SUCCESS"
+            }
+           ]
+          }
+         }
+        }
+       }
+      ]
+     }
+    },
+    {
+     "number": 1637,
+     "reviewDecision": "",
+     "mergeable": "MERGEABLE",
+     "baseRefName": "rf/FLD-2021-partner-page",
+     "headRefOid": "971fba1a1e2d3c4b5a69788796a5b4c3d2e1f0a9",
+     "createdAt": "2026-12-10T10:00:00Z",
+     "repository": {
+      "nameWithOwner": "bloqit/reports-app"
+     },
+     "timelineItems": {
+      "nodes": []
+     },
+     "comments": {
+      "nodes": []
+     },
+     "reviews": {
+      "nodes": []
+     },
+     "reviewRequests": {
+      "nodes": [
+       {
+        "requestedReviewer": {
+         "login": "ana"
+        }
+       }
+      ]
+     },
+     "reviewThreads": {
+      "nodes": []
+     },
+     "commits": {
+      "nodes": [
+       {
+        "commit": {
+         "committedDate": "2026-12-16T11:00:00Z",
+         "statusCheckRollup": {
+          "contexts": {
+           "nodes": [
+            {
+             "name": "Tests",
+             "status": "COMPLETED",
+             "conclusion": "SUCCESS"
+            }
+           ]
+          }
+         }
+        }
+       }
+      ]
+     }
+    },
+    {
+     "number": 1636,
+     "reviewDecision": "",
+     "mergeable": "CONFLICTING",
+     "baseRefName": "rf/FLD-2020-public-report-links",
+     "headRefOid": "accac36e2f1e0d9c8b7a69584736251403f2e1d0",
+     "createdAt": "2026-12-10T10:00:00Z",
+     "repository": {
+      "nameWithOwner": "bloqit/reports-app"
+     },
+     "timelineItems": {
+      "nodes": []
+     },
+     "comments": {
+      "nodes": []
+     },
+     "reviews": {
+      "nodes": []
+     },
+     "reviewRequests": {
+      "nodes": [
+       {
+        "requestedReviewer": {
+         "login": "ana"
+        }
+       }
+      ]
+     },
+     "reviewThreads": {
+      "nodes": []
+     },
+     "commits": {
+      "nodes": [
+       {
+        "commit": {
+         "committedDate": "2026-12-16T11:00:00Z",
+         "statusCheckRollup": {
+          "contexts": {
+           "nodes": [
+            {
+             "name": "Tests",
+             "status": "COMPLETED",
+             "conclusion": "SUCCESS"
+            }
+           ]
+          }
+         }
+        }
+       }
+      ]
+     }
+    },
+    {
+     "number": 1635,
+     "reviewDecision": "",
+     "mergeable": "MERGEABLE",
+     "baseRefName": "rf/FLD-2019-partner-role",
+     "headRefOid": "a5690b8021f3e4d5c6b7a8998877665544332211",
+     "createdAt": "2026-12-10T10:00:00Z",
+     "repository": {
+      "nameWithOwner": "bloqit/reports-app"
+     },
+     "timelineItems": {
+      "nodes": []
+     },
+     "comments": {
+      "nodes": []
+     },
+     "reviews": {
+      "nodes": []
+     },
+     "reviewRequests": {
+      "nodes": [
+       {
+        "requestedReviewer": {
+         "login": "ana"
+        }
+       }
+      ]
+     },
+     "reviewThreads": {
+      "nodes": []
+     },
+     "commits": {
+      "nodes": [
+       {
+        "commit": {
+         "committedDate": "2026-12-16T11:00:00Z",
+         "statusCheckRollup": {
+          "contexts": {
+           "nodes": [
+            {
+             "name": "Tests",
+             "status": "COMPLETED",
+             "conclusion": "SUCCESS"
+            }
+           ]
+          }
+         }
+        }
+       }
+      ]
+     }
+    },
+    {
+     "number": 1635,
+     "reviewDecision": "",
+     "mergeable": "MERGEABLE",
+     "baseRefName": "develop",
+     "headRefOid": "5f4e3d2c1b0a99887766554433221100ffeeddcc",
+     "createdAt": "2026-12-10T10:00:00Z",
+     "repository": {
+      "nameWithOwner": "bloqit/locker-api"
+     },
+     "timelineItems": {
+      "nodes": []
+     },
+     "comments": {
+      "nodes": []
+     },
+     "reviews": {
+      "nodes": []
+     },
+     "reviewRequests": {
+      "nodes": [
+       {
+        "requestedReviewer": {
+         "login": "ana"
+        }
+       }
+      ]
+     },
+     "reviewThreads": {
+      "nodes": []
+     },
+     "commits": {
+      "nodes": [
+       {
+        "commit": {
+         "committedDate": "2026-12-16T11:00:00Z",
+         "statusCheckRollup": {
+          "contexts": {
+           "nodes": [
+            {
+             "name": "Tests",
+             "status": "COMPLETED",
+             "conclusion": "SUCCESS"
+            }
+           ]
+          }
+         }
+        }
+       }
+      ]
+     }
+    },
+    {
+     "number": 1634,
+     "reviewDecision": "",
+     "mergeable": "MERGEABLE",
+     "baseRefName": "develop",
+     "headRefOid": "0e4df46381a2b3c4d5e6f708192a3b4c5d6e7f80",
+     "createdAt": "2026-12-10T10:00:00Z",
+     "repository": {
+      "nameWithOwner": "bloqit/reports-app"
+     },
+     "timelineItems": {
+      "nodes": []
+     },
+     "comments": {
+      "nodes": []
+     },
+     "reviews": {
+      "nodes": []
+     },
+     "reviewRequests": {
+      "nodes": [
+       {
+        "requestedReviewer": {
+         "login": "ana"
+        }
+       }
+      ]
+     },
+     "reviewThreads": {
+      "nodes": []
+     },
+     "commits": {
+      "nodes": [
+       {
+        "commit": {
+         "committedDate": "2026-12-16T11:00:00Z",
+         "statusCheckRollup": {
+          "contexts": {
+           "nodes": [
+            {
+             "name": "Tests",
+             "status": "COMPLETED",
+             "conclusion": "SUCCESS"
+            }
+           ]
+          }
+         }
+        }
+       }
+      ]
+     }
+    },
+    {
+     "number": 1610,
+     "reviewDecision": "",
+     "mergeable": "MERGEABLE",
+     "baseRefName": "develop",
+     "headRefOid": "b9153bac3aa1b2c3d4e5f60718293a4b5c6d7e8f",
+     "createdAt": "2026-12-10T10:00:00Z",
+     "repository": {
+      "nameWithOwner": "bloqit/reports-app"
+     },
+     "timelineItems": {
+      "nodes": []
+     },
+     "comments": {
+      "nodes": []
+     },
+     "reviews": {
+      "nodes": []
+     },
+     "reviewRequests": {
+      "nodes": [
+       {
+        "requestedReviewer": {
+         "login": "ana"
+        }
+       }
+      ]
+     },
+     "reviewThreads": {
+      "nodes": []
+     },
+     "commits": {
+      "nodes": [
+       {
+        "commit": {
+         "committedDate": "2026-12-16T11:00:00Z",
+         "statusCheckRollup": {
+          "contexts": {
+           "nodes": [
+            {
+             "name": "Tests",
+             "status": "COMPLETED",
+             "conclusion": "SUCCESS"
+            }
+           ]
+          }
+         }
+        }
+       }
+      ]
+     }
+    }
+   ]
+  }
+ }
+}

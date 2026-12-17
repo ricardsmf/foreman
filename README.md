@@ -17,6 +17,7 @@ foreman dispatch 'What does Rex do on cmd+k?'             # a task with no repo
 foreman repos               # the repos a dispatch takes, each with the agent it starts on
 foreman today               # what is in progress, up next and done since yesterday
 foreman stats --days 7      # what the agents used: cost, tokens and time worked
+foreman stack sync 1634     # carry #1634's change up the PRs stacked on it, and push them
 ```
 
 foreman is one program in one pane: the board on the left and the [queue](#queue) on the right.
@@ -426,6 +427,41 @@ them.
   what it did about each. It doesn't push, reply or resolve.
 - With no agent on the branch, the board's dispatch form opens on the PR with `fix it` on, and
   `enter` dispatches the fix, which works from the threads.
+
+### Syncing a stack
+
+`foreman stack sync PR` carries a change to a PR up the PRs of mine stacked on it, as I would by
+hand: after a review fix or a conflict fix on the bottom one, each PR on top merges the one under
+it and is pushed.
+
+```
+foreman stack sync [--repo NAME] [--dry-run] PR     # PR: 1634, #1634 or reports-app#1634
+```
+
+- The stack is the one the queue shows (`stackOrder`): my open PRs, each on the one whose branch
+  its base is. The sync goes from PR up: PR itself, then each PR stacked on it, directly or not,
+  after the one it is on. The PRs under PR, others' PRs on it and other stacks are left alone. A
+  number open in two repos needs `--repo`.
+- It fetches origin, then for each PR merges `origin/<base>`, the base GitHub has for it, into its
+  branch with a merge commit (`--no-ff`) and pushes the branch plainly: never a rebase, never a
+  force. Once the PR under it is squash-merged, GitHub moves it onto develop, so it merges
+  develop. A base gone from origin stops the sync there.
+- A PR whose branch already has its base, and has no commits origin hasn't, is up to date. Commits
+  on the local branch that origin hasn't, an agent's fix say, are pushed with it; a local branch
+  behind origin's is fast-forwarded first, and one that has parted from origin's stops the sync.
+- The merge runs in the worktree that has the branch checked out, a dispatch's or one made by hand,
+  only while it has no uncommitted changes to tracked files; with changes, the sync stops there and
+  names it. A branch no worktree has is merged in a temporary worktree, removed after: on the
+  local branch when there is one, else detached at origin's.
+- A merge that conflicts is aborted and stops the sync, nothing pushed. The summary names the files
+  and how to hand the PR to an agent: `m` on its row in the queue, once GitHub marks it
+  conflicting, or the `foreman dispatch --pr REPO#N --fix` command it prints, with the same ask as
+  its extra context. Nothing is dispatched by itself.
+- `--dry-run` says what each PR would take (a merge, with what would conflict, from
+  `git merge-tree`; a push of local commits; where) and changes nothing. A PR over one that would
+  be pushed would merge it then.
+- It ends with a line per PR: `up to date`, `merged BASE, pushed OLD..NEW`, `stopped: why` or
+  `not reached`, and exits 1 when it stopped.
 
 ### Reviewing work before its PR
 

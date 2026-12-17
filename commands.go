@@ -50,6 +50,13 @@ const commandsUsage = `usage: foreman agents [--json] [--prs]   every dispatched
        foreman stats [--days N] [--by ticket|repo] [--json]
                                           what the agents used today (--days 7: the last seven days): cost
                                           at API prices, tokens and time worked, a dispatch or a repo a row
+       foreman stack sync [--repo NAME] [--dry-run] PR
+                                          carry PR (1635 or reports-app#1635) up its stack of my open PRs:
+                                          from PR up, each branch merges origin/<its base> with a merge
+                                          commit and is pushed without force, in the worktree that has it
+                                          when that is clean, else in a temporary one. Stops at a conflict
+                                          (merge aborted), an unclean worktree or a failed push.
+                                          --dry-run: say what each would do, changing nothing
 
 KEY is a dispatch's key (FLD-1700, reports-app#1185, fix:reports-app#1185, task:foreman-3), in
 any case.`
