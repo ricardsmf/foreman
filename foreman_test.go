@@ -742,7 +742,7 @@ func TestCleanupRemembersTheTicketsBranch(t *testing.T) {
 	if got := loadState().Branches; !maps.Equal(got, map[string]string{"FLD-1": "rf/fld-1-page"}) {
 		t.Errorf("branches = %v, want FLD-1 on rf/fld-1-page", got)
 	}
-	markDispatched("FLD-1", "Page", ticket, "", agentPi, "")
+	markDispatched("FLD-1", "Page", ticket, "", agentClaude, "")
 	if got := loadState().Branches; len(got) != 0 {
 		t.Errorf("after the next dispatch: branches = %v", got)
 	}
@@ -770,7 +770,7 @@ func TestDiffFromReusedBranch(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := headCommit(cwd)
-	markDispatched("FLD-5", "Thing", cwd, "s", agentPi, start)
+	markDispatched("FLD-5", "Thing", cwd, "s", agentClaude, start)
 	writeFile(t, filepath.Join(cwd, "mine.txt"), "this agent's\n")
 	git(t, cwd, "add", ".")
 	git(t, cwd, "commit", "-q", "-m", "my work")
@@ -792,14 +792,14 @@ func TestDiffFromReusedBranch(t *testing.T) {
 	}
 
 	// Dispatching again, as a review would, records no start and drops the old one.
-	markDispatched("FLD-5", "Thing", cwd, "s", agentPi, "")
+	markDispatched("FLD-5", "Thing", cwd, "s", agentClaude, "")
 	if got := loadState().Dispatched["FLD-5"].StartedFrom; got != "" {
 		t.Errorf("a dispatch without a start kept %q", got)
 	}
 }
 
-// Without a recorded start, from before they were recorded or one the repo no longer has, the
-// diff starts where the branch forked from its upstream, as before.
+// Without a recorded start, or with one the repo no longer has, the diff starts where the branch
+// forked from its upstream.
 func TestDiffFromFallsBackToTheMergeBase(t *testing.T) {
 	root := t.TempDir()
 	origin, repo := filepath.Join(root, "origin"), filepath.Join(root, "repo")
@@ -1093,7 +1093,7 @@ func TestAgentsResultDoesNotReschedule(t *testing.T) {
 	// Outside Rex: in it, the queue's first state is also reported to Rex.
 	t.Setenv("REX_BLOCK", "")
 	q := &queueModel{details: map[string][]string{}}
-	if _, cmd := q.Update(queueStateMsg{State{}, nil, true, true}); cmd != nil {
+	if _, cmd := q.Update(queueStateMsg{State{}, nil, true}); cmd != nil {
 		t.Error("queueStateMsg with no items returned a command")
 	}
 }
@@ -1127,36 +1127,6 @@ func tempState(t *testing.T) {
 	dir := t.TempDir()
 	stateFile, evidenceRoot = filepath.Join(dir, "state.json"), filepath.Join(dir, "evidence")
 	t.Cleanup(func() { stateFile, evidenceRoot = oldState, oldEvidence })
-}
-
-// A state file from before a dispatch was one record is read into records, and the next save
-// writes them in place of its maps.
-func TestStateReadsDispatchesKeptAsMaps(t *testing.T) {
-	tempState(t)
-	legacy := `{"dispatched":{"FLD-1":"/w/1","FLD-2":"/w/2"},"sessions":{"FLD-1":"s1"},
-		"agents":{"FLD-1":"pi","FLD-9":"pi"},"titles":{"FLD-1":"One"},"startedFrom":{"FLD-1":"abc"},
-		"hidden":{"FLD-2":true},"dismissed":{"FLD-1":"sig"},
-		"questions":{"FLD-1":{"text":"Which?","at":"2026-11-22T12:06:28Z"}},"decisions":{"FLD-1":[{"text":"Flag it?"}]}}`
-	if err := os.WriteFile(stateFile, []byte(legacy), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	want := map[string]Dispatched{
-		"FLD-1": {Dir: "/w/1", Session: "s1", Agent: "pi", Title: "One", StartedFrom: "abc"},
-		"FLD-2": {Dir: "/w/2", Hidden: true},
-	}
-	if s := loadState(); !maps.Equal(s.Dispatched, want) || s.Dismissed["FLD-1"] != "sig" {
-		t.Fatalf("read %+v, want %+v", s, want)
-	}
-	if _, err := updateState(func(*State) {}); err != nil {
-		t.Fatal(err)
-	}
-	saved, err := os.ReadFile(stateFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(saved), `"agents"`) || !maps.Equal(loadState().Dispatched, want) {
-		t.Errorf("saved %s, want the records alone", saved)
-	}
 }
 
 // dispatched records a dispatch with a report, as one that ran would leave it.
@@ -1329,13 +1299,6 @@ func TestLoadConfig(t *testing.T) {
 	if err := loadConfig(); err == nil {
 		t.Error("an unknown key should be an error")
 	}
-	// The key of the Board sync that is gone still loads, and does nothing.
-	if err := os.WriteFile(configFile, []byte(`{"plannotatorBoard": {"dir": "~/work/x"}}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := loadConfig(); err != nil {
-		t.Errorf("a config with plannotatorBoard: %v", err)
-	}
 }
 
 // The prompt reaches the agent as one argument, whatever it holds, from a file larger than the
@@ -1346,10 +1309,9 @@ func TestAgentCommandPassesThePrompt(t *testing.T) {
 	if err := os.WriteFile(file, []byte(prompt), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cmd := agentCommand("pi", file)
-	// Stand in for pi: print the last argument.
-	cmd[len(cmd)-1] = "/usr/bin/printf"
-	cmd = append(cmd, "%s")
+	cmd := agentCommand(agentClaude, file)
+	// Stand in for the agent: print the last argument. The shell, its script and the file come first.
+	cmd = append(cmd[:4:4], "/usr/bin/printf", "%s")
 	out, err := exec.Command(cmd[0], cmd[1:]...).Output()
 	if err != nil {
 		t.Fatal(err)
@@ -1555,22 +1517,17 @@ func skillRepo(t *testing.T, skills ...string) string {
 	return repo
 }
 
-// A repo with Claude Code skills starts on Claude, any other on pi, until I dispatch there with
-// another agent.
+// A repo starts on the agent last dispatched there, else on Claude.
 func TestDefaultAgentFollowsTheRepo(t *testing.T) {
-	skilled, plain := skillRepo(t, "fld-watch!"), skillRepo(t)
-	s := State{AgentByRepo: map[string]string{}}
-	if a := defaultAgent(s, skilled); a != agentClaude {
-		t.Errorf("a repo with skills starts on %s", a)
+	used, fresh := t.TempDir(), t.TempDir()
+	s := State{AgentByRepo: map[string]string{used: agentAuto, "/gone": "gone"}}
+	if a := defaultAgent(s, fresh); a != agentClaude {
+		t.Errorf("a repo never dispatched in starts on %s", a)
 	}
-	if a := defaultAgent(s, plain); a != agentPi {
-		t.Errorf("a repo without skills starts on %s", a)
-	}
-	s.AgentByRepo[skilled], s.AgentByRepo[plain] = agentPi, "gone"
-	if a := defaultAgent(s, skilled); a != agentPi {
+	if a := defaultAgent(s, used); a != agentAuto {
 		t.Errorf("the last agent used there lost to %s", a)
 	}
-	if a := defaultAgent(s, plain); a != agentPi {
+	if a := defaultAgent(s, "/gone"); a != agentClaude {
 		t.Errorf("an agent that no longer exists gave %s", a)
 	}
 }
@@ -1578,27 +1535,27 @@ func TestDefaultAgentFollowsTheRepo(t *testing.T) {
 // The form's agent follows the repo I move to, until I pick one myself.
 func TestFormAgentFollowsTheRepo(t *testing.T) {
 	skilled, plain := skillRepo(t, "fld-tdd"), skillRepo(t)
-	m := &model{state: State{RepoByProject: map[string]string{}, AgentByRepo: map[string]string{}}, repos: []string{plain, skilled}}
+	m := &model{state: State{RepoByProject: map[string]string{}, AgentByRepo: map[string]string{plain: agentAuto}}, repos: []string{plain, skilled}}
 	tab, right, left := tea.KeyPressMsg{Code: tea.KeyTab}, tea.KeyPressMsg{Code: tea.KeyRight}, tea.KeyPressMsg{Code: tea.KeyLeft}
 	agent := func() string { return agents[m.form.agent].Label }
 
 	m.openForm(issueRow(Issue{Key: "FLD-1"}))
-	if agent() != agentPi {
-		t.Fatalf("the form opens on %s for a repo without skills", agent())
+	if agent() != agentAuto {
+		t.Fatalf("the form opens on %s for a repo last dispatched in with auto", agent())
 	}
 	for range fieldRepo {
 		m.formInput(tab)
 	}
 	m.formInput(right)
 	if agent() != agentClaude {
-		t.Fatalf("on the repo with skills the agent is %s", agent())
+		t.Fatalf("on a repo never dispatched in the agent is %s", agent())
 	}
 	if form := strings.Join(m.renderForm(100, 40), "\n"); !strings.Contains(form, "ships Claude Code skills") {
-		t.Errorf("the form doesn't say why:\n%s", form)
+		t.Errorf("the form doesn't name the repo's skills:\n%s", form)
 	}
 	m.formInput(left)
-	if agent() != agentPi {
-		t.Fatalf("back on the plain repo the agent is %s", agent())
+	if agent() != agentAuto {
+		t.Fatalf("back on the first repo the agent is %s", agent())
 	}
 
 	// Picked by hand, it stays.
@@ -1620,7 +1577,7 @@ func TestFormAgentFollowsTheRepo(t *testing.T) {
 	}
 }
 
-// Claude is told the repo's skills it can invoke; pi, which can't load them, is not.
+// The agent is told the repo's skills it can invoke.
 func TestTicketPromptNamesRepoSkills(t *testing.T) {
 	tempState(t)
 	cwd := skillRepo(t, "fld-verify", "fld-tdd", "fld-watch!")
@@ -1629,75 +1586,6 @@ func TestTicketPromptNamesRepoSkills(t *testing.T) {
 	skills, workflow := strings.Index(p, "its own skills: `fld-tdd`, `fld-verify`."), strings.Index(p, "## Workflow")
 	if skills < 0 || workflow < skills || strings.Contains(p, "fld-watch") {
 		t.Errorf("skills at %d, workflow at %d:\n%s", skills, workflow, p)
-	}
-	d.Agent = agentPi
-	if p := ticketPrompt(d, cwd, "rf/fld-1-thing", "the ticket", ""); strings.Contains(p, "Repo skills") {
-		t.Errorf("pi's prompt names the repo's skills:\n%s", p)
-	}
-}
-
-// The other tests' queues hold only what they dispatch.
-func init() { watchers = nil }
-
-// A watcher is always listed: by its session's state when it runs, as not running otherwise. One
-// that waits on a permission prompt needs me, since nothing moves until I answer.
-func TestQueueListsWatchers(t *testing.T) {
-	t.Cleanup(func() { watchers = nil })
-	watchers = []Watcher{{Name: "fld-pr-watch", Dir: "/r/watch", Prompt: "/loop 10m /fld-watch"}}
-	s := State{}
-	for state, want := range map[string]group{"blocked": needsYou, "working": working, "idle": idle, "done": idle} {
-		items := queueItems(s, []rexSession{{ID: "s1", Label: "fld-pr-watch", State: state}}, nil)
-		if len(items) != 1 || items[0].Group != want || items[0].Session != "s1" || !items[0].Watcher {
-			t.Errorf("%s: %+v", state, items)
-		}
-	}
-	items := queueItems(s, []rexSession{{ID: "s2", Label: "other"}}, nil)
-	if len(items) != 1 || items[0].Group != closed || items[0].Agent != "" {
-		t.Fatalf("no session: %+v", items)
-	}
-	if _, label := itemLabel(items[0]); !strings.Contains(label, "not running") {
-		t.Errorf("label %q", label)
-	}
-}
-
-// The watcher runs Claude Code in manual mode with auto mode turned off, so no prompt can hand
-// it to the classifier, whatever my settings default to. Glob and Grep are named so the pass can
-// search without find, inside its checkout only; the list goes after the prompt, which it would
-// otherwise swallow.
-func TestWatcherCommand(t *testing.T) {
-	mode := []string{"--permission-mode", "manual", "--settings", `{"disableAutoMode":"disable"}`}
-	tools := []string{"--allowedTools", "Glob(./**)", "Grep(./**)"}
-	want := slices.Concat(mode, []string{"/loop 10m /fld-watch"}, tools)
-	if cmd := watcherCommand("/loop 10m /fld-watch"); !slices.Equal(cmd[1:], want) {
-		t.Errorf("command: %q", cmd[1:])
-	}
-	// Started with nothing to review, it waits at its prompt for the first wake.
-	if cmd := watcherCommand(""); !slices.Equal(cmd[1:], slices.Concat(mode, tools)) {
-		t.Errorf("command without a pass: %q", cmd[1:])
-	}
-}
-
-func TestConfigReplacesWatchers(t *testing.T) {
-	oldFile := configFile
-	t.Cleanup(func() { configFile, watchers = oldFile, nil })
-	configFile = filepath.Join(t.TempDir(), "config.json")
-	write := func(body string) error {
-		if err := os.WriteFile(configFile, []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		return loadConfig()
-	}
-	if err := write(`{"watchers": [{"name": "w", "dir": "~/x/y", "prompt": "/loop 5m /z"}]}`); err != nil {
-		t.Fatal(err)
-	}
-	if len(watchers) != 1 || watchers[0].Dir != filepath.Join(home, "x", "y") {
-		t.Errorf("watchers %+v", watchers)
-	}
-	if err := write(`{"watchers": []}`); err != nil || len(watchers) != 0 {
-		t.Errorf("an empty list: err %v, watchers %+v", err, watchers)
-	}
-	if err := write(`{"watchers": [{"name": "w"}]}`); err == nil {
-		t.Error("a watcher without a dir and a prompt should be an error")
 	}
 }
 
@@ -1716,47 +1604,24 @@ func TestSessionLabel(t *testing.T) {
 
 // --add-dir takes a list, so --continue must come before it.
 func TestResumeCommandContinuesBeforeAddDir(t *testing.T) {
-	for _, agent := range []string{agentPi, agentClaude, agentAuto, "Claude (yolo)"} {
+	for _, agent := range []string{agentClaude, agentAuto, "Claude (yolo)"} {
 		cmd := resumeCommand(agent, "")
 		if cmd[1] != "--continue" {
 			t.Errorf("%s: %q should continue right after the binary", agent, cmd)
 		}
-		if agent != agentPi && cmd[len(cmd)-1] != evidenceRoot {
+		if cmd[len(cmd)-1] != evidenceRoot {
 			t.Errorf("%s: %q should end with the evidence directory", agent, cmd)
 		}
 	}
 }
 
 func TestDispatchedAgent(t *testing.T) {
-	oldHome := home
-	home = t.TempDir()
-	t.Cleanup(func() { home = oldHome })
-	s := State{Dispatched: map[string]Dispatched{"FLD-1": {Dir: "/w/x", Agent: "Claude (yolo)"}}}
-	if got, _ := dispatchedAgent(s, "FLD-1", "/w/x"); got != "Claude (yolo)" {
+	s := State{Dispatched: map[string]Dispatched{"FLD-1": {Dir: "/w/x", Agent: "Claude (yolo)"}, "FLD-2": {Dir: "/w/y"}}}
+	if got := dispatchedAgent(s, "FLD-1"); got != "Claude (yolo)" {
 		t.Errorf("recorded agent: got %q", got)
 	}
-	if _, err := dispatchedAgent(s, "FLD-2", "/w/repo-fld-2"); err == nil {
-		t.Error("no conversation: want an error")
-	}
-	// Before agents were recorded: the newest conversation's agent.
-	dir := "/w/repo.x-fld-2"
-	mk := func(p string, at time.Time) {
-		if err := os.MkdirAll(p, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Chtimes(p, at, at); err != nil {
-			t.Fatal(err)
-		}
-	}
-	now := time.Now()
-	mk(filepath.Join(home, ".claude", "projects", "-w-repo-x-fld-2"), now.Add(-time.Hour))
-	mk(filepath.Join(home, ".pi", "agent", "sessions", "--w-repo.x-fld-2--"), now)
-	if got, err := dispatchedAgent(s, "FLD-2", dir); got != agentPi || err != nil {
-		t.Errorf("newest is pi: got %q, %v", got, err)
-	}
-	mk(filepath.Join(home, ".claude", "projects", "-w-repo-x-fld-2"), now.Add(time.Hour))
-	if got, _ := dispatchedAgent(s, "FLD-2", dir); got != agentClaude {
-		t.Errorf("newest is Claude: got %q", got)
+	if got := dispatchedAgent(s, "FLD-2"); got != agentClaude {
+		t.Errorf("none recorded: got %q", got)
 	}
 }
 
@@ -1800,8 +1665,8 @@ func TestRequestForm(t *testing.T) {
 }
 
 func TestParseDispatchArgs(t *testing.T) {
-	a, err := parseDispatchArgs([]string{"--repo", "foreman", "--agent", "pi", "add", "a", "flag"}, nil)
-	if err != nil || a.repo != "foreman" || a.agent != "pi" || a.text != "add a flag" {
+	a, err := parseDispatchArgs([]string{"--repo", "foreman", "--agent", "claude", "add", "a", "flag"}, nil)
+	if err != nil || a.repo != "foreman" || a.agent != "claude" || a.text != "add a flag" {
 		t.Errorf("task: %+v, %v", a, err)
 	}
 	a, err = parseDispatchArgs([]string{"--repo", "foreman", "--notify", "--", "-v", "is", "a", "flag"}, nil)
@@ -1932,7 +1797,7 @@ func TestRepos(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	want := []repoInfo{{Name: "app", Path: app, Agent: agentPi}, {Name: "tool", Path: tool, Agent: agentAuto, Here: true}}
+	want := []repoInfo{{Name: "app", Path: app, Agent: agentClaude}, {Name: "tool", Path: tool, Agent: agentAuto, Here: true}}
 	if !slices.Equal(got.Repos, want) || !slices.Equal(got.Agents, agents) {
 		t.Errorf("repos --json = %+v, agents %+v; want %+v", got.Repos, got.Agents, want)
 	}
@@ -1968,16 +1833,16 @@ func TestDispatchNotifies(t *testing.T) {
 	git(t, repo, "remote", "add", "origin", origin)
 	git(t, repo, "push", "-q", "origin", "main")
 
-	if err := runDispatch([]string{"--notify", "--repo", "nope", "--agent", "pi", "do it"}); err == nil {
+	if err := runDispatch([]string{"--notify", "--repo", "nope", "--agent", "claude", "do it"}); err == nil {
 		t.Error("dispatched to a repo that isn't there")
 	}
 	if len(told) != 1 || told[0][0] != "foreman didn't dispatch" || !strings.Contains(told[0][1], `no repo "nope"`) || told[0][2] != "" {
 		t.Errorf("a failed dispatch told %q", told)
 	}
-	if err := runDispatch([]string{"--notify", "--repo", "tool", "--agent", "pi", "--", "Add a flag"}); err != nil {
+	if err := runDispatch([]string{"--notify", "--repo", "tool", "--agent", "claude", "--", "Add a flag"}); err != nil {
 		t.Fatal(err)
 	}
-	if len(told) != 2 || told[1][0] != "foreman" || !strings.Contains(told[1][1], "pi is working on task:tool-1") {
+	if len(told) != 2 || told[1][0] != "foreman" || !strings.Contains(told[1][1], "Claude is working on task:tool-1") {
 		t.Errorf("a dispatch told %q", told)
 	}
 	// A click on it shows the agent's session.
@@ -1991,7 +1856,7 @@ func TestDispatchNotifies(t *testing.T) {
 
 func TestTaskPrompt(t *testing.T) {
 	tempState(t)
-	p := taskPrompt("task:foreman-1", "Add a flag", "Add a flag\n\nto the CLI", agentPi, "/w/foreman-task-1", "rf/add-a-flag", true, "")
+	p := taskPrompt("task:foreman-1", "Add a flag", "Add a flag\n\nto the CLI", "/w/foreman-task-1", "rf/add-a-flag", true, "")
 	for _, want := range []string{
 		`# task:foreman-1: "Add a flag"`,
 		"there is no Jira ticket",
@@ -2012,7 +1877,7 @@ func TestTaskPrompt(t *testing.T) {
 // A task and a ticket name their oracle before the change, and verify by it after.
 func TestPromptsNameTheOracleFirst(t *testing.T) {
 	tempState(t)
-	task := taskPrompt("task:foreman-1", "Add a flag", "Add a flag", agentPi, "/w/foreman-task-1", "rf/add-a-flag", true, "")
+	task := taskPrompt("task:foreman-1", "Add a flag", "Add a flag", "/w/foreman-task-1", "rf/add-a-flag", true, "")
 	ticket := ticketPrompt(Dispatch{Issue: Issue{Key: "FLD-1", Summary: "Thing"}}, "/r/one", "rf/fld-1-thing", "the ticket", "")
 	for name, c := range map[string]struct{ p, change, green string }{
 		"task":   {task, "**Do the task**", "run the oracle until it is green"},
@@ -2206,7 +2071,7 @@ func TestReplyAllowed(t *testing.T) {
 		{"working", true, true},
 		{"", true, false},
 	} {
-		if err := replyAllowed(queueItem{Key: "FLD-1", Agent: tc.agent}, tc.now, byMe); (err == nil) != tc.ok {
+		if err := replyAllowed(queueItem{Key: "FLD-1", Agent: tc.agent}, tc.now); (err == nil) != tc.ok {
 			t.Errorf("reply to %q, now %t: %v", tc.agent, tc.now, err)
 		}
 	}
@@ -2286,17 +2151,14 @@ func TestReplyRefusesAfterTheScreenChanged(t *testing.T) {
 	}
 }
 
-// The agents command reports what the queue shows, by key in any case, watchers included.
+// The agents command reports what the queue shows, by key in any case.
 func TestAgentsCommand(t *testing.T) {
 	tempState(t)
 	dispatched(t, "task:foreman-1", "/w/foreman-task-1")
 	dispatched(t, "FLD-2", "/w/app-fld-2")
 	_, _ = updateState(func(s *State) {
-		s.change("task:foreman-1", func(d *Dispatched) { d.Session, d.Agent, d.Title = "s1", agentPi, "Add a flag" })
+		s.change("task:foreman-1", func(d *Dispatched) { d.Session, d.Agent, d.Title = "s1", agentClaude, "Add a flag" })
 	})
-	old := watchers
-	watchers = []Watcher{{Name: "fld-pr-watch", Dir: "/w/watch", Prompt: "/loop"}}
-	t.Cleanup(func() { watchers = old })
 	s := loadState()
 	items := queueItems(s, []rexSession{{ID: "s1", Label: "task-foreman-1-add-a-flag", State: "blocked"}}, nil)
 
@@ -2304,15 +2166,12 @@ func TestAgentsCommand(t *testing.T) {
 	if err != nil || it.Agent != "blocked" {
 		t.Fatalf("findItem = %+v, %v", it, err)
 	}
-	if _, err := findItem(items, "fld-pr-watch"); err != nil {
-		t.Errorf("watcher: %v", err)
-	}
 	if _, err := findItem(items, "FLD-9"); err == nil {
 		t.Error("found an agent that was never dispatched")
 	}
 
 	a := agentInfoOf(it, s)
-	if a.Kind != "task" || a.Group != "needs you" || a.State != "blocked" || a.Agent != agentPi || a.ReportAt == nil || a.Title != "Add a flag" {
+	if a.Kind != "task" || a.Group != "needs you" || a.State != "blocked" || a.Agent != agentClaude || a.ReportAt == nil || a.Title != "Add a flag" {
 		t.Errorf("agentInfo = %+v", a)
 	}
 	var infos []agentInfo
@@ -2323,7 +2182,7 @@ func TestAgentsCommand(t *testing.T) {
 	if err := writeAgents(&out, infos); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"needs you  task:foreman-1  blocked   Add a flag  report", "review     FLD-2           closed", "closed     fld-pr-watch    closed    /loop"} {
+	for _, want := range []string{"needs you  task:foreman-1  blocked   Add a flag  report", "review     FLD-2           closed"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("agents output lacks %q:\n%s", want, out.String())
 		}
@@ -2367,75 +2226,6 @@ func TestCommandArgs(t *testing.T) {
 	}
 }
 
-// The orchestrator is listed while it runs, with the agents that need me when it waits on a
-// permission prompt.
-func TestOrchestratorItem(t *testing.T) {
-	if _, ok := orchestratorItem(nil, ""); ok {
-		t.Error("listed an orchestrator that isn't running")
-	}
-	// A session whose label only starts with the name is someone else's.
-	if _, ok := orchestratorItem([]rexSession{{ID: "x", Label: orchestratorName + "-chat"}}, ""); ok {
-		t.Error("took foreman-orchestrator-chat for the orchestrator")
-	}
-	if it, ok := orchestratorItem([]rexSession{{ID: "o2", Label: "renamed-it"}}, "o2"); !ok || it.Session != "o2" {
-		t.Errorf("a renamed orchestrator: %+v, %t", it, ok)
-	}
-	for state, want := range map[string]group{"blocked": needsYou, "working": working, "idle": idle, "open": idle} {
-		it, ok := orchestratorItem([]rexSession{{ID: "o1", Label: orchestratorName, State: state}}, "")
-		if !ok || it.Group != want || it.Session != "o1" || kindName(it) != "orchestrator" {
-			t.Errorf("%s: %+v, %t", state, it, ok)
-		}
-	}
-}
-
-// Read-only foreman commands run unasked; --allowedTools takes a list, so it comes last.
-func TestOrchestratorCommand(t *testing.T) {
-	cmd := orchestratorCommand(true)
-	at := slices.Index(cmd, "--allowedTools")
-	want := append([]string{"--permission-mode", "manual", "--settings", `{"disableAutoMode":"disable"}`,
-		"--mcp-config", mcpConfig, "--continue", "--allowedTools"}, orchestratorTools...)
-	if !slices.Equal(cmd[1:], want) {
-		t.Errorf("the orchestrator can leave manual mode: %q", cmd[1:])
-	}
-	if !slices.Contains(cmd, "--continue") || at < 0 || !slices.Equal(cmd[at+1:], orchestratorTools) {
-		t.Errorf("command = %q", cmd)
-	}
-	if slices.Contains(orchestratorCommand(false), "--continue") {
-		t.Error("a new conversation continues the last one")
-	}
-	for _, tool := range orchestratorTools {
-		if strings.Contains(tool, "dispatch") {
-			t.Errorf("%s runs without asking", tool)
-		}
-	}
-	for _, tool := range []string{"Bash(foreman reply:*)", "Bash(foreman cleanup:*)"} {
-		if !slices.Contains(orchestratorTools, tool) {
-			t.Errorf("%s asks each time", tool)
-		}
-	}
-	if err := runOrchestrator([]string{"--old"}); err == nil {
-		t.Error("took an unknown option")
-	}
-}
-
-// The orchestrator's session is the one that holds the pane it starts in, which is all Rex names.
-func TestOrchestratorRecordsItsSession(t *testing.T) {
-	useFakeRex(t, rexSession{ID: "s1", Label: "shell", Panes: []rexPane{pane("block:1", true)}},
-		rexSession{ID: "s2", Label: "foreman", Panes: []rexPane{pane("block:2", true), pane("block:3", true)}})
-	if err := recordOrchestrator("block:3"); err != nil {
-		t.Fatal(err)
-	}
-	if s := loadState(); s.Orchestrator != "s2" || s.Panes["s2"] != "block:3" {
-		t.Errorf("recorded session %q, panes %v; want s2 answering in block:3", s.Orchestrator, s.Panes)
-	}
-	// Outside Rex, or in a pane Rex doesn't list, the record stays.
-	for _, block := range []string{"", "block:9"} {
-		if err := recordOrchestrator(block); err != nil || loadState().Orchestrator != "s2" {
-			t.Errorf("pane %q: %v, recorded %q", block, err, loadState().Orchestrator)
-		}
-	}
-}
-
 func TestAskerKey(t *testing.T) {
 	s := State{
 		Dispatched: map[string]Dispatched{"FLD-1": {Dir: "/w/app-fld-1", Session: "session:a"}, "fix:app#7": {Dir: "/w/app-fld-1", Session: "session:b"},
@@ -2459,87 +2249,22 @@ func TestAskerKey(t *testing.T) {
 	}
 }
 
-// The orchestrator never types into a blocked agent.
-func TestOrchestratorLimits(t *testing.T) {
-	if err := replyAllowed(queueItem{Key: "FLD-1", Agent: "blocked"}, false, byOrchestrator); err == nil || !strings.Contains(err.Error(), "permission prompt") {
-		t.Errorf("the orchestrator typed into a blocked agent: %v", err)
-	}
-	if err := replyAllowed(queueItem{Key: "FLD-1", Agent: "blocked"}, false, byMe); err != nil {
-		t.Errorf("my reply to a blocked agent: %v", err)
-	}
-}
-
-// Every agent, Claude or pi, asks in its report and stops; Claude runs foreman oracle without a
-// permission prompt.
+// Every agent asks in its report and stops, and runs foreman oracle without a permission prompt.
 func TestAgentsAsk(t *testing.T) {
 	tempState(t)
-	for _, agent := range []string{agentClaude, agentPi} {
-		p := taskPrompt("task:app-1", "t", "do it", agent, "/w", "b", true, "")
-		if !strings.Contains(p, "## Asking") || !strings.Contains(p, "put the question in your report") {
-			t.Errorf("%s's prompt doesn't ask in its report:\n%s", agent, p)
-		}
+	p := taskPrompt("task:app-1", "t", "do it", "/w", "b", true, "")
+	if !strings.Contains(p, "## Asking") || !strings.Contains(p, "put the question in your report") {
+		t.Errorf("the prompt doesn't ask in its report:\n%s", p)
 	}
 	cmd := agentArgs(agentClaude)
 	at, add := slices.Index(cmd, "--allowedTools"), slices.Index(cmd, "--add-dir")
 	if at < 0 || cmd[at+1] != "Bash(foreman oracle:*)" || add != at+2 {
 		t.Errorf("claude's args = %q", cmd)
 	}
-	if strings.Contains(orchestratorGuide, "§") || strings.Contains(orchestratorGuide, "foreman answer") {
-		t.Errorf("guide:\n%s", orchestratorGuide)
-	}
-}
-
-// A watcher that renamed its session is still found, by its recorded ID or by Claude Code running
-// in its checkout, so the board doesn't start a second one.
-func TestFindWatcherAfterARename(t *testing.T) {
-	w := Watcher{Name: "fld-pr-watch", Dir: "/w/watch", Prompt: "/loop"}
-	renamed := rexSession{ID: "s1", Label: "pr-review-watcher", State: "idle",
-		Procs: []rexProc{{Cmd: "/Users/me/.local/bin/claude", Dir: "/w/watch"}}}
-	if s, ok := findWatcher([]rexSession{renamed}, w, ""); !ok || s.ID != "s1" {
-		t.Errorf("by its checkout: %+v, %t", s, ok)
-	}
-	byID := rexSession{ID: "s2", Label: "anything"}
-	if s, ok := findWatcher([]rexSession{byID}, w, "s2"); !ok || s.ID != "s2" {
-		t.Errorf("by its recorded ID: %+v, %t", s, ok)
-	}
-	for _, other := range []rexSession{
-		{ID: "s3", Label: "shell", Procs: []rexProc{{Cmd: "/bin/zsh", Dir: "/w/watch"}}},
-		{ID: "s4", Label: "x", Procs: []rexProc{{Cmd: "/bin/claude", Dir: "/w/watch-2"}}},
-	} {
-		if _, ok := findWatcher([]rexSession{other}, w, ""); ok {
-			t.Errorf("took %+v for the watcher", other)
-		}
-	}
-	if it := watcherItem(w, []rexSession{renamed}, ""); it.Group != idle || it.Session != "s1" {
-		t.Errorf("queue row: %+v", it)
-	}
-	o := rexSession{ID: "o1", Label: "renamed", Procs: []rexProc{{Cmd: "claude", Dir: orchestratorDir}}}
-	if s, ok := findOrchestrator([]rexSession{o}, ""); !ok || s.ID != "o1" {
-		t.Errorf("orchestrator by its directory: %+v, %t", s, ok)
-	}
-}
-
-// A watcher I started from a shell is found too. Rex started the shell there, or login over it, so
-// Claude Code is a program under that one, and behind whatever command it runs.
-func TestFindWatcherStartedFromAShell(t *testing.T) {
-	w := Watcher{Name: "fld-pr-watch", Dir: "/w/watch", Prompt: "/loop"}
-	sessions, err := decodeSessions(`[{"id":"s1","label":"scratch","panes":[
-		{"id":"b1","label":"shell","placed":true,"records":[{"id":"","state":"idle"}],
-			"procs":[{"cmd":"-fish","dir":"/w/watch"}]},
-		{"id":"b2","label":"shell","placed":true,"records":[{"id":"","state":"working"}],
-			"procs":[{"cmd":"gh","dir":"/w/watch/app"},{"cmd":"claude","dir":"/w/watch"},{"cmd":"-fish","dir":"/Users/me"}]}]}]`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Its state is the pane's that runs it, not the older shell's beside it.
-	s, ok := findWatcher(resolveAgents(sessions, nil), w, "")
-	if !ok || s.ID != "s1" || s.Block != "b2" || s.State != "working" {
-		t.Errorf("findWatcher = %+v, %t; want s1 on b2, working", s, ok)
-	}
 }
 
 func TestParseDispatchArgsFix(t *testing.T) {
-	a, err := parseDispatchArgs([]string{"--pr", "app#1", "--fix", "--title", "Comments", "--agent", "pi", "the", "nits"}, nil)
+	a, err := parseDispatchArgs([]string{"--pr", "app#1", "--fix", "--title", "Comments", "--agent", "auto", "the", "nits"}, nil)
 	if err != nil || !a.fix || a.pr != "app#1" || a.title != "Comments" || a.text != "the nits" {
 		t.Errorf("fix: %+v, %v", a, err)
 	}
@@ -2698,7 +2423,7 @@ func TestFixPrompt(t *testing.T) {
 	pr := Pr{Key: "reports-app#1260", Repo: "bloqit/reports-app", Number: 1260}
 	v := PrView{Title: "Van filter", HeadRefName: "li/FLD-1786-van-filter", BaseRefName: "develop"}
 	v.Author.Login = "li"
-	d := PrDispatch{Pr: pr, Agent: agentPi, Fix: true}
+	d := PrDispatch{Pr: pr, Agent: agentClaude, Fix: true}
 	md := discussionMarkdown(testDiscussion(t))
 	p := fixPrompt(d, v, md, "FLD-1786", "the ticket", "/w/reports-app-fld-1786", true)
 	for _, want := range []string{
@@ -2812,25 +2537,24 @@ func TestRexStatus(t *testing.T) {
 	}
 }
 
-// The closed agents fold into one row that counts them; a stopped watcher stays, since enter starts it.
+// The closed agents fold into one row that counts them.
 func TestFoldClosed(t *testing.T) {
 	items := []queueItem{
 		{Key: "FLD-1", Group: idle},
 		{Key: "FLD-2", Group: closed},
-		{Key: "watch", Group: closed, Watcher: true},
 		{Key: "FLD-3", Group: closed},
 	}
 	got := foldClosed(items, false)
-	if len(got) != 3 || got[0].Key != "FLD-1" || got[1].Key != "watch" || got[2].Fold != 2 {
+	if len(got) != 2 || got[0].Key != "FLD-1" || got[1].Fold != 2 {
 		t.Errorf("folded: %+v", got)
 	}
-	if got := foldClosed(items, true); len(got) != 4 {
+	if got := foldClosed(items, true); len(got) != 3 {
 		t.Errorf("shown: %+v", got)
 	}
 	if got := foldClosed(items[:1], false); len(got) != 1 || got[0].Fold != 0 {
 		t.Errorf("nothing closed: %+v", got)
 	}
-	if detail := strings.Join(foldDetail(items), "\n"); !strings.Contains(detail, "FLD-2") || strings.Contains(detail, "watch") {
+	if detail := strings.Join(foldDetail(items), "\n"); !strings.Contains(detail, "FLD-2") || !strings.Contains(detail, "FLD-3") || strings.Contains(detail, "FLD-1") {
 		t.Errorf("fold detail:\n%s", detail)
 	}
 }

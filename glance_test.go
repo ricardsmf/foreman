@@ -143,7 +143,7 @@ func TestStatusLineFindsItsDispatch(t *testing.T) {
 	}
 }
 
-// A dispatched Claude Code gets foreman's status line over my settings; pi has none to give.
+// A dispatched Claude Code gets foreman's status line over my settings.
 func TestDispatchedClaudeShowsTheStatusLine(t *testing.T) {
 	for _, agent := range []string{agentClaude, agentAuto, "Claude (yolo)"} {
 		for name, cmd := range map[string][]string{"start": agentArgs(agent), "resume": resumeCommand(agent, "go on")} {
@@ -164,8 +164,5 @@ func TestDispatchedClaudeShowsTheStatusLine(t *testing.T) {
 				t.Errorf("%s, %s: status line %+v", agent, name, sl)
 			}
 		}
-	}
-	if slices.Contains(agentArgs(agentPi), "--settings") {
-		t.Error("pi was given Claude Code's settings")
 	}
 }

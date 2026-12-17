@@ -7,7 +7,6 @@ package main
 import (
 	"bufio"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -19,12 +18,12 @@ import (
 )
 
 // A logEntry is one line of the event log. Dispatch tells apart the runs of one key: a key is
-// dispatched again with --again or after a cleanup. A dispatch from before the log has none.
+// dispatched again with --again or after a cleanup.
 type logEntry struct {
 	At       time.Time `json:"at"`
 	Key      string    `json:"key,omitempty"`
 	Dispatch string    `json:"dispatch,omitempty"`
-	By       string    `json:"by"`   // agent, orchestrator, me, foreman
+	By       string    `json:"by"`   // agent, me, foreman
 	Kind     string    `json:"kind"` // see the kinds below
 	Text     string    `json:"text,omitempty"`
 	// What a dispatched event records of the dispatch.
@@ -39,32 +38,19 @@ type logEntry struct {
 const byForeman = "foreman"
 
 const (
-	byAgent        = "agent"
-	byOrchestrator = "orchestrator"
-	byMe           = "me"
-	// roleEnv tells foreman, in the orchestrator's commands, who is acting.
-	roleEnv = "FOREMAN_ROLE"
+	byAgent = "agent"
+	byMe    = "me"
 )
 
-func role() string {
-	if os.Getenv(roleEnv) == byOrchestrator {
-		return byOrchestrator
-	}
-	return byMe
-}
-
-// The kinds of the events that aren't questions and what answers them.
 const (
 	kindDispatched      = "dispatched"
 	kindReported        = "reported"
 	kindReportRewritten = "report-rewritten"
 	kindPrOpened        = "pr-opened"
 	kindCleanedUp       = "cleaned-up"
+	// kindReply is a message I had foreman type into the agent's pane: m's merge, t's threads.
+	kindReply = "reply"
 )
-
-// questionKinds are the entries the queue's Questions section lists. question, decision, answer,
-// confirm, aside and expired are foreman ask's, which agents no longer have: its entries still show.
-var questionKinds = []string{"question", "decision", "answer", "confirm", "aside", "reply", "expired", "review"}
 
 // endedKinds name the event for each of finished's reasons.
 var endedKinds = map[string]string{"merged": "pr-merged", "closed": "pr-closed", "done": "ticket-done"}
@@ -75,7 +61,7 @@ func eventsFile() string { return filepath.Join(filepath.Dir(stateFile), "events
 func newDispatchID() string { return time.Now().UTC().Format("20060102T150405.000Z") }
 
 // withEvents runs fn on the event log opened for appending, holding an exclusive lock on it: foreman's
-// commands, the queue and foreman watch are separate processes that append at once.
+// commands and the queue are separate processes that append at once.
 func withEvents(fn func(f *os.File) error) error {
 	if err := os.MkdirAll(filepath.Dir(eventsFile()), 0o755); err != nil {
 		return err
@@ -119,17 +105,12 @@ func appendLog(key string, e logEntry) error {
 	return writeEvents(e)
 }
 
-// readLog is the questions and answers of key's current dispatch, oldest first: those logged, after
-// those a dispatch from before the log kept in its evidence.
-func readLog(key string) []logEntry {
+// readMessages is what I had foreman tell key's current dispatch, oldest first.
+func readMessages(key string) []logEntry {
 	id := loadState().Dispatched[key].ID
-	var out []logEntry
-	if id == "" {
-		out = readEntries(legacyLogFile(key), func(logEntry) bool { return true })
-	}
-	return append(out, readEntries(eventsFile(), func(e logEntry) bool {
-		return e.Key == key && e.Dispatch == id && slices.Contains(questionKinds, e.Kind)
-	})...)
+	return readEntries(eventsFile(), func(e logEntry) bool {
+		return e.Key == key && e.Dispatch == id && e.Kind == kindReply
+	})
 }
 
 // readEvents is the whole log, oldest first.
@@ -157,30 +138,6 @@ func readEntries(file string, keep func(logEntry) bool) []logEntry {
 	}
 }
 
-// legacyLogFile is where a dispatch from before the log kept its questions, in its evidence.
-func legacyLogFile(key string) string { return filepath.Join(evidenceDir(key), "questions.jsonl") }
-
-// keepLegacyLog moves key's questions.jsonl into the log, as its dispatch id's, before its evidence
-// goes. Under the log's lock, so two processes don't both move it.
-func keepLegacyLog(key, id string) error {
-	return withEvents(func(f *os.File) error {
-		entries := readEntries(legacyLogFile(key), func(logEntry) bool { return true })
-		var b []byte
-		for _, e := range entries {
-			e.Key, e.Dispatch = key, id
-			line, _ := json.Marshal(e)
-			b = append(append(b, line...), '\n')
-		}
-		if _, err := f.Write(b); err != nil {
-			return err
-		}
-		if err := os.Remove(legacyLogFile(key)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		return nil
-	})
-}
-
 // reportTitle is the outcome a report's first line states.
 func reportTitle(file string) string {
 	b, _ := os.ReadFile(file)
@@ -189,8 +146,9 @@ func reportTitle(file string) string {
 }
 
 // noteReports logs each dispatch's report the first time it is seen, and again when it is rewritten.
-// The queue and foreman watch both call it on every poll: the time of the report logged, kept in the
-// dispatch, makes each change logged once whoever sees it first. It returns the state as updated.
+// The queue calls it on every poll, and so does a second foreman's: the time of the report logged,
+// kept in the dispatch, makes each change logged once whoever sees it first. It returns the state
+// as updated.
 func noteReports(s State) State {
 	seen := map[string]time.Time{}
 	for key, d := range s.Dispatched {
@@ -338,15 +296,14 @@ func noteOwnPrsEnded(gone map[string]Dispatched) {
 	}
 }
 
-// logLines renders the log for the queue's detail pane.
-func logLines(entries []logEntry) []string {
+// messageLines renders the messages for the queue's detail pane.
+func messageLines(entries []logEntry) []string {
 	if len(entries) == 0 {
 		return nil
 	}
-	verbs := map[string]string{"question": "asks", "decision": "asks, and goes on", "answer": "answers", "confirm": "confirms", "reply": "sends", "expired": "gave up", "aside": "sets the question aside", "review": "sends"}
-	out := []string{"## Questions", ""}
+	out := []string{"## Messages", ""}
 	for _, e := range entries {
-		line := fmt.Sprintf("- %s **%s %s**", e.At.Local().Format("15:04"), e.By, verbs[e.Kind])
+		line := fmt.Sprintf("- %s **%s sends**", e.At.Local().Format("15:04"), e.By)
 		if e.Text != "" {
 			line += ": " + strings.Join(strings.Fields(e.Text), " ")
 		}

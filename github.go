@@ -212,6 +212,17 @@ type prNode struct {
 	} `json:"commits"`
 }
 
+// A prCheck is a check run (name, status, conclusion) or a commit status (context, state).
+type prCheck struct {
+	Name       string `json:"name"`
+	Status     string `json:"status"`
+	Conclusion string `json:"conclusion"`
+	Context    string `json:"context"`
+	State      string `json:"state"`
+	// Description is what a commit status says of itself.
+	Description string `json:"description"`
+}
+
 // A prEvent is a comment on my PR (createdAt) or a review of it (state, submittedAt).
 type prEvent struct {
 	Author *struct {

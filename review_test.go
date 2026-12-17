@@ -76,11 +76,8 @@ func TestOracleCountsAndFlagsNeverRed(t *testing.T) {
 	if mark := oracleMark(oracles); !strings.Contains(looks(mark), "fg=ansi3") {
 		t.Errorf("some not green: %q", mark)
 	}
-	if !strings.Contains(orchestratorGuide, "neither `wasRed` nor `staysGreen`") || !strings.Contains(orchestratorGuide, "`--review KEY`") {
-		t.Errorf("the orchestrator's guide doesn't say what to do with oracles, or how to have work reviewed:\n%s", orchestratorGuide)
-	}
 	// A task's and a ticket's agent are told to record them, without a permission prompt.
-	task := taskPrompt("task:app-1", "t", "do it", agentClaude, "/w", "b", true, "")
+	task := taskPrompt("task:app-1", "t", "do it", "/w", "b", true, "")
 	ticket := ticketPrompt(Dispatch{Issue: Issue{Key: "FLD-1"}, Agent: agentClaude}, "/w", "b", "the ticket", "")
 	for _, p := range []string{task, ticket} {
 		if !strings.Contains(p, "## Oracles") || !strings.Contains(p, "`foreman oracle \"<name>\" red") || !strings.Contains(p, "--stays-green") {
@@ -180,11 +177,11 @@ func TestDispatchReviewsUnpushedWork(t *testing.T) {
 	git(t, repo, "commit", "-q", "--allow-empty", "-m", "base")
 	git(t, repo, "remote", "add", "origin", origin)
 	git(t, repo, "push", "-q", "origin", "main")
-	if err := runDispatch([]string{"--repo", "tool", "--agent", "pi", "--", "Add a flag"}); err != nil {
+	if err := runDispatch([]string{"--repo", "tool", "--agent", "claude", "--", "Add a flag"}); err != nil {
 		t.Fatal(err)
 	}
 	work := repo + "-task-1"
-	if err := runDispatch([]string{"--review", "task:tool-1", "--agent", "pi"}); err == nil || !strings.Contains(err.Error(), "no commit since it was dispatched") {
+	if err := runDispatch([]string{"--review", "task:tool-1", "--agent", "claude"}); err == nil || !strings.Contains(err.Error(), "no commit since it was dispatched") {
 		t.Errorf("a review of work with no commit: %v", err)
 	}
 	git(t, work, "commit", "-q", "--allow-empty", "-m", "add the flag")
@@ -193,7 +190,7 @@ func TestDispatchReviewsUnpushedWork(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The key in any case, as the other commands take it.
-	if err := runDispatch([]string{"--review", "TASK:tool-1", "--agent", "pi", "look", "at", "the", "parsing"}); err != nil {
+	if err := runDispatch([]string{"--review", "TASK:tool-1", "--agent", "claude", "look", "at", "the", "parsing"}); err != nil {
 		t.Fatal(err)
 	}
 	d, ok := loadState().Dispatched["task:tool-2"]
@@ -230,7 +227,7 @@ func TestDispatchReviewsUnpushedWork(t *testing.T) {
 		{"--review", "task:tool-9"}, {"--review", "tool#3"}, {"--review", "task:tool-1", "--repo", "tool"},
 		{"--review", "task:tool-1", "--ticket", "FLD-1"}, {"--review", "task:tool-1", "--title", "x"},
 	} {
-		if err := runDispatch(append(bad, "--agent", "pi")); err == nil {
+		if err := runDispatch(append(bad, "--agent", "claude")); err == nil {
 			t.Errorf("foreman dispatch %v: want an error", bad)
 		}
 	}

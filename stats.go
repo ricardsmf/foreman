@@ -1,7 +1,7 @@
 package main
 
-// Stats: what the agents foreman started used, read from the conversations Claude Code and pi keep
-// for the directory each one worked in. Nothing is recorded as it happens: the event log says
+// Stats: what the agents foreman started used, read from the conversations Claude Code keeps for
+// the directory each one worked in. Nothing is recorded as it happens: the event log says
 // which dispatch a directory was at any time, and the conversations say the rest.
 
 import (
@@ -194,46 +194,22 @@ func claudeSamples(r io.Reader, timed bool) []sample {
 	return out
 }
 
-// piSamples reads a pi session the same way. pi writes what each message cost itself.
-func piSamples(r io.Reader, timed bool) []sample {
-	var out []sample
-	var prev time.Time
-	eachLine(r, func(line []byte) {
-		if !bytes.Contains(line, []byte(`"message"`)) {
-			return
+// typedText is a user entry's text: its content when that is a string, else its text blocks. A
+// tool's result has none: the model got it, nobody typed it.
+func typedText(content json.RawMessage) string {
+	var s string
+	if json.Unmarshal(content, &s) == nil {
+		return s
+	}
+	var blocks []struct{ Type, Text string }
+	_ = json.Unmarshal(content, &blocks)
+	var parts []string
+	for _, b := range blocks {
+		if b.Type == "text" {
+			parts = append(parts, b.Text)
 		}
-		var e struct {
-			Type      string    `json:"type"`
-			ID        string    `json:"id"`
-			Timestamp time.Time `json:"timestamp"`
-			Message   struct {
-				Role  string `json:"role"`
-				Usage *struct {
-					In         int64 `json:"input"`
-					Out        int64 `json:"output"`
-					CacheRead  int64 `json:"cacheRead"`
-					CacheWrite int64 `json:"cacheWrite"`
-					Cost       struct {
-						Total float64 `json:"total"`
-					} `json:"cost"`
-				} `json:"usage"`
-			} `json:"message"`
-		}
-		if json.Unmarshal(line, &e) != nil || e.Type != "message" || e.Timestamp.IsZero() || e.Message.Role == "system" {
-			return
-		}
-		if timed {
-			if s, ok := workSample(prev, e.Timestamp, e.Message.Role == "user"); ok {
-				out = append(out, s)
-			}
-			prev = e.Timestamp
-		}
-		if u := e.Message.Usage; e.Message.Role == "assistant" && u != nil {
-			out = append(out, sample{at: e.Timestamp, id: e.ID, tally: tally{
-				In: u.In, Out: u.Out, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite, Cost: u.Cost.Total}})
-		}
-	})
-	return out
+	}
+	return strings.Join(parts, "\n")
 }
 
 // sessionFiles keeps what each conversation file gave, until the file changes: the stats view reads
@@ -275,8 +251,8 @@ func fileSamples(file string, since time.Time, read func(io.Reader, bool) []samp
 }
 
 // dirSamples is what the agents that worked in dir used since since: Claude Code's conversations
-// there, with their subagents', and pi's sessions. A message that two conversations hold, as a
-// forked one does, counts once.
+// there, with their subagents'. A message that two conversations hold, as a forked one does,
+// counts once.
 func dirSamples(dir string, since time.Time) []sample {
 	var out []sample
 	seen := map[string]bool{}
@@ -297,21 +273,19 @@ func dirSamples(dir string, since time.Time) []sample {
 	claude := claudeProjectDir(dir)
 	take(filepath.Join(claude, "*.jsonl"), claudeSamples, true)
 	take(filepath.Join(claude, "*", "subagents", "*.jsonl"), claudeSamples, false)
-	take(filepath.Join(piSessionDir(dir), "*.jsonl"), piSamples, true)
 	return out
 }
 
-// An agentRun is an agent foreman started, as the stats count it: a dispatch, a watcher or the
-// orchestrator, where it worked and from when. A zero From takes all its directory holds.
+// An agentRun is an agent foreman started, as the stats count it: a dispatch, where it worked and
+// from when.
 type agentRun struct {
 	Key, Title, Repo, Dir string
 	From                  time.Time
 }
 
-// statRuns are the runs to count: every dispatch the log has, those from before it that are
-// still dispatched, the watchers and the orchestrator. A dispatch without a worktree is left
-// out: it shares its repo's main checkout with whatever else I run there.
-func statRuns(s State, events []logEntry) []agentRun {
+// statRuns are the runs to count: every dispatch the log has. A dispatch without a worktree is
+// left out: it shares its repo's main checkout with whatever else I run there.
+func statRuns(events []logEntry) []agentRun {
 	var runs []agentRun
 	for _, e := range events {
 		if e.Kind != kindDispatched || e.Dir == "" || e.Dir == e.Repo {
@@ -323,15 +297,7 @@ func statRuns(s State, events []logEntry) []agentRun {
 		}
 		runs = append(runs, agentRun{e.Key, e.Title, repo, e.Dir, e.At})
 	}
-	for key, d := range s.Dispatched {
-		if d.ID == "" && d.Dir != "" && mainCheckout(d.Dir) != d.Dir {
-			runs = append(runs, agentRun{key, d.Title, repoOf(key, d.Dir), d.Dir, time.Time{}})
-		}
-	}
-	for _, w := range watchers {
-		runs = append(runs, agentRun{w.Name, "watcher", repoOf("", w.Dir), w.Dir, time.Time{}})
-	}
-	return append(runs, agentRun{"orchestrator", "orchestrator", "", orchestratorDir, time.Time{}})
+	return runs
 }
 
 // runTallies is what each run used since since, by its place in runs. What a directory holds
@@ -362,8 +328,7 @@ func runTallies(runs []agentRun, since time.Time) []tally {
 	return out
 }
 
-// A statRow is a line of the stats: a dispatch, a watcher or the orchestrator, or with them
-// grouped, a repo.
+// A statRow is a line of the stats: a dispatch, or with them grouped, a repo.
 type statRow struct {
 	Name  string `json:"name"`
 	Title string `json:"title,omitempty"`
@@ -396,7 +361,7 @@ const (
 // statsOf counts the last days days, a row per dispatch or per repo, the costliest first.
 func statsOf(s State, events []logEntry, days int, by string, now time.Time) statsReport {
 	rep := statsReport{Days: max(1, days), Since: daysBack(now, days), By: by, Rows: []statRow{}}
-	runs := statRuns(s, events)
+	runs := statRuns(events)
 	rows := map[string]*statRow{}
 	for n, t := range runTallies(runs, rep.Since) {
 		if t.tokens() == 0 && t.Seconds == 0 {

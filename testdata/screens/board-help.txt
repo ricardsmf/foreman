@@ -1,7 +1,7 @@
  foreman  keys
     1-7 bold
     8-13 fg=#8087a2
- ──────────────────────────────────────────────────────────────────────────────────────────────────────── 1–26 of 30 ──
+ ──────────────────────────────────────────────────────────────────────────────────────────────────────── 1–26 of 29 ──
     1-104 fg=#494d64
     105-116 fg=#8087a2
     117-118 fg=#494d64
@@ -61,9 +61,6 @@
    ^t           a task: work with no ticket or PR
     3-13 fg=#a5adcb
     16-48 fg=#8087a2
-   ^g           the orchestrator
-    3-13 fg=#a5adcb
-    16-31 fg=#8087a2
    ^x           clean up the worktrees of finished work
     3-13 fg=#a5adcb
     16-54 fg=#8087a2
@@ -76,6 +73,7 @@
    ^z           the board alone, or beside the queue
     3-13 fg=#a5adcb
     16-51 fg=#8087a2
+
  ↑↓ scroll   any other key back
     1-2 fg=#a5adcb
     4-9 fg=#8087a2

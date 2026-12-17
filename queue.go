@@ -73,16 +73,6 @@ type queueItem struct {
 	On    string
 	Under string
 	Order int
-	// Watcher marks a watcher's session rather than a dispatched agent's.
-	Watcher bool
-	// Polled marks a watcher foreman watch wakes when its PRs change, rather than one that loops.
-	Polled bool
-	// At is the schedule of a watcher foreman watch wakes by the clock.
-	At string
-	// Unwoken marks a running watcher that nothing wakes: foreman watch, which would, isn't running.
-	Unwoken bool
-	// Orchestrator marks the orchestrator's session.
-	Orchestrator bool
 	// Oracles are the checks the agent recorded with foreman oracle, as each stands.
 	Oracles []Oracle
 	// Sig is what the item showed; marking it reviewed holds until this changes.
@@ -117,7 +107,7 @@ func (it queueItem) working() bool { return it.Group == working }
 
 // repoOf names the repo a dispatch works in, by its main checkout's directory: from the key for a
 // PR, a fix or a task, else from the worktree's .git file. A worktree that is gone gives its name
-// less the ticket key; a directory outside git (the orchestrator's) gives "".
+// less the ticket key; a directory outside git gives "".
 func repoOf(key, dir string) string {
 	if r, ok := strings.CutPrefix(key, "task:"); ok {
 		if i := strings.LastIndex(r, "-"); i > 0 {
@@ -454,12 +444,6 @@ func queueItems(s State, sessions []rexSession, prs []Pr) []queueItem {
 		}
 		items = append(items, it)
 	}
-	for _, w := range watchers {
-		items = append(items, watcherItem(w, sessions, s.WatcherSessions[w.Name]))
-	}
-	if it, ok := orchestratorItem(sessions, s.Orchestrator); ok {
-		items = append(items, it)
-	}
 	stacks := stackOrder(prs)
 	for _, p := range prs {
 		if !p.Mine {
@@ -536,8 +520,8 @@ func queueItems(s State, sessions []rexSession, prs []Pr) []queueItem {
 	return items
 }
 
-// sessionFixes are the keys whose open session is no longer the one recorded, by ID: a label that
-// the agent renamed, or a dispatch from before IDs were kept. Recording the ID lets the board find it too.
+// sessionFixes are the keys whose open session, found by its label, is no longer the one
+// recorded. Recording its ID lets the board find it too.
 func sessionFixes(s State, sessions []rexSession) map[string]string {
 	fixes := map[string]string{}
 	for key, d := range s.Dispatched {
@@ -572,7 +556,6 @@ type (
 		state    State
 		sessions []rexSession
 		ok       bool // false when listing the sessions failed
-		watching bool // whether a foreman watch runs
 	}
 	queuePrsMsg struct {
 		prs []Pr
@@ -603,7 +586,6 @@ type queueModel struct {
 	width, height int
 	state         State
 	sessions      []rexSession
-	watching      bool // whether a foreman watch runs, as of the last poll
 	prs           []Pr
 	prsAt         time.Time // the last load attempt, failed or not, so a failing gh isn't retried every poll
 	prsLoading    bool
@@ -691,12 +673,11 @@ func (q *queueModel) say(text string, c color.Color) {
 // costs no call, else by listing them. It logs the reports written since the last poll.
 func pollQueue() tea.Msg {
 	sessions, err := agentSessions()
-	return queueStateMsg{noteReports(loadState()), sessions, err == nil, watchRuns()}
+	return queueStateMsg{noteReports(loadState()), sessions, err == nil}
 }
 
 // foldClosed is the rows of items: the closed agents become one row that counts them, unless show.
-// What is closed has nothing for me, and a list of it buries what has. A stopped watcher stays:
-// enter starts it.
+// What is closed has nothing for me, and a list of it buries what has.
 func foldClosed(items []queueItem, show bool) []queueItem {
 	if show {
 		return items
@@ -704,7 +685,7 @@ func foldClosed(items []queueItem, show bool) []queueItem {
 	var out []queueItem
 	n := 0
 	for _, it := range items {
-		if it.Group == closed && !it.Watcher {
+		if it.Group == closed {
 			n++
 			continue
 		}
@@ -721,7 +702,7 @@ func foldDetail(items []queueItem) []string {
 	out := []string{"# Closed agents", "",
 		"`c` lists them here, where `enter` resumes one and `K` twice drops it. The board drops one whose ticket is Done or whose PR is merged or closed, and `^x` there cleans up the worktrees.", ""}
 	for _, it := range items {
-		if it.Group == closed && !it.Watcher {
+		if it.Group == closed {
 			_, what := itemLabel(it)
 			line := "- `" + it.Key + "` " + it.Title + fg(cSurface, " · ") + what
 			if a := age(it.When); a != "" {
@@ -762,9 +743,6 @@ func queueTick() tea.Cmd {
 func (q *queueModel) rebuild() tea.Cmd {
 	prev, had := q.current()
 	q.all = queueItems(q.state, q.sessions, q.prs)
-	for n, it := range q.all {
-		q.all[n].Unwoken = !q.watching && it.Watcher && (it.Polled || it.At != "") && it.Agent != ""
-	}
 	q.items = foldClosed(q.all, q.showClosed)
 	if had {
 		// The kind too: a review agent and the PR it reviews share a key.
@@ -852,8 +830,8 @@ func itemDetail(it queueItem) []string {
 	if oracles := oracleLines(it.Oracles); oracles != nil {
 		out = append(append(out, ""), oracles...)
 	}
-	if log := logLines(readLog(it.Key)); log != nil {
-		out = append(append(out, ""), log...)
+	if sent := messageLines(readMessages(it.Key)); sent != nil {
+		out = append(append(out, ""), sent...)
 	}
 	media, captures := evidence(evidenceDir(it.Key))
 	if len(media) > 0 {
@@ -908,7 +886,7 @@ func (q *queueModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return q, tea.Batch(cmds...)
 	case queueStateMsg:
-		q.state, q.watching = msg.state, msg.watching
+		q.state = msg.state
 		if msg.ok {
 			q.sessions = msg.sessions
 			if fixes := sessionFixes(q.state, q.sessions); len(fixes) > 0 {
@@ -1124,7 +1102,6 @@ func (q *queueModel) input(msg tea.KeyPressMsg) tea.Cmd {
 	case "o", "O":
 		url := ""
 		switch {
-		case it.Watcher, it.Orchestrator:
 		case isTask(it.Key):
 			q.say("A task has no ticket or PR to open", cOverlay)
 		case it.Pr != nil:
@@ -1168,10 +1145,6 @@ func (q *queueModel) input(msg tea.KeyPressMsg) tea.Cmd {
 			return nil
 		}
 		if it.Agent == "" {
-			if it.Watcher {
-				q.say(it.Key+" isn't running; it stays listed while the config names it", cOverlay)
-				return nil
-			}
 			return q.hide(it)
 		}
 		// Twice: it ends the agent and whatever else runs in the session.
@@ -1185,10 +1158,10 @@ func (q *queueModel) input(msg tea.KeyPressMsg) tea.Cmd {
 			return nil
 		}
 		q.confirmKill = ""
-		session, key, watcher := it.Session, it.Key, it.Watcher
+		session, key := it.Session, it.Key
 		q.say("Closing "+key+"'s session…", cSubtext)
 		kill := func() tea.Msg {
-			if err := closeSession(session, key, watcher); err != nil {
+			if err := rex.kill(session); err != nil {
 				return queueStatusMsg{text: "Closing " + key + "'s session: " + err.Error(), color: cRed}
 			}
 			return queueStatusMsg{text: "✓ Closed " + key + "'s session", color: cGreen}
@@ -1199,8 +1172,8 @@ func (q *queueModel) input(msg tea.KeyPressMsg) tea.Cmd {
 	return nil
 }
 
-// open goes to the item's agent: its session, resumed when it is closed, or a stopped watcher
-// started. A PR goes to the agent on it, else to the board's dispatch form.
+// open goes to the item's agent: its session, resumed when it is closed. A PR goes to the agent on
+// it, else to the board's dispatch form.
 func (q *queueModel) open(it queueItem) tea.Cmd {
 	if it.Kind == prItem {
 		agent, ok := q.prAgent(*it.Pr)
@@ -1208,16 +1181,6 @@ func (q *queueModel) open(it queueItem) tea.Cmd {
 			return q.requestForm(*it.Pr)
 		}
 		it = agent
-	}
-	if it.Agent == "" && it.Watcher {
-		q.say("Starting "+it.Key+"…", cSubtext)
-		name := it.Key
-		return func() tea.Msg {
-			if err := restartWatcher(name); err != nil {
-				return queueStatusMsg{text: err.Error(), color: cRed}
-			}
-			return pollQueue()
-		}
 	}
 	if it.Agent == "" {
 		return q.resume(it)
@@ -1369,7 +1332,7 @@ func tellAgent(s State, agent queueItem, ask, what string) (string, error) {
 	} else if err := sendToAgent(agent.Session, agent.Block, ask); err != nil {
 		return "", err
 	}
-	_ = appendLog(agent.Key, logEntry{By: byMe, Kind: "reply", Text: what})
+	_ = appendLog(agent.Key, logEntry{By: byMe, Kind: kindReply, Text: what})
 	return said, nil
 }
 
@@ -1412,10 +1375,7 @@ func resumeAgent(s State, key, title, dir, message string) (id string, err error
 	if !exists(dir) {
 		return "", fmt.Errorf("%s is gone; dispatch it again from the board", tilde(dir))
 	}
-	agent, err := dispatchedAgent(s, key, dir)
-	if err != nil {
-		return "", err
-	}
+	agent := dispatchedAgent(s, key)
 	id, _, err = newSession(sessionLabel(key, title), dir, agent, resumeCommand(agent, message))
 	if err != nil {
 		return "", err
@@ -1430,10 +1390,6 @@ func resumeAgent(s State, key, title, dir, message string) (id string, err error
 func (q *queueModel) resume(it queueItem) tea.Cmd {
 	if !exists(it.Dir) {
 		q.say(tilde(it.Dir)+" is gone; dispatch it again from the board", cOverlay)
-		return nil
-	}
-	if _, err := dispatchedAgent(q.state, it.Key, it.Dir); err != nil {
-		q.say(err.Error(), cOverlay)
 		return nil
 	}
 	q.say("Resuming "+it.Key+"…", cSubtext)
@@ -1490,8 +1446,9 @@ func (q *queueModel) openDiff(it queueItem) tea.Cmd {
 }
 
 // diffFrom is the commit the board diffs dir's work from: started, the commit its dispatch
-// recorded, while the repo still has it; else, for a dispatch from before they were recorded or a
-// commit gone with a gc, where the branch forked from diffBase. "" diffs against the index alone.
+// recorded, while the repo still has it; else, for none recorded (a review, a repo with no commit
+// yet) or a commit gone with a gc, where the branch forked from diffBase. "" diffs against the
+// index alone.
 func diffFrom(dir string, review bool, started string) string {
 	if started != "" {
 		if _, err := sh(dir, "git", "cat-file", "-e", started+"^{commit}"); err == nil {

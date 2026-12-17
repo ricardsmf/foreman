@@ -16,12 +16,12 @@ import (
 func TestTaskWithoutARepo(t *testing.T) {
 	f := useFakeRex(t)
 	tempState(t)
-	if err := runDispatch([]string{"--agent", "pi", "What does the queue's g key do?"}); err != nil {
+	if err := runDispatch([]string{"--agent", "claude", "What does the queue's g key do?"}); err != nil {
 		t.Fatal(err)
 	}
 	d, ok := loadState().Dispatched["task:1"]
 	want := filepath.Join(filepath.Dir(stateFile), "tasks", "task-1")
-	if !ok || d.Dir != want || !exists(d.Dir) || mainCheckout(d.Dir) != "" || d.Agent != agentPi {
+	if !ok || d.Dir != want || !exists(d.Dir) || mainCheckout(d.Dir) != "" || d.Agent != agentClaude {
 		t.Fatalf("dispatched %+v (%t), want it in %s", d, ok, want)
 	}
 	if _, ok := f.cmds["task-1-what-does-the"]; !ok {
@@ -50,7 +50,7 @@ func TestTaskWithoutARepo(t *testing.T) {
 		}
 	}
 
-	if err := runDispatch([]string{"--agent", "pi", "another"}); err != nil {
+	if err := runDispatch([]string{"--agent", "claude", "another"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := loadState().Dispatched["task:2"]; !ok {
@@ -73,12 +73,12 @@ func TestTaskWithoutARepo(t *testing.T) {
 	}
 }
 
-// A task with no repo starts on Claude until an agent is picked for it, whatever pi is to the repos.
+// A task with no repo starts on Claude until an agent is picked for it, whatever the repos start on.
 func TestNoRepoAgentIsClaude(t *testing.T) {
-	if got := defaultAgent(State{AgentByRepo: map[string]string{}}, ""); got != agentClaude {
+	if got := defaultAgent(State{AgentByRepo: map[string]string{"/r/app": agentAuto}}, ""); got != agentClaude {
 		t.Errorf("defaultAgent with no repo = %q, want %q", got, agentClaude)
 	}
-	if got := defaultAgent(State{AgentByRepo: map[string]string{"": agentPi}}, ""); got != agentPi {
+	if got := defaultAgent(State{AgentByRepo: map[string]string{"": agentAuto}}, ""); got != agentAuto {
 		t.Errorf("a picked agent for no repo: %q", got)
 	}
 }

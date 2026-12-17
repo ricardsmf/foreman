@@ -9,12 +9,9 @@
     1-118 fg=#494d64
    Agent
     3-7 bold
-     ● pi              pi, default tools
+     ● Claude          claude, default permission prompts
     5-5 fg=ansi2
-    7-8 bold
-    23-39 fg=#8087a2
-     ○ Claude          claude, default permission prompts
-    5-5 fg=#8087a2
+    7-12 bold
     23-56 fg=#8087a2
      ○ Claude (auto)   claude --permission-mode auto
     5-5 fg=#8087a2
@@ -45,6 +42,7 @@
      Look at the Airtable automation
     36-36 reverse
      first
+
 
 
 

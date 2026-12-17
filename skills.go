@@ -8,11 +8,10 @@ import (
 	"strings"
 )
 
-// A repo's own Claude Code skills live in .claude/skills/<name>/SKILL.md. pi doesn't load them, so
-// a repo that has any starts on Claude, and Claude's prompt names the ones it may invoke.
+// A repo's own Claude Code skills live in .claude/skills/<name>/SKILL.md: the agent's prompt names
+// the ones it may invoke.
 
 const (
-	agentPi     = "pi"
 	agentClaude = "Claude"
 	// agentAuto is Claude in auto mode: a classifier reviews what it runs, where yolo checks nothing.
 	agentAuto = "Claude (auto)"
@@ -49,23 +48,19 @@ func hasSkills(repo string) bool {
 	return len(files) > 0
 }
 
-// defaultAgent is the agent the form starts on for a repo: the one last dispatched there, else
-// Claude where the repo ships Claude Code skills or for a task with no repo (repo ""), else pi.
+// defaultAgent is the agent the form starts on for a repo, or for a task with no repo (repo ""):
+// the one last dispatched there, else Claude.
 func defaultAgent(s State, repo string) string {
 	if last := s.AgentByRepo[repo]; slices.ContainsFunc(agents, func(a Agent) bool { return a.Label == last }) {
 		return last
 	}
-	if repo == "" || hasSkills(repo) {
-		return agentClaude
-	}
-	return agentPi
+	return agentClaude
 }
 
-// skillsSection tells Claude which of the repo's skills cover its work. pi gets nothing: it can't
-// invoke them.
-func skillsSection(agent, cwd string) []string {
+// skillsSection tells the agent which of the repo's skills cover its work.
+func skillsSection(cwd string) []string {
 	skills := repoSkills(cwd)
-	if agent == agentPi || len(skills) == 0 {
+	if len(skills) == 0 {
 		return nil
 	}
 	return []string{

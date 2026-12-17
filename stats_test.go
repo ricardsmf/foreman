@@ -11,14 +11,12 @@ import (
 	"time"
 )
 
-// tempHome moves home, where the agents keep their conversations, to a temp dir, with no
-// watcher and the orchestrator under it.
+// tempHome moves home, where the agents keep their conversations, to a temp dir.
 func tempHome(t *testing.T) {
 	t.Helper()
-	oldHome, oldOrchestrator, oldWatchers := home, orchestratorDir, watchers
+	oldHome := home
 	home = t.TempDir()
-	orchestratorDir, watchers = filepath.Join(home, "orchestrator"), nil
-	t.Cleanup(func() { home, orchestratorDir, watchers = oldHome, oldOrchestrator, oldWatchers })
+	t.Cleanup(func() { home = oldHome })
 }
 
 func putLines(t *testing.T, file string, lines ...string) {
@@ -98,22 +96,6 @@ func TestClaudeSamples(t *testing.T) {
 	}
 }
 
-// pi writes what each message cost itself.
-func TestPiSamples(t *testing.T) {
-	lines := strings.Join([]string{
-		`{"type":"session","version":3,"id":"s","timestamp":"2026-11-12T12:00:00Z","cwd":"/w/x"}`,
-		`{"type":"message","id":"sys","timestamp":"2026-11-12T11:00:00Z","message":{"role":"system","content":""}}`,
-		`{"type":"message","id":"u1","timestamp":"2026-11-12T12:00:00Z","message":{"role":"user","content":"go"}}`,
-		`{"type":"message","id":"a1","timestamp":"2026-11-12T12:00:20Z","message":{"role":"assistant","model":"claude-opus-5-5","usage":{"input":2,"output":100,"cacheRead":1000,"cacheWrite":500,"cost":{"total":0.01}}}}`,
-		`{"type":"message","id":"t1","timestamp":"2026-11-12T12:00:50Z","message":{"role":"toolResult"}}`,
-		`{"type":"message","id":"a2","timestamp":"2026-11-12T12:01:00Z","message":{"role":"assistant","model":"claude-opus-5-5","usage":{"input":1,"output":1,"cost":{"total":0.02}}}}`,
-	}, "\n")
-	got := sum(piSamples(strings.NewReader(lines), true))
-	if got.tokens() != 1604 || !near(got.Cost, 0.03) || got.Seconds != 60 {
-		t.Errorf("got %+v; want 1604 tokens, $0.03 and 60 s", got)
-	}
-}
-
 // What a directory's conversations hold goes to the dispatch that was running there at the
 // time, in the days asked for, and a dispatch without a worktree is left out.
 func TestStatsCountEachDispatch(t *testing.T) {
@@ -128,6 +110,7 @@ func TestStatsCountEachDispatch(t *testing.T) {
 		logEntry{At: old, Key: "FLD-1", Dispatch: "a", Kind: kindDispatched, Title: "One", Dir: wt1, Repo: app},
 		logEntry{At: old, Key: "FLD-2", Dispatch: "a", Kind: kindDispatched, Title: "Two", Dir: wt2, Repo: app},
 		logEntry{At: old, Key: "task:app-2", Dispatch: "a", Kind: kindDispatched, Title: "In the main checkout", Dir: app, Repo: app},
+		logEntry{At: old, Key: "FLD-5", Dispatch: "a", Kind: kindDispatched, Title: "Five", Dir: wt5, Repo: filepath.Join(home, "w", "other")},
 		logEntry{At: old, Key: "FLD-3", Kind: "ticket-done"},
 		logEntry{At: today.Add(time.Hour), Key: "FLD-1", Dispatch: "b", Kind: kindDispatched, Title: "One again", Dir: wt1, Repo: app},
 		logEntry{At: today.Add(2 * time.Hour), Key: "FLD-1", Dispatch: "b", Kind: "ticket-done"},
@@ -137,8 +120,6 @@ func TestStatsCountEachDispatch(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	// From before the log: no dispatch id, and no event says when it started.
-	dispatched(t, "FLD-5", wt5)
 	const million = 1_000_000
 	putLines(t, filepath.Join(claudeProjectDir(wt1), "c.jsonl"),
 		claudeMsg(old.Add(-time.Hour), "before", "claude-opus-5-5", million, 0, 0, 0),
@@ -149,8 +130,8 @@ func TestStatsCountEachDispatch(t *testing.T) {
 		claudeMsg(today.Add(2*time.Hour), "second", "claude-opus-5-5", 0, 100_000, 0, 0))
 	putLines(t, filepath.Join(claudeProjectDir(wt1), "c", "subagents", "agent-1.jsonl"),
 		claudeMsg(today.Add(2*time.Hour), "sub", "claude-haiku-5-5", million, 0, 0, 0))
-	putLines(t, filepath.Join(piSessionDir(wt2), "s.jsonl"),
-		`{"type":"message","id":"p1","timestamp":"`+today.Add(30*time.Minute).Format(time.RFC3339)+`","message":{"role":"assistant","usage":{"input":10,"cost":{"total":1.5}}}}`)
+	putLines(t, filepath.Join(claudeProjectDir(wt2), "c.jsonl"),
+		claudeMsg(today.Add(30*time.Minute), "two", "claude-fable-5-2", 0, 37_500, 0, 0))
 	putLines(t, filepath.Join(claudeProjectDir(app), "mine.jsonl"),
 		claudeMsg(today.Add(time.Hour), "mine", "claude-opus-5-5", million, 0, 0, 0))
 	putLines(t, filepath.Join(claudeProjectDir(wt5), "c.jsonl"),

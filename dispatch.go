@@ -25,7 +25,7 @@ var (
 	// evidenceRoot holds each agent's report and screenshots, outside every repo so a commit can't pick them up.
 	evidenceRoot = filepath.Join(home, ".local", "state", "foreman", "evidence")
 	mcpConfig    = filepath.Join(home, ".config", "mcp", "mcp.json")
-	// installedPlugins is Claude Code's record of its plugins; pi runs pstack from the same copy.
+	// installedPlugins is Claude Code's record of its plugins.
 	installedPlugins = filepath.Join(home, ".claude", "plugins", "installed_plugins.json")
 )
 
@@ -35,7 +35,6 @@ type Agent struct {
 }
 
 var agents = []Agent{
-	{agentPi, "pi, default tools"},
 	{agentClaude, "claude, default permission prompts"},
 	{agentAuto, "claude --permission-mode auto"},
 	{"Claude (yolo)", "claude --dangerously-skip-permissions"},
@@ -590,7 +589,7 @@ func dispatchTask(d TaskDispatch, progress func(string)) (string, error) {
 		return "", err
 	}
 	from := headCommit(cwd)
-	prompt := taskPrompt(key, title, task, d.Agent, cwd, branch, d.Worktree, skill)
+	prompt := taskPrompt(key, title, task, cwd, branch, d.Worktree, skill)
 	session, name, err := start(d.Agent, key, prompt, cwd, sessionLabel(key, title), progress)
 	if err != nil {
 		return "", err
@@ -656,7 +655,7 @@ func noRepoTaskPrompt(key, title, task, cwd, skill string) string {
 
 // taskPrompt is what the agent on a task starts with. skill is the poteto-mode skill's path, or
 // empty to leave the skill out.
-func taskPrompt(key, title, task, agent, cwd, branch string, worktree bool, skill string) string {
+func taskPrompt(key, title, task, cwd, branch string, worktree bool, skill string) string {
 	note := ""
 	if worktree {
 		note = " (a git worktree created for this task)"
@@ -672,7 +671,7 @@ func taskPrompt(key, title, task, agent, cwd, branch string, worktree bool, skil
 		"",
 		task,
 	}
-	lines = append(lines, skillsSection(agent, cwd)...)
+	lines = append(lines, skillsSection(cwd)...)
 	lines = append(lines, methodSection(skill, "task")...)
 	lines = append(lines,
 		"",
@@ -752,7 +751,7 @@ func ticketPrompt(d Dispatch, cwd, branch, ticket, skill string) string {
 	if d.Context != "" {
 		lines = append(lines, "", "## Extra context from me", "", d.Context)
 	}
-	lines = append(lines, skillsSection(d.Agent, cwd)...)
+	lines = append(lines, skillsSection(cwd)...)
 	lines = append(lines, methodSection(skill, "ticket")...)
 	lines = append(lines,
 		"",
@@ -882,7 +881,7 @@ func dispatchReview(ctx context.Context, jira *Jira, d PrDispatch, progress func
 	if d.Context != "" {
 		lines = append(lines, "", "## Extra context from me", "", d.Context)
 	}
-	lines = append(lines, skillsSection(d.Agent, cwd)...)
+	lines = append(lines, skillsSection(cwd)...)
 	acceptance, against := "", ""
 	if ticket != "" {
 		acceptance, against = ", the ticket's acceptance criteria", "; check it against the ticket"
@@ -982,7 +981,7 @@ func fixPrompt(d PrDispatch, v PrView, discussion, ticketKey, ticket, cwd string
 	} else if ticketKey != "" {
 		lines = append(lines, "", fmt.Sprintf("The PR mentions %s, but the ticket could not be read.", ticketKey))
 	}
-	lines = append(lines, skillsSection(d.Agent, cwd)...)
+	lines = append(lines, skillsSection(cwd)...)
 	scope := "Address each unresolved review thread and each review comment that asks for a change."
 	if d.Context != "" {
 		scope = "Do what the What to fix section asks; the review comments are its context."
@@ -1019,19 +1018,13 @@ func promptFile(key string) string { return filepath.Join(evidenceDir(key), "pro
 // shell reads it on the far side, where only ARG_MAX (1 MB) applies.
 func agentCommand(agent, file string) []string {
 	// Absolute paths: the fish `claude` function would otherwise add a second --mcp-config.
-	cmd := agentArgs(agent)
-	if agent != agentPi {
-		// --add-dir takes a list, so without `--` it swallows the prompt as a second directory.
-		cmd = append(cmd, "--")
-	}
+	// --add-dir takes a list, so without `--` it swallows the prompt as a second directory.
+	cmd := append(agentArgs(agent), "--")
 	return append([]string{"/bin/sh", "-c", `p=$(cat "$0") || exit; exec "$@" "$p"`, file}, cmd...)
 }
 
 // agentArgs starts the agent without a prompt.
 func agentArgs(agent string) []string {
-	if agent == agentPi {
-		return []string{which("pi")}
-	}
 	cmd := []string{which("claude"), "--mcp-config", mcpConfig, "--settings", claudeSettings()}
 	switch agent {
 	case agentAuto:
@@ -1062,44 +1055,18 @@ func resumeCommand(agent, message string) []string {
 	if message == "" {
 		return cmd
 	}
-	if agent != agentPi {
-		// As in agentCommand: without `--`, --add-dir takes the message as a directory.
-		cmd = append(cmd, "--")
-	}
-	return append(cmd, message)
+	// As in agentCommand: without `--`, --add-dir takes the message as a directory.
+	return append(cmd, "--", message)
 }
 
-// dispatchedAgent is the agent to resume key with: the one recorded at dispatch, else, for
-// dispatches from before agents were recorded, the one with the newest conversation in dir.
-func dispatchedAgent(s State, key, dir string) (string, error) {
-	if a := s.Dispatched[key].Agent; a != "" {
-		return a, nil
-	}
-	var newest time.Time
-	agent := ""
-	for _, c := range []struct{ agent, dir string }{
-		{agentClaude, claudeProjectDir(dir)},
-		{agentPi, piSessionDir(dir)},
-	} {
-		if st, err := os.Stat(c.dir); err == nil && st.ModTime().After(newest) {
-			newest, agent = st.ModTime(), c.agent
-		}
-	}
-	if agent == "" {
-		return "", fmt.Errorf("no pi or Claude conversation in %s to resume", tilde(dir))
-	}
-	return agent, nil
+// dispatchedAgent is the agent to resume key with: the one recorded at dispatch, else Claude.
+func dispatchedAgent(s State, key string) string {
+	return cmp.Or(s.Dispatched[key].Agent, agentClaude)
 }
 
 // claudeProjectDir is where Claude Code keeps the conversations started in dir.
 func claudeProjectDir(dir string) string {
 	return filepath.Join(home, ".claude", "projects", regexp.MustCompile(`[^A-Za-z0-9]`).ReplaceAllString(dir, "-"))
-}
-
-// piSessionDir is where pi keeps the sessions started in dir.
-func piSessionDir(dir string) string {
-	name := "--" + strings.NewReplacer("/", "-", "\\", "-", ":", "-").Replace(strings.TrimLeft(dir, "/\\")) + "--"
-	return filepath.Join(home, ".pi", "agent", "sessions", name)
 }
 
 // start returns the new session's ID, to track it by, and its label, to show.
@@ -1132,7 +1099,7 @@ func markDispatched(key, title, cwd, session, agent, from string) {
 	if err != nil {
 		return
 	}
-	_ = writeEvents(logEntry{Key: key, Dispatch: id, By: role(), Kind: kindDispatched,
+	_ = writeEvents(logEntry{Key: key, Dispatch: id, By: byMe, Kind: kindDispatched,
 		Title: title, Agent: agent, Dir: cwd, Repo: mainCheckout(cwd), StartedFrom: from})
 }
 
@@ -1146,11 +1113,8 @@ func keySlug(key string) string {
 }
 
 // resetEvidence empties the key's evidence directory, so the queue never shows a previous run's
-// report. A questions.jsonl from before the event log goes into the log first.
+// report.
 func resetEvidence(key string) error {
-	if err := keepLegacyLog(key, loadState().Dispatched[key].ID); err != nil {
-		return err
-	}
 	dir := evidenceDir(key)
 	if err := os.RemoveAll(dir); err != nil {
 		return err

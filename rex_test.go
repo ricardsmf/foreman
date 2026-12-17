@@ -174,15 +174,15 @@ func TestAgentPaneWithoutARecord(t *testing.T) {
 func TestDecodeSessions(t *testing.T) {
 	// A Lua table with no entries is {}, for the panes and for a pane's records alike.
 	out := `[{"id":"s1","label":"fld-1","panes":[
-		{"id":"b1","label":"shell","placed":true,"procs":[{"cmd":"/bin/claude","dir":"/w"}],"records":[{"id":"","state":"blocked","kind":"question","msg":"Which one?","at":"2026-11-12T18:16:30.386655Z"}]},
-		{"id":"b2","label":"shell","placed":false,"procs":{},"records":{}}]},
+		{"id":"b1","label":"shell","placed":true,"records":[{"id":"","state":"blocked","kind":"question","msg":"Which one?","at":"2026-11-12T18:16:30.386655Z"}]},
+		{"id":"b2","label":"shell","placed":false,"records":{},"ports":{}}]},
 		{"id":"s2","label":"empty","panes":{}}]`
 	sessions, err := decodeSessions(out)
 	if err != nil || len(sessions) != 2 {
 		t.Fatalf("decodeSessions = %v, %v", sessions, err)
 	}
 	p := sessions[0].Panes
-	if len(p) != 2 || !p[0].Placed || p[1].Placed || !slices.Equal(p[0].Procs, []rexProc{{"/bin/claude", "/w"}}) || len(p[1].Procs) != 0 || len(p[1].Records) != 0 {
+	if len(p) != 2 || !p[0].Placed || p[1].Placed || len(p[1].Records) != 0 || len(p[1].Ports) != 0 {
 		t.Fatalf("panes = %+v", p)
 	}
 	if r := p[0].Records[0]; r.State != "blocked" || r.Kind != "question" || r.Msg != "Which one?" || r.At.IsZero() {
@@ -190,9 +190,6 @@ func TestDecodeSessions(t *testing.T) {
 	}
 	if len(sessions[1].Panes) != 0 {
 		t.Errorf("empty session's panes = %+v", sessions[1].Panes)
-	}
-	if got := resolveAgents(sessions, nil)[0]; !got.runsClaudeIn("/w") {
-		t.Error("the pane's program isn't among the session's")
 	}
 	if sessions, err := decodeSessions("{}"); err != nil || sessions != nil {
 		t.Errorf("no sessions: got %v, %v", sessions, err)
@@ -375,7 +372,7 @@ func TestRepoOf(t *testing.T) {
 		{"reports-app#1185", "", "reports-app"},
 		{"fix:reports-app#1185", "", "reports-app"},
 		{"task:foreman-3", "", "foreman"},
-		{"orchestrator", t.TempDir(), ""}, // not a checkout
+		{"notes", t.TempDir(), ""}, // not a checkout
 	} {
 		if got := repoOf(c.key, c.dir); got != c.want {
 			t.Errorf("repoOf(%q, %q) = %q, want %q", c.key, c.dir, got, c.want)
@@ -535,12 +532,7 @@ func TestBlockedKinds(t *testing.T) {
 	if rec := itemRecords([]queueItem{item("question", "Which branch?")})["FLD-1"]; !strings.Contains(rec, "V2hpY2ggYnJhbmNoPw") {
 		t.Errorf("record %q lacks the agent's message", rec)
 	}
-	// The orchestrator is told what kind of thing it may not answer.
-	err := replyAllowed(item("question", ""), false, byOrchestrator)
-	if err == nil || !strings.Contains(err.Error(), "asks a question") {
-		t.Errorf("orchestrator to a question: %v", err)
-	}
-	if err := replyAllowed(item("question", ""), false, byMe); err != nil {
+	if err := replyAllowed(item("question", ""), false); err != nil {
 		t.Errorf("my reply to a question: %v", err)
 	}
 }

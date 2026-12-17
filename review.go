@@ -20,7 +20,7 @@ import (
 // so the agent has to be running: a closed one is resumed first.
 func (q *queueModel) openReview(it queueItem) tea.Cmd {
 	switch {
-	case it.Kind != agentItem || it.Watcher || it.Orchestrator || it.review():
+	case it.Kind != agentItem || it.review():
 		q.say("r reviews the work of a ticket's, a task's or a fix's agent", cOverlay)
 		return nil
 	case noRepoTask(it.Key):
@@ -147,7 +147,7 @@ func workReviewPrompt(key, title string, r WorkReview, cwd, head, from string, c
 	if r.Context != "" {
 		lines = append(lines, "", "## Extra context from me", "", r.Context)
 	}
-	lines = append(lines, skillsSection(r.Agent, cwd)...)
+	lines = append(lines, skillsSection(cwd)...)
 	lines = append(lines,
 		"",
 		"## Workflow",

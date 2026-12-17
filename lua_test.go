@@ -238,7 +238,7 @@ func TestPaletteTask(t *testing.T) {
 			if title := spec.RawGetString("title").String(); title != "Agent in tool" {
 				t.Errorf("the agent prompt is titled %q", title)
 			}
-			return lua.LString(agentPi), ""
+			return lua.LString(agentClaude), ""
 		},
 		answer("  " + task + " \n"),
 	}
@@ -257,7 +257,7 @@ func TestPaletteTask(t *testing.T) {
 	if err != nil || a.repo != tool || a.text != task || !a.notify {
 		t.Errorf("foreman dispatch reads %+v, %v", a, err)
 	}
-	if agent, err := resolveAgent(a.agent); err != nil || agent != agentPi {
+	if agent, err := resolveAgent(a.agent); err != nil || agent != agentClaude {
 		t.Errorf("the agent picked reads as %q, %v", agent, err)
 	}
 }
@@ -273,8 +273,8 @@ func TestPaletteTaskUnanswered(t *testing.T) {
 	}{
 		{"no repo", []func(*lua.LTable) (lua.LValue, string){noAnswer("cancelled")}, ""},
 		{"no agent", []func(*lua.LTable) (lua.LValue, string){nil, noAnswer("timeout")}, ""},
-		{"no task", []func(*lua.LTable) (lua.LValue, string){nil, answer(agentPi), noAnswer("cancelled")}, ""},
-		{"a blank task", []func(*lua.LTable) (lua.LValue, string){nil, answer(agentPi), answer("  ")}, ""},
+		{"no task", []func(*lua.LTable) (lua.LValue, string){nil, answer(agentClaude), noAnswer("cancelled")}, ""},
+		{"a blank task", []func(*lua.LTable) (lua.LValue, string){nil, answer(agentClaude), answer("  ")}, ""},
 		{"no app to ask", []func(*lua.LTable) (lua.LValue, string){noAnswer("no_client")}, "New Foreman Task: no_client"},
 	} {
 		h := newRexHost(t)

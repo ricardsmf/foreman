@@ -31,7 +31,7 @@ type todayRow struct {
 	What   string     `json:"what,omitempty"`
 	At     *time.Time `json:"at,omitempty"`
 	URL    string     `json:"url,omitempty"`
-	// Dispatch is the dispatch's id in the event log, "" for one from before it.
+	// Dispatch is the dispatch's id in the event log.
 	Dispatch string `json:"-"`
 }
 

@@ -63,7 +63,7 @@ func TestConflictGoesToTheAgentOnTheBranch(t *testing.T) {
 	if len(rex.calls) != 2 || rex.calls[0] != "send s1 b1 "+ask || rex.calls[1] != "press s1 b1 enter" {
 		t.Errorf("typed into the pane: %q", rex.calls)
 	}
-	if log := logLines(readLog("FLD-1")); len(log) != 3 || !strings.HasSuffix(log[2], "**me sends**: merge develop into #7") {
+	if log := messageLines(readMessages("FLD-1")); len(log) != 3 || !strings.HasSuffix(log[2], "**me sends**: merge develop into #7") {
 		t.Errorf("the log: %q", log)
 	}
 	if keys := q.rowKeys(q.items[q.cursor]); keys[0] != "m merge develop in" {

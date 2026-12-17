@@ -445,7 +445,6 @@ var boardHelp = []helpKey{
 	{"^y", "set the ticket's assignee"},
 	{"", "Anywhere"},
 	{"^t", "a task: work with no ticket or PR"},
-	{"^g", "the orchestrator"},
 	{"^x", "clean up the worktrees of finished work"},
 	{"?", "this list, while the filter is empty"},
 	{"^l", "the queue"},
@@ -468,7 +467,7 @@ var queueHelp = []helpKey{
 	{"^l", "the board"},
 	{"^z", "the queue alone, or beside the board"},
 	{"", "The row"},
-	{"enter", "go to the agent's session; resume a closed agent; start a stopped watcher"},
+	{"enter", "go to the agent's session; resume a closed agent"},
 	{"f", "type a reply into the agent's pane"},
 	{"y  n", "on an agent that waits on a prompt: press enter, or esc, in its pane"},
 	{"x", "mark reviewed: it moves up again with something new"},
@@ -692,11 +691,7 @@ func (m *model) renderFormFields(out []string, width, h int) []string {
 		out = append(out, "    "+radio(n == f.agent)+" "+fit(name, 16)+fg(cOverlay, a.Note))
 	}
 	if repo := m.formRepo(); hasSkills(repo) {
-		note, color := "ships Claude Code skills", cOverlay
-		if agents[f.agent].Label == agentPi {
-			note, color = note+", which pi doesn't load", cYellow
-		}
-		out = append(out, "    "+fg(color, filepath.Base(repo)+" "+note))
+		out = append(out, "    "+fg(cOverlay, filepath.Base(repo)+" ships Claude Code skills"))
 	}
 	option := func(n int, on bool, name, note string) string {
 		mark, box := "    ", "[ ]"
@@ -808,6 +803,6 @@ func (m *model) dispatchMark(key string) string {
 	case "done", "idle", "open":
 		return fg(cSubtext, "◆")
 	}
-	// No session recorded (older dispatches) or it was closed.
+	// No session recorded, or it was closed.
 	return fg(cOverlay, "◇")
 }

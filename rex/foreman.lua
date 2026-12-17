@@ -151,6 +151,6 @@ rex.action{
   name        = "foreman_task",
   title       = "New Foreman Task…",
   description = "Choose a repo, or none, and an agent, say what to do, and foreman starts the agent on it",
-  keywords    = "dispatch agent task repo worktree question pi claude",
+  keywords    = "dispatch agent task repo worktree question claude",
   run         = run,
 }

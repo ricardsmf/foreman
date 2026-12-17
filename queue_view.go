@@ -128,27 +128,6 @@ func itemLabel(it queueItem) (string, string) {
 	if _, n, ok := strings.Cut(it.InPr, "#"); ok {
 		what = "in #" + n
 	}
-	if it.Orchestrator {
-		what = "waiting for you"
-	}
-	if it.Watcher {
-		what = "between passes"
-		if it.Polled {
-			what = "waits for a PR to change"
-		}
-		if it.At != "" {
-			what = "waits for " + it.At
-			if it.Polled {
-				what = "waits for a PR to change, or " + it.At
-			}
-		}
-		if it.Unwoken {
-			what = "nothing wakes it: foreman watch isn't running"
-		}
-		if it.Agent == "" {
-			what = "not running, enter starts it"
-		}
-	}
 	switch {
 	case it.Agent == "working":
 		return fg(cYellow, "●"), fg(cYellow, "working")
@@ -162,8 +141,6 @@ func itemLabel(it queueItem) (string, string) {
 		return fg(cGreen, "✓"), fg(cGreen, what) + fg(cOverlay, " (closed)")
 	case it.Group == toReview:
 		return fg(cGreen, "✓"), fg(cGreen, what)
-	case it.Unwoken:
-		return fg(cRed, "○"), fg(cRed, what)
 	case it.Group == idle:
 		return fg(cGreen, "○"), fg(cOverlay, what)
 	}
@@ -216,14 +193,11 @@ func shortKey(it queueItem) string {
 // itemTitle is the title a row shows: without its tags, or for a PR under the one it is stacked
 // on, what its title adds to that one's.
 func itemTitle(it queueItem) string {
-	switch {
-	case it.Under != "":
+	if it.Under != "" {
 		// What it adds keeps its kind, docs: or fix:, and drops its tags.
 		rest := it.Title[sharedLead(it.Under, it.Title):]
 		kind := conventionalRe.FindString(rest)
 		return "↳ " + kind + strings.TrimLeft(tagRe.ReplaceAllString(strings.TrimSpace(rest[len(kind):]), ""), " ")
-	case it.Watcher || it.Orchestrator:
-		return it.Title
 	}
 	return displayTitle(it.Title)
 }
@@ -543,8 +517,6 @@ func (q *queueModel) rowKeys(it queueItem) []string {
 		if it.Shots+it.Videos > 0 {
 			keys[3] = "v evidence"
 		}
-	case it.Agent == "" && it.Watcher:
-		keys = []string{"enter start it", "space read"}
 	case it.Agent == "":
 		keys = []string{"enter resume", "space read", "K K drop", "c fold"}
 	case it.Group == working:

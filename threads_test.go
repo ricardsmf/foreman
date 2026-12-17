@@ -85,7 +85,7 @@ func TestThreadsGoToTheAgentOnTheBranch(t *testing.T) {
 	if strings.Contains(string(written), "Done already.") {
 		t.Errorf("%s shows a resolved thread:\n%s", file, written)
 	}
-	if log := logLines(readLog("FLD-1")); len(log) != 3 || !strings.HasSuffix(log[2], "**me sends**: address #7's review threads") {
+	if log := messageLines(readMessages("FLD-1")); len(log) != 3 || !strings.HasSuffix(log[2], "**me sends**: address #7's review threads") {
 		t.Errorf("the log: %q", log)
 	}
 	if keys := q.rowKeys(q.items[q.cursor]); keys[0] != "t fix the threads" {

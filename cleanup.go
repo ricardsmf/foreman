@@ -47,7 +47,7 @@ func (m *model) findCleanup() tea.Cmd {
 }
 
 // cleanupCandidates checks every dispatch against Jira, GitHub and its session. agents maps Rex
-// session IDs and labels to their reported states.
+// session IDs to their reported states.
 func cleanupCandidates(ctx context.Context, jira *Jira, state State, agents map[string]string) cleanupMsg {
 	var gone, failed []string
 	var out []cleanupCandidate
@@ -116,7 +116,6 @@ func discard(reasons map[string]string, by string) {
 	})
 	var events []logEntry
 	for _, k := range keys {
-		_ = keepLegacyLog(k, was[k].ID)
 		_ = os.RemoveAll(evidenceDir(k))
 		if err == nil {
 			events = append(events, logEntry{Key: k, Dispatch: was[k].ID, By: by, Kind: kindCleanedUp, Text: reasons[k]})
@@ -201,7 +200,7 @@ func dropFinished(ctx context.Context, jira *Jira) []string {
 	}
 	var keys []string
 	for _, it := range queueItems(loadState(), sessions, nil) {
-		if it.Kind != agentItem || it.Watcher || it.Orchestrator || it.Group != closed || isTask(it.Key) || !exists(it.Dir) {
+		if it.Kind != agentItem || it.Group != closed || isTask(it.Key) || !exists(it.Dir) {
 			continue
 		}
 		if reason, err := finished(ctx, jira, it.Key, it.Dir); err == nil && reason != "" {
@@ -359,7 +358,7 @@ func removeCandidates(picked []cleanupCandidate) cleanedMsg {
 			_ = rex.kill(c.Session)
 		}
 	}
-	discard(done, role())
+	discard(done, byMe)
 	if len(branches) > 0 {
 		_, _ = updateState(func(s *State) { maps.Copy(s.Branches, branches) })
 	}

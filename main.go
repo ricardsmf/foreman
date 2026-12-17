@@ -1,5 +1,5 @@
 // foreman [PROJECT | JQL]: Jira board with assignees over a detail pane; Enter opens a
-// dispatch form that starts pi or Claude Code on the ticket in a git worktree, in a new Rex session.
+// dispatch form that starts Claude Code on the ticket in a git worktree, in a new Rex session.
 // Tab switches to open PRs in the repos under ~/work/code (mine with review and CI status), where Enter dispatches a review.
 package main
 
@@ -745,9 +745,7 @@ const usage = `usage: foreman [PROJECT | JQL]   the board of tickets and PRs bes
        foreman queue      the same, opened on the queue alone: every dispatched agent by state,
                           and PRs that need you
        foreman open [--print]   go to the foreman Rex session, starting it when it isn't running
-       foreman watch      start the watchers and wake them, for launchd
        foreman dispatch   start an agent on a task, a ticket or a PR
-       foreman orchestrator [--new]   Claude Code that hands work to agents (^g on the board)
        foreman agents | repos | report | screen | reply | wait | cleanup
                           read and steer the agents from scripts
        foreman today | stats   what is in progress, up next and done; what the agents used
@@ -771,7 +769,7 @@ func noTerminal(argv []string, queueOnly bool) error {
 
 func run() error {
 	argv := os.Args[1:]
-	// The whole reference in one page: the orchestrator reads it unasked, and dispatch --help would ask.
+	// The whole reference in one page, for an agent that reads it unasked.
 	if len(argv) > 0 && (argv[0] == "--help" || argv[0] == "-h") {
 		fmt.Println(usage + "\n\n" + dispatchUsage + "\n\n" + commandsUsage)
 		return nil
@@ -787,23 +785,15 @@ func run() error {
 	if len(argv) > 0 && !queueOnly {
 		rest := argv[1:]
 		help := len(rest) > 0 && (rest[0] == "--help" || rest[0] == "-h")
-		if help && argv[0] != "dispatch" && argv[0] != "queue" && argv[0] != "orchestrator" && argv[0] != "open" && argv[0] != "watch" {
+		if help && argv[0] != "dispatch" && argv[0] != "queue" && argv[0] != "open" {
 			fmt.Println(commandsUsage)
 			return nil
 		}
 		switch argv[0] {
 		case "dispatch":
 			return runDispatch(rest)
-		case "orchestrator":
-			return runOrchestrator(rest)
 		case "open":
 			return runOpen(rest, os.Stdout)
-		case "watch":
-			if help {
-				fmt.Println(usage)
-				return nil
-			}
-			return runWatch(os.Stdout)
 		case "repos":
 			return runRepos(rest, os.Stdout)
 		case "agents":

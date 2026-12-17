@@ -22,7 +22,7 @@ import (
 	"unicode/utf8"
 )
 
-const commandsUsage = `usage: foreman agents [--json] [--prs]   every dispatched agent and watcher, by queue group
+const commandsUsage = `usage: foreman agents [--json] [--prs]   every dispatched agent, by queue group
        foreman repos [--json] [--in DIR]  the repos a dispatch takes, each with the agent it starts
                                           on; the one DIR is in (default: this directory) reads here
        foreman report KEY                the agent's report and its evidence files
@@ -51,19 +51,19 @@ const commandsUsage = `usage: foreman agents [--json] [--prs]   every dispatched
                                           what the agents used today (--days 7: the last seven days): cost
                                           at API prices, tokens and time worked, a dispatch or a repo a row
 
-KEY is a dispatch's key (FLD-1700, reports-app#1185, fix:reports-app#1185, task:foreman-3) or a
-watcher's name, in any case.`
+KEY is a dispatch's key (FLD-1700, reports-app#1185, fix:reports-app#1185, task:foreman-3), in
+any case.`
 
 // An agentInfo is a queue item as the agents command reports it.
 type agentInfo struct {
 	Key   string `json:"key"`
-	Kind  string `json:"kind"`  // ticket, review, fix, task, watcher, pr
+	Kind  string `json:"kind"`  // ticket, review, fix, task, pr
 	Group string `json:"group"` // needs you, review, working, waiting, idle, closed
 	// State is what the agent reports to Rex (working, blocked, error, done, idle, open), or
 	// closed when its session is.
 	State   string `json:"state"`
 	Title   string `json:"title"`
-	Agent   string `json:"agent,omitempty"` // pi, Claude, Claude (auto), Claude (yolo)
+	Agent   string `json:"agent,omitempty"` // Claude, Claude (auto), Claude (yolo)
 	Session string `json:"session,omitempty"`
 	// Pane is the agent's pane in its session.
 	Pane string `json:"pane,omitempty"`
@@ -95,13 +95,8 @@ type agentPort struct {
 }
 
 func kindName(it queueItem) string {
-	switch {
-	case it.Kind == prItem:
+	if it.Kind == prItem {
 		return "pr"
-	case it.Watcher:
-		return "watcher"
-	case it.Orchestrator:
-		return "orchestrator"
 	}
 	return keyKind(it.Key)
 }
@@ -110,20 +105,14 @@ func agentInfoOf(it queueItem, s State) agentInfo {
 	a := agentInfo{
 		Key: it.Key, Kind: kindName(it), Group: groupNames[it.Group], State: cmp.Or(it.Agent, "closed"),
 		Title: it.Title, Session: it.Session, Pane: it.Block, WaitsFor: it.Waits, Dir: it.Dir, Report: it.Report,
-		Screenshots: it.Shots, Videos: it.Videos, Oracles: it.Oracles,
+		Screenshots: it.Shots, Videos: it.Videos, Oracles: it.Oracles, Agent: s.Dispatched[it.Key].Agent,
 	}
 	if it.Kind == prItem {
-		a.State, a.Session, a.Pane, a.URL, a.Status, a.WaitsFor = "", "", "", it.Pr.URL, it.Pr.Status, it.Wait
+		a.State, a.Session, a.Pane, a.URL, a.Status, a.WaitsFor, a.Agent = "", "", "", it.Pr.URL, it.Pr.Status, it.Wait, ""
 		return a
 	}
 	for _, p := range it.Ports {
 		a.Ports = append(a.Ports, agentPort{Port: p.Port, Process: p.Proc, URL: p.url()})
-	}
-	switch {
-	case it.Orchestrator:
-		a.Agent = agentClaude
-	case !it.Watcher:
-		a.Agent = s.Dispatched[it.Key].Agent
 	}
 	if it.Report != "" {
 		at := it.When
@@ -142,14 +131,14 @@ func liveItems() (State, []queueItem, error) {
 	return s, queueItems(s, sessions, nil), nil
 }
 
-// findItem is the agent or watcher with the key, in any case.
+// findItem is the agent with the key, in any case.
 func findItem(items []queueItem, key string) (queueItem, error) {
 	for _, it := range items {
 		if it.Kind == agentItem && strings.EqualFold(it.Key, key) {
 			return it, nil
 		}
 	}
-	return queueItem{}, fmt.Errorf("no dispatched agent or watcher %q; foreman agents lists them", key)
+	return queueItem{}, fmt.Errorf("no dispatched agent %q; foreman agents lists them", key)
 }
 
 func lookup(key string) (State, queueItem, error) {
@@ -293,8 +282,8 @@ func capturePane(it queueItem) (string, error) {
 
 // seenLines is how many of the pane's last non-blank lines a seen token covers. Twelve hold what
 // a reply answers: Claude Code's permission prompt or menu with its options and footer, which
-// replace its input box at the bottom, and pi's question or editor above its four-line footer.
-// Output further up, a clock or a scrolled spinner, doesn't change the token.
+// replace its input box at the bottom. Output further up, a clock or a scrolled spinner, doesn't
+// change the token.
 const seenLines = 12
 
 // nonBlank is the screen's non-blank lines, trailing spaces dropped.
@@ -380,8 +369,7 @@ func runReply(argv []string, stdin io.Reader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	by := role()
-	if err := replyAllowed(it, *now, by); err != nil {
+	if err := replyAllowed(it, *now); err != nil {
 		return err
 	}
 	if *seen != "" {
@@ -392,24 +380,16 @@ func runReply(argv []string, stdin io.Reader, out io.Writer) error {
 	if err := sendToAgent(it.Session, it.Block, text); err != nil {
 		return fmt.Errorf("reply to %s: %w", it.Key, err)
 	}
-	if by == byOrchestrator {
-		_ = appendLog(it.Key, logEntry{By: by, Kind: "reply", Text: text})
-	}
 	fmt.Fprintln(out, "✓ Sent to "+it.Key)
 	return nil
 }
 
-// replyAllowed refuses a reply to a closed session, and to a working agent unless now: pi and
-// Claude Code each handle text typed mid-turn their own way. The orchestrator never types into a
-// blocked agent, which is how one waiting on a permission prompt shows.
-func replyAllowed(it queueItem, now bool, by string) error {
+// replyAllowed refuses a reply to a closed session, and to a working agent unless now: Claude Code
+// handles text typed mid-turn its own way.
+func replyAllowed(it queueItem, now bool) error {
 	switch {
 	case it.Agent == "":
 		return fmt.Errorf("%s's session is closed; enter on it in the queue resumes it", it.Key)
-	case by == byOrchestrator && it.Agent == "blocked" && it.Waits != "" && it.Waits != "permission":
-		return fmt.Errorf("%s is blocked: it %s in its pane, which only I answer; tell me what it asks", it.Key, waitsFor(it.Waits))
-	case by == byOrchestrator && it.Agent == "blocked":
-		return fmt.Errorf("%s is blocked, likely on a permission prompt, which only I answer; tell me what it asks", it.Key)
 	case it.Agent == "working" && !now:
 		return fmt.Errorf("%s is working; foreman wait %s, then reply, or pass --now", it.Key, it.Key)
 	}

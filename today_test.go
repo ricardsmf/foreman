@@ -34,7 +34,6 @@ func TestTodayLists(t *testing.T) {
 		{Kind: agentItem, Key: "FLD-3", Title: "Done", Group: idle, Agent: "idle"},
 		{Kind: agentItem, Key: "FLD-4", Title: "Merged", Group: idle, Agent: "idle"},
 		{Kind: agentItem, Key: "task:app-1", Title: "Reported", Group: toReview, Report: "/r/report.md"},
-		{Kind: agentItem, Key: "fld-pr-watch", Watcher: true, Group: idle, Agent: "idle"},
 		{Kind: prItem, Key: "app#3", Group: waiting, Pr: &Pr{Key: "app#3"}},
 	}
 	issues := []Issue{

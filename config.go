@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 )
 
@@ -34,11 +33,6 @@ type config struct {
 	ReviewCheck *string `json:"reviewCheck"`
 	// IgnoreChecks replaces the checks left out of a PR's CI state.
 	IgnoreChecks *[]string `json:"ignoreChecks"`
-	// Watchers replaces the default list; an empty one turns them off.
-	Watchers *[]Watcher `json:"watchers"`
-	// Board is the key that turned on a sync of my tickets to Plannotator's Board, which is gone:
-	// a config that still has it loads, and the key does nothing.
-	Board json.RawMessage `json:"plannotatorBoard"`
 }
 
 // loadConfig applies the config file, if there is one, over the defaults.
@@ -70,44 +64,6 @@ func loadConfig() error {
 	if c.IgnoreChecks != nil {
 		ignoreChecks = *c.IgnoreChecks
 	}
-	if c.Watchers != nil {
-		watchers = nil
-		for _, w := range *c.Watchers {
-			if w.Name == "" || w.Dir == "" || w.Prompt == "" {
-				return fmt.Errorf("%s: a watcher needs a name, a dir and a prompt", tilde(configFile))
-			}
-			if w.At != "" {
-				if _, err := parseAt(w.At); err != nil {
-					return fmt.Errorf("%s: watcher %s: at %w", tilde(configFile), w.Name, err)
-				}
-			}
-			// foreman watch types the prompt on every wake: a loop would start another schedule each time.
-			if (len(w.PRs) > 0 || w.At != "") && strings.HasPrefix(strings.TrimSpace(w.Prompt), "/loop ") {
-				return fmt.Errorf("%s: foreman watch wakes watcher %s (it has prs or at), so its prompt runs once per wake and can't be a /loop", tilde(configFile), w.Name)
-			}
-			if (len(w.On) > 0 || w.Batch != 0) && len(w.PRs) == 0 {
-				return fmt.Errorf("%s: watcher %s: on and batch say how its prs wake it, and it has none", tilde(configFile), w.Name)
-			}
-			for _, part := range w.On {
-				if !slices.Contains(wakeParts, part) {
-					return fmt.Errorf("%s: watcher %s: on has %q, which isn't one of %s", tilde(configFile), w.Name, part, strings.Join(wakeParts, ", "))
-				}
-			}
-			if w.Batch < 0 {
-				return fmt.Errorf("%s: watcher %s: batch is how many PRs a pass takes, so not %d", tilde(configFile), w.Name, w.Batch)
-			}
-			w.Dir = expandHome(w.Dir)
-			watchers = append(watchers, w)
-		}
-	}
 	site = strings.TrimRight(site, "/")
 	return nil
-}
-
-// expandHome turns a leading ~/ into the home directory.
-func expandHome(dir string) string {
-	if rest, ok := strings.CutPrefix(dir, "~/"); ok {
-		return filepath.Join(home, rest)
-	}
-	return dir
 }

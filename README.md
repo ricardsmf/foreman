@@ -1,8 +1,7 @@
 # foreman
 
 A terminal board of Jira tickets with their assignees, beside a queue of the agents at work on
-them. Pick a ticket and start pi or Claude Code on
-it in its own git worktree, in a Rex session of its own. `tab` switches to open pull requests, where
+them. Pick a ticket and start Claude Code on it in its own git worktree, in a Rex session of its own. `tab` switches to open pull requests, where
 the same dispatch starts a review, or a fix on the PR's own branch, instead. After @almonk's linear-dispatch.
 
 ```
@@ -13,7 +12,6 @@ foreman OO                  # another project
 foreman 'assignee = currentUser() AND statusCategory != Done'
 foreman --logout            # forget the Atlassian sign-in
 foreman open                # go to the foreman Rex session, starting it when it isn't running
-foreman watch               # start the watchers and wake them, for launchd
 foreman dispatch --repo foreman 'Add a --verbose flag'   # a task, no ticket
 foreman dispatch 'What does Rex do on cmd+k?'             # a task with no repo
 foreman repos               # the repos a dispatch takes, each with the agent it starts on
@@ -46,9 +44,9 @@ project or a search, so a misspelt command fails there, named, with the list of 
 prints the session's ID instead of showing it, and selects that session in the app the key was
 pressed in.
 
-foreman's macOS notifications (a dispatch's `--notify`, what `foreman watch` tells, an agent's
-question among it) go through `terminal-notifier` (`brew install terminal-notifier`), found on `PATH`, whose
-notifications System Settings › Notifications must allow. A click brings Rex forward on the
+foreman's macOS notifications (a dispatch's `--notify`) go through `terminal-notifier` (`brew
+install terminal-notifier`), found on `PATH`, whose notifications System Settings › Notifications
+must allow. A click brings Rex forward on the
 session the notification is about, the agent's, or foreman's own for a dispatch that didn't start,
 by running `foreman open SESSION`; a session closed since shows foreman's. Without
 terminal-notifier they go through osascript, which macOS files under Script Editor, so a click
@@ -58,7 +56,7 @@ opens Script Editor.
 
 It talks to Atlassian's remote MCP (`mcp.atlassian.com/v2/mcp`) with its own OAuth client. The
 first run opens the browser to sign in; tokens live in the macOS Keychain under `foreman`,
-separate from pi's and Claude Code's, split across `atlassian-mcp.1`, `.2`… since one Keychain
+separate from Claude Code's, split across `atlassian-mcp.1`, `.2`… since one Keychain
 write takes at most 4 KB. The OAuth callback listens on `localhost:3127`.
 
 ## Keys
@@ -68,7 +66,7 @@ filter has nothing right of its cursor; `←` back), `enter` dispatch, `tab`
 tickets/PRs, `^o` mine (on PRs: cycles review requested, mine, everyone), `^a` cycle assignee (on
 PRs: author), `^w` set the ticket's status, `^y` set its assignee (see [Changing a
 ticket](#changing-a-ticket)), `^u`/`^d` scroll the description's whole text, opening it, `^b` open in a browser [beside the board](#pages-beside-the-board), `^s` go to the agent's Rex
-session, `^t` a [task](#tasks), `^g` the [orchestrator](#orchestrator), `^x` clean up worktrees, `^r` refresh, `esc` close the reading pane, clear the filter, then quit.
+session, `^t` a [task](#tasks), `^x` clean up worktrees, `^r` refresh, `esc` close the reading pane, clear the filter, then quit.
 The footer, under both sides, names at most five keys, those of the moment and of the row under
 the cursor on the side in focus, then `? keys`; `?`, while the filter is empty, lists them all,
 and `↑↓` scroll that list in a short pane.
@@ -130,16 +128,15 @@ reading pane's place. Type to filter, `↑↓` pick, `enter` set, `esc` back.
   where it is; the next reload sorts it. A failure is shown on the status line and the picker stays
   open.
 - These are the only Jira writes foreman makes, and only from these keys: no command does them, so
-  the orchestrator and agents can't. They go through the MCP's `transitionJiraIssue` and
-  `editJiraIssue`; the sign-in's `write:jira:agent-interface` scope covers them.
+  agents can't. They go through the MCP's `transitionJiraIssue` and `editJiraIssue`; the
+  sign-in's `write:jira:agent-interface` scope covers them.
 
 ## Dispatching
 
 - Repos are the git checkouts directly under `~/work/code` and `~/projects`; the last one used per
   Jira project is preselected.
-- The agent starts on the one last dispatched in that repo. A repo never dispatched in starts on
-  Claude when it ships Claude Code skills (`.claude/skills/*/SKILL.md`), which pi doesn't load, and
-  on pi otherwise. It follows the repo as you move through the list, until you pick one yourself.
+- The agent starts on the one last dispatched in that repo, else on Claude. It follows the repo as
+  you move through the list, until you pick one yourself.
 - Claude runs one of three ways: with its default permission prompts, in auto mode (`Claude
   (auto)`, `--permission-mode auto`: a classifier reviews what it runs and blocks what looks
   dangerous, by the `autoMode` rules in `~/.claude/settings.json`), or with every check skipped
@@ -167,7 +164,7 @@ reading pane's place. Type to filter, `↑↓` pick, `enter` set, `esc` back.
 - Each agent starts in a new background Rex session named after the ticket, such as
   `fld-1671-my-van-always`; `^s` on the row, or `cmd+s`, switches to it. The board stays where it
   is. It is tracked by its ID, so an agent renaming its session doesn't lose it.
-- The new session goes right after the last open session of an agent or watcher in the same repo,
+- The new session goes right after the last open session of an agent in the same repo,
   so Rex's sidebar keeps a repo's sessions together. With none open, it goes where Rex puts it.
 - Dispatching to a ticket or PR whose agent session is still open takes `enter` twice: the second
   agent would work in the first one's worktree, and the board would track only the new session.
@@ -222,8 +219,8 @@ The board's dispatch from the command line, for scripts and agents. Progress goe
 result line to stdout.
 
 ```
-foreman dispatch --repo foreman [--agent pi|claude|auto|yolo] [--no-worktree] [--poteto] [--title T] 'what to do'
-foreman dispatch [--agent pi|claude|auto|yolo] [--poteto] [--title T] 'what to ask or do'   # no repo
+foreman dispatch --repo foreman [--agent claude|auto|yolo] [--no-worktree] [--poteto] [--title T] 'what to do'
+foreman dispatch [--agent claude|auto|yolo] [--poteto] [--title T] 'what to ask or do'   # no repo
 foreman dispatch --ticket FLD-1700 [--repo reports-app] [...] ['extra context']
 foreman dispatch --pr reports-app#1185 [--agent claude] ['what to focus on']
 foreman dispatch --pr reports-app#1185 --fix [--agent claude] [--title T] ['what to fix']
@@ -285,12 +282,12 @@ pane, so the PR sits next to the conversation about it:
 ### Reading and steering agents
 
 What the queue shows and does, as commands. KEY is a dispatch's key (`FLD-1700`,
-`reports-app#1185`, `fix:reports-app#1185`, `task:foreman-3`) or a watcher's name, in any case.
+`reports-app#1185`, `fix:reports-app#1185`, `task:foreman-3`), in any case.
 
 Options go before or after KEY, except `reply`'s, which go before it.
 
 ```
-foreman agents [--json] [--prs]     every agent and watcher by queue group; --prs adds my open PRs
+foreman agents [--json] [--prs]     every agent by queue group; --prs adds my open PRs
 foreman report KEY                  the report and the paths of its evidence; fails when there is none
 foreman screen [--lines N] KEY      the end of the agent's pane, 40 lines (0: all), and its seen token
 foreman reply [--now] [--seen TOKEN] KEY TEXT|-
@@ -304,7 +301,7 @@ foreman stats [--days N] [--by ticket|repo] [--json]
                                     what the agents used today, or over the last N days
 ```
 
-- `agents --json` gives each one's `key`, `kind` (ticket, review, fix, task, watcher, pr), `group`,
+- `agents --json` gives each one's `key`, `kind` (ticket, review, fix, task, pr), `group`,
   `state` as the agent reports it to Rex (working, blocked, error, done, idle, open) or `closed`,
   `title`, `agent`, `session`, `pane` (the agent's pane in it), `waitsFor` (what a `blocked` agent
   says it waits for: `permission`, `question` or `auth`, when it says; for a PR, what its row in
@@ -314,8 +311,8 @@ foreman stats [--days N] [--by ticket|repo] [--json]
   is open, and `oracles`, the
   [checks it recorded](#oracles),
   each with its `name`, last `result` and `note`, `wasRed` and `staysGreen`. The plain listing ends a row with those URLs.
-- `reply` refuses a closed session, and a working agent unless `--now`: pi and Claude Code each
-  handle text typed mid-turn their own way.
+- `reply` refuses a closed session, and a working agent unless `--now`: Claude Code handles text
+  typed mid-turn its own way.
 - A seen token, printed by `screen` under the pane and by `agents --json` as `seen`, stands for
   what the pane showed: the state the agent reports to Rex and a hash of the pane's last 12
   non-blank lines, where a permission prompt, a menu or the input box sits; output higher up, a
@@ -341,49 +338,19 @@ foreman stats [--days N] [--by ticket|repo] [--json]
   as `in`, `out`, `cacheRead` and `cacheWrite` tokens, `cost` in dollars, `unpriced` tokens and
   `agentSeconds`.
 
-## Orchestrator
-
-A Claude Code session to talk to: tell it what you want done and it writes the briefs and
-dispatches the agents, waits on them, says what their reports add up to, and merges, pushes or
-opens the PR when you ask. `^g` on the board goes to its Rex session, `foreman-orchestrator`,
-starting it when it isn't running; the queue lists it while it runs, with **needs you** when it
-waits on a permission prompt.
-
-It doesn't stand between you and the agents: their prompts and questions come to the queue, where
-you answer them, and it only passes on what you tell it to. It tells you which agent asks what,
-and `foreman reply` passes on a message to an agent that didn't ask.
-
-- It runs `foreman orchestrator`: Claude Code in `~/.local/state/foreman/orchestrator`, outside
-  every repo, continuing its last conversation (`--new` starts a fresh one). Its instructions are
-  the `CLAUDE.md` there, rewritten from foreman's source on each start: send every code change to
-  an agent with a full brief, say what the queue can't show, and merge, push or open a PR only
-  when asked.
-- It runs in the manual permission mode with auto mode turned off (`--permission-mode manual
-  --settings '{"disableAutoMode":"disable"}'`), whatever your settings say: without
-  `disableAutoMode`, the cursor on a Bash prompt rests on "Yes, and switch to auto mode", and
-  one `enter` would hand the session to the auto-mode classifier. The read-only commands
-  (`agents`, `repos`, `report`, `screen`, `wait`), `reply` and `cleanup` run without
-  asking: `reply` refuses a `blocked` agent, so it can't answer a permission prompt, and the
-  instructions keep `cleanup` to `--dry-run` unless you ask. The rest, `dispatch` among them,
-  follow manual mode: they prompt, unless Claude Code counts the command as read-only.
-- It has the MCP servers in `~/.config/mcp/mcp.json`, to read Jira tickets.
-- It is tracked by its session ID, recorded when it starts, so renaming its session doesn't lose it.
-
 ## Questions from agents
 
-An agent on a ticket, a task or a PR to fix, pi or Claude, is told to ask me in its report: when
+An agent on a ticket, a task or a PR to fix is told to ask me in its report: when
 it needs an answer to go on, it puts the question there, with the choices it sees and the one it
 would take, and stops. The answer goes to it as a message, with `f` or `foreman reply`, and
 starts its next turn.
 
 - Stopped, the agent is done to Rex, so its row comes under **review** with its report, as any
-  finished agent's does; `foreman wait` returns with exit 0 and the report's first line, and
-  `foreman watch` raises nothing for it.
+  finished agent's does; `foreman wait` returns with exit 0 and the report's first line.
 - A question the agent asks in its pane, as Claude Code's own question menu, is a prompt like
   any other: the agent is blocked, under **needs you** (see [Answering a prompt](#answering-a-prompt)).
-- What agents asked with `foreman ask`, which foreman no longer has, stays in the [event log](#state). The
-  current dispatch's entries, with the messages the orchestrator sent the agent and my reviews of
-  its diff, are shown under **Questions** in the item's whole text.
+- What `m` and `t` in the queue type into an agent's pane goes in the [event log](#state), and the
+  current dispatch's are shown under **Messages** in the item's whole text.
 
 ## Reviews
 
@@ -522,20 +489,17 @@ of a working agent's screen, a PR's first sentence and facts, a report's headlin
    was asked to review it and the PR it is stacked on.
 5. **idle**: agents whose session is open with nothing new for you (`○`), reviewed or without a report.
 6. **closed**: agents whose session is closed (`◇`), folded into one row that counts them (`▸ 8
-   closed`); `c`, or `enter` on that row, lists them, and `c` folds them again. A stopped watcher
-   is always listed. They stay until `K` drops them from the queue or `^x` on the board cleans up
+   closed`); `c`, or `enter` on that row, lists them, and `c` folds them again. They stay until `K` drops them from the queue or `^x` on the board cleans up
    their worktree, and the board drops one whose ticket is Done or whose PR is merged or closed,
    each time its tickets load (a task stays: nothing outside says it's done). A dropped agent shows
    again if its session reopens. `enter` resumes one: a new session in its worktree runs the dispatched agent with `--continue`, which
    picks the newest conversation in that directory, so without a worktree it may be another one.
-   Dispatches from before the agent was recorded take the agent with the newest conversation there.
 
 An agent is found by the session ID recorded at dispatch, else by a session whose label still starts
 with its key (`fld-1704`, `review-reports-app-1185`), whose ID is then recorded. Its state is its
 own pane's: the one Rex made at dispatch, recorded with the session, so a shell or a fork of its
 conversation split beside it doesn't speak for it, and replies and key presses go to that pane. A
-session with no recorded pane (an older dispatch, a watcher started by hand) gets its oldest pane
-whose program reports a status.
+session with no recorded pane gets its oldest pane whose program reports a status.
 
 It reads the state file every few seconds, since `foreman dispatch` and the other commands
 write it too, and takes your PRs from the board's load, every five minutes. The Rex sessions
@@ -606,13 +570,13 @@ per dispatch or per repo (`g`), the costliest first. `foreman stats [--days N] [
 the same. Over the rows are the totals, and how many tickets got done and PRs of yours merged in
 those days, by the event log. A row's detail splits its tokens by kind.
 
-- **Tokens** are read from the conversations Claude Code keeps under `~/.claude/projects` and pi
-  under `~/.pi/agent/sessions` for the directory the agent worked in: each message's input,
+- **Tokens** are read from the conversations Claude Code keeps under `~/.claude/projects` for the
+  directory the agent worked in: each message's input,
   output, cache read and cache write tokens, its subagents' too, a message counted once however
   many conversations hold it. Nothing is recorded as it happens, so once a conversation's file is
   gone what it used is no longer counted.
-- **Cost** is at Anthropic's API prices, whatever a subscription charges. pi writes what each
-  message cost. Claude Code's are priced by model, from the table in `stats.go`: a cache write
+- **Cost** is at Anthropic's API prices, whatever a subscription charges. Messages are priced by
+  model, from the table in `stats.go`: a cache write
   costs 1.25 times the input price when it is kept five minutes and twice when kept an hour, and
   fast mode twice the lot. Tokens of a model the table lacks are counted and left out of the
   cost, which the row's detail says.
@@ -622,10 +586,8 @@ those days, by the event log. A row's detail splits its tokens by kind.
   covers.
 - What a worktree's conversations hold goes to the dispatch that had started there last, by the
   log's `dispatched` events: a key dispatched again is still one row, and what the directory held
-  before its first dispatch isn't counted. A dispatch from before the log is counted from the
-  state file, with everything its worktree holds. A dispatch without a worktree is left out: its
-  directory is the repo's main checkout, shared with whatever else you run there. Each watcher
-  and the orchestrator have a row of their own.
+  before its first dispatch isn't counted. A dispatch without a worktree is left out: its
+  directory is the repo's main checkout, shared with whatever else you run there.
 
 ### Ports
 
@@ -663,7 +625,7 @@ in Claude Code's permission prompt, the highlighted "Yes" and a cancel.
 - An agent that says it waits on a question or a sign-in (`kind=question`, `kind=auth` in its
   status) isn't a yes or no: `y` and `n` do nothing there, and the whole text says so. One that names
   no kind is taken as a permission prompt.
-- Only these keys do it. No command presses a key in a pane, so the orchestrator can't.
+- Only these keys do it. No command presses a key in a pane.
 
 ### Reports and evidence
 
@@ -743,148 +705,12 @@ FLD-1704 · #1395 conflicts with develop · elsewhere 2 need you, 1 to review
   row and its PR's aren't counted: the session shows those.
 - The dispatch passes `--settings '{"statusLine":…}'`, which outranks a status line of your own
   settings in that session, and has Claude Code run `foreman statusline` after each turn and
-  every 10 seconds. pi has no such line.
+  every 10 seconds.
 - The command calls neither Rex nor GitHub. It reads the dispatch from `state.json`, by the pane
   it runs in (`REX_BLOCK`), else by the directory Claude Code started in, and the rest from
   `glance.json` beside it, which the board rewrites when its queue changes. With no board
   running, the line is the dispatch alone.
 - An agent dispatched before this has no line until the queue resumes it.
-
-## Watchers
-
-A watcher is a Claude Code session that runs one of a repo's skills when there is something for it
-to do. Mine is `fld-pr-watch`: `/fld-watch --once` in `~/work/code/reports-app-watch`, which
-reviews my open PRs, posting what blocks them, and drafts a pending review on the PRs that request
-mine.
-
-- [`foreman watch`](#foreman-watch) starts each watcher that has no open Rex session and that you
-  didn't stop, in the background, and records
-  each watcher's session ID. A watcher's session is the recorded one, else one named after it, else
-  one running Claude Code in its checkout, started by foreman or by you from a shell there: Claude renames its session when Rex's startup hook says
-  so, and a watcher started twice would review every PR twice.
-- It runs `claude --permission-mode manual --settings '{"disableAutoMode":"disable"}' <prompt>`:
-  only the commands its checkout's `.claude/settings.local.json` allows run unasked, and no prompt
-  or `shift+tab` can switch it to auto mode. The skill's own file lists the allowed commands.
-  Starting it runs one pass.
-- Every pass's prompt is the watcher's `prompt` followed by rules that keep its tool calls inside
-  that allowlist: one plain command per Bash call (a loop, a variable or `;` asks even when each
-  part is allowed), files read with Read, Grep and Glob, nothing the skill doesn't name, and the
-  Rex session left under its name (Rex's startup hook, run again by each `/clear`, asks for a
-  rename).
-- The queue always lists it: with **needs you** when it waits on a permission prompt or failed (a
-  pass stalls until you answer), else **working**, **idle** while it waits for a PR to change (or
-  for its time, `waits for mon-fri 17:45`; or between passes, for one that loops), or **closed**
-  when it isn't running, where `enter` starts it. `K` twice stops it, and it stays stopped until
-  `enter` starts it or you run Claude Code in its checkout yourself (`watcherStopped` in
-  `state.json`). One that `foreman watch` would wake reads `nothing wakes it: foreman watch isn't
-  running`, in red, while none runs.
-- Its checkout is a worktree nobody works in, detached at `origin/develop`. The skills run from
-  it, so foreman moves it forward before every pass, a start's included: it fetches the branch
-  (origin's default when it has no `develop`) and checks it out detached. A failed fetch moves
-  it to the tip last fetched. Untracked files stay, and so do changes git can carry over; a change
-  the move would overwrite fails it, and the pass waits, with the error in `foreman watch`'s log,
-  until the checkout can move. One you put on a branch is yours and stays where it is. A skill
-  that moved on may change the searches it runs: `prs` in the config doesn't follow them.
-
-### Waking a watcher
-
-A watcher with `prs` (GitHub searches) costs no model turn while nothing happens: [`foreman
-watch`](#foreman-watch) polls its PRs and types its prompt into its pane, once, only when one of them changed. It types `/clear`
-first, so each pass starts on an empty conversation. A wake waits while you talk to the watcher:
-until 30 minutes after the last thing you typed into it since its pass began. Then what you asked
-it is gone (`/resume` in its pane brings it back), and it reads a PR's state from GitHub again
-when you ask.
-
-- It polls when it starts and then every 2 minutes, with one `gh api graphql` request per
-  search, scoped to the repo the checkout's `origin` points at. `fld-pr-watch`'s are the two
-  `/fld-watch` runs: `author:@me is:open draft:false -label:agent-review-done -base:main` and
-  `user-review-requested:@me is:open draft:false -base:main`.
-- Each PR's signature is its head commit, the names of its failing checks (a check queuing,
-  running or passing doesn't wake it; a new failure does), whether it has a merge conflict, and
-  the newest comment or review by someone other than you. A PR whose signature differs from the
-  one recorded at the watcher's last wake, or that is new to the searches, wakes it; a PR leaving
-  them doesn't. The signatures are in `state.json` under `watcherPrs`, and `foreman watch`'s
-  log says which PRs woke it.
-- A watcher that is working or waits on a permission prompt isn't typed into: the next poll tries
-  again, and still sees the change, since signatures are only recorded on a wake. Nor is one whose
-  program reports no state (still starting, or no longer Claude Code), or one you typed into in the
-  last 30 minutes since its pass began. That is read from its newest Claude Code conversation in
-  the checkout, where a pass's prompt is the one carrying the allowlist rules. A closed one is started
-  first, unless you stopped it.
-- Starting a watcher records its PRs' signatures first, so the pass its prompt runs isn't followed
-  by a wake for the same PRs.
-- The poll runs in `foreman watch` alone. The board polls nothing, so opening, closing or
-  restarting it changes nothing for a watcher. While `foreman watch` isn't running the watcher
-  sits idle after its last pass, and its row in the queue says so: nothing is reviewed until it
-  runs again, and nothing is lost, since its first poll compares against the last wake, not the
-  last poll.
-- The signatures are recorded once the prompt is typed, so a wake that fails is tried again at
-  the next poll.
-- `on` picks which of those wake it: `commit`, `checks`, `conflict`, `comment`, and `threads`, a
-  review thread opened or resolved, which is in no signature without it. Without `on`: the first
-  four. `fld-pr-watch` takes `["commit", "threads"]`: a new head is a review due and a thread
-  resolved may finish one, while a failing check or someone's comment gives it nothing to do.
-- `batch` is how many PRs a pass takes at most: three for `/fld-watch`. A wake then counts only
-  that many changed PRs as seen, lowest number first. The rest still differ at the next poll and
-  wake it again once it rests, so every changed PR gets a pass; the pass a start runs counts the
-  same way.
-- foreman tells the watcher nothing about the PRs: which are due, for what, and what else
-  to do about them (`/fld-watch` also labels a PR whose threads are all resolved) is the skill's
-  to work out, by its own rules. foreman holds none of them, so they can change with the skill.
-  A PR whose review failed is taken again by the next pass, whichever PR wakes it, and by its
-  morning sweep (`at`) at the latest.
-- A watcher with neither `prs` nor `at` gets its prompt only at start, so it must keep itself
-  going with `/loop 10m …`, as watchers did before the poll. One `foreman watch` wakes can't have a
-  `/loop` prompt: each wake would start another schedule.
-
-### Waking a watcher by the clock
-
-A watcher with `at` runs its prompt at a time of day: `"17:45"` every day, or days and a time,
-`"mon-fri 17:45"`, `"mon,wed 9:00"`, `"fri-mon 8:00"`. The time is the machine's local time.
-
-- The same poll does it, so a pass starts within two minutes of its time, on an empty
-  conversation (`/clear` first), and costs no model turn in between. A watcher with only `at`
-  starts at its prompt, without a pass.
-- The latest time dealt with is in `state.json` under `watcherRan`, recorded once the prompt is
-  typed: a wake that fails is tried again at the next poll.
-- A watcher that is working, waits on a prompt, was typed into in the last 30 minutes or isn't
-  running is left for the next poll, and gets its pass once it rests.
-- A time that passed while `foreman watch` wasn't running, or while the watcher was busy, still runs the
-  same day. On a later day it is skipped: a pass about a day reports on the wrong one a day late.
-- A watcher new to the config starts from its next time, not the one before.
-- Unlike `/loop` or a scheduled job inside the session, the schedule doesn't end with the
-  conversation or expire after a week, and it types the prompt as you would, so it can name a
-  skill with `disable-model-invocation`.
-- With `prs` too, `at` is a sweep beside the wakes its PRs cause: a full pass that takes what
-  those left undone, such as a review that failed. `fld-pr-watch` has one each weekday morning.
-- A watcher gets no MCP servers from `~/.config/mcp/mcp.json`; one it needs goes in a
-  `.mcp.json` in its `dir`.
-
-### `foreman watch`
-
-`foreman watch` looks after the watchers, with the board open or closed: it starts them, polls
-and wakes them, PRs and schedules alike, until it is stopped. Run by launchd from login, it keeps
-reviews and scheduled passes going, and tells you what you would otherwise have to open the queue
-to see. The board does none of that: its queue lists the watchers, and starts or stops one on
-your key.
-
-- Every poll it starts each watcher whose session is gone (Rex restarted, Claude Code exited),
-  unless you stopped it.
-- A dispatched agent that stops at a permission prompt or a question in its pane, or fails,
-  raises one too, `FLD-1700 waits on you: permission …`, once per thing it waits on. It is seen at
-  the next poll, so up to two minutes late, and not at all while `foreman watch` isn't running.
-- A watcher that stops at a permission prompt or a question, or fails, raises a macOS
-  notification, once per thing it waits on: its pass stalls until you answer, and with the board
-  closed only Rex's session list would show it. Nothing it wasn't allowed runs meanwhile.
-- It waits for Rex, looking every 15 seconds, and prints each start, wake, notification and
-  failure with its time.
-- One runs at a time: it holds `state.json.watch.lock` for its life, and a second `foreman
-  watch` exits with `foreman watch already runs`, since two would each wake a watcher for the
-  same change. The queue reads the same lock to say when none runs. Starting the watchers takes
-  a lock of its own, so a poll and the queue's `enter` never start one twice.
-- It runs until it is stopped, and exits with status 0 only when the config names no
-  watcher, so launchd's
-  `KeepAlive.SuccessfulExit = false` restarts it after a crash and not after that.
 
 ## Cleaning up
 
@@ -913,31 +739,17 @@ reports, evidence and the agent's Rex session go.
   "defaultProject": "FLD",
   "branchPrefix": "rf/",
   "reviewCheck": "review-tier",
-  "ignoreChecks": ["post review-tier status"],
-  "watchers": [{
-    "name": "fld-pr-watch",
-    "dir": "~/work/code/reports-app-watch",
-    "prompt": "/fld-watch --once",
-    "prs": ["author:@me is:open draft:false -label:agent-review-done -base:main", "user-review-requested:@me is:open draft:false -base:main"],
-    "on": ["commit", "threads"],
-    "batch": 3,
-    "at": "mon-fri 9:00"
-  }]
+  "ignoreChecks": ["post review-tier status"]
 }
 ```
 
-A `plannotatorBoard` key, which turned on a sync of tickets to Plannotator's Board that foreman
-no longer has, still loads, and does nothing.
-
 `reviewCheck` and `ignoreChecks` say which of a PR's checks aren't CI; see [Reviews](#reviews).
-`"reviewCheck": ""` and `"ignoreChecks": []` turn that off. `"watchers": []` turns them off. A watcher's `prs` is optional, and `on` and `batch` need them;
-see [Waking a watcher](#waking-a-watcher). `at` is optional too, with `prs` or without; see
-[Waking a watcher by the clock](#waking-a-watcher-by-the-clock).
+`"reviewCheck": ""` and `"ignoreChecks": []` turn that off.
 
 ## State
 
 - State (repo per project, last agent per repo, dispatched tickets, PRs and tasks with their sessions, and titles, each session's agent pane, the last task number per repo, queue items
-  marked reviewed, each watcher's PR signatures at its last wake, each scheduled watcher's last time, the watchers you stopped, the branch each cleaned-up ticket's worktree was on) is in
+  marked reviewed, the branch each cleaned-up ticket's worktree was on) is in
   `~/.local/state/foreman/state.json`, written atomically. foreman and its commands (`dispatch`, `cleanup`…) all write it,
   so each write holds `state.json.lock`, and foreman re-reads it every few seconds. An unreadable
   file is moved to `state.json.corrupt` rather than overwritten.
@@ -949,19 +761,16 @@ see [Waking a watcher](#waking-a-watcher). `at` is optional too, with `prs` or w
   line per event, which nothing rewrites or removes: a cleanup or the key's next dispatch keeps it.
 
   ```json
-  {"at":"2026-11-22T12:06:28.877Z","key":"FLD-1","dispatch":"20261122T120628.877Z","by":"orchestrator","kind":"reply","text":"Use Postgres"}
+  {"at":"2026-11-22T12:06:28.877Z","key":"FLD-1","dispatch":"20261122T120628.877Z","by":"me","kind":"reply","text":"merge develop into #7"}
   ```
 
   `dispatch` is the dispatch's id, the time it started, which tells apart the runs of a key
-  dispatched more than once; a dispatch from before the log has none. `by` is `agent`,
-  `orchestrator`, `me` or `foreman`, for what foreman saw itself. `kind` is one of:
+  dispatched more than once. `by` is `agent`, `me` or `foreman`, for what foreman saw itself.
+  `kind` is one of:
   - `dispatched`, with `title`, `agent`, `dir` (where the agent works), `repo` (its main checkout)
     and `startedFrom`.
-  - `reply` (a message the orchestrator sent it) and `review` (my review of its diff, from before `r`
-    opened codiff),
-    and from when agents asked with `foreman ask`, its `question`, `decision`, `answer`,
-    `confirm`, `aside` and `expired`: what the queue lists under **Questions**.
-  - `reported` the first time the queue or `foreman watch` sees its `report.md`, and
+  - `reply`, what `m` or `t` typed into its pane: what the queue lists under **Messages**.
+  - `reported` the first time the queue sees its `report.md`, and
     `report-rewritten` each time it changes after; `at` is the report's time and `text` its first
     line.
   - `pr-opened` when the queue loads a PR of mine on a ticket's or task's worktree branch, `text`
@@ -974,32 +783,26 @@ see [Waking a watcher](#waking-a-watcher). `at` is optional too, with `prs` or w
 
   Each change is logged once, whichever process sees it first: the dispatch's record in
   `state.json` keeps its `id`, the time of the report logged (`reported`), the PR logged (`pr`),
-  how that PR ended (`prEnded`) and how the dispatch did (`ended`). Each append holds a lock on the file, so lines from foreman's commands,
-  the queue and `foreman watch` never interleave. A `questions.jsonl` an older dispatch left
-  beside its report is still shown, and moves into the log before a new dispatch or a cleanup
-  removes the directory.
+  how that PR ended (`prEnded`) and how the dispatch did (`ended`). Each append holds a lock on the file, so lines
+  from foreman's commands and the queue never interleave.
 
 ## Development
 
 `go test ./...` covers the pure logic and the worktree branch choice against throwaway git repos.
 
-A running `foreman watch` keeps the code it started with: after `go build -o ~/.local/bin/foreman .`
-restart it with `launchctl kickstart -k gui/$(id -u)/org.nixos.foreman-watch`. It reads the config
-once too, so the same goes for a change to `config.json`. The board keeps its code as well:
-`rex kill foreman && foreman open`. A change to how the watchers are started, polled or woken
-needs only the first: the board does none of it.
+A running board keeps the code it started with, and reads the config once: after
+`go build -o ~/.local/bin/foreman .`, or a change to `config.json`, restart it with
+`rex kill foreman && foreman open`.
 
-After a change to what `state.json` holds, restart both before anything writes it: a foreman still
-running the old code saves the state without the fields it doesn't know. A file from before each
-dispatch was one record under `dispatches` (a map per field: `dispatched`, `sessions`, `agents`,
-`titles`, `startedFrom`, `hidden`) is read as it is and rewritten at the next save.
+After a change to what `state.json` holds, restart it before anything writes it: a foreman still
+running the old code saves the state without the fields it doesn't know.
 
 Every call to Rex goes through `rexAPI` (`rex.go`); `rexCLI` (`rex_cli.go`) is the only code that
 runs `rex`, and the tests put a fake in its place.
 
-Every session foreman starts (an agent's, a watcher's, the orchestrator's) asks `rex whoami` for
-its session and sets `REX_SESSION` before it runs its command: Rex gives a pane `REX_BLOCK` alone,
-and with both a program in the pane can name it, to show its Rex status or go to it.
+Every session foreman starts asks `rex whoami` for its session and sets `REX_SESSION` before it
+runs its command: Rex gives a pane `REX_BLOCK` alone, and with both a program in the pane can name
+it, to show its Rex status or go to it.
 
 `rex/foreman.lua` runs inside Rex, not in foreman. `go test` covers it as well: `lua_test.go`
 runs it in gopher-lua, the Lua Rex embeds, against a stand-in for the `rex` table, with

@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -29,16 +28,13 @@ type rexRecord struct {
 	At    time.Time
 }
 
-// A rexPane is a terminal of a session, with what its program reports, what it runs and the ports
-// its programs listen on.
+// A rexPane is a terminal of a session, with what its program reports and the ports its programs
+// listen on.
 type rexPane struct {
 	ID, Label string
 	Placed    bool // in a window, rather than detached
 	Records   []rexRecord
-	// Procs are its programs: the one in the foreground, then each parent up to the one Rex
-	// started. Not that one alone: from a shell it is the shell, or login over it on macOS.
-	Procs []rexProc
-	Ports []rexPort
+	Ports     []rexPort
 }
 
 // A rexPort is a TCP port a program in a terminal listens on, such as a dev server an agent
@@ -87,12 +83,6 @@ func sessionPorts(panes []rexPane) []rexPort {
 	return out
 }
 
-// A rexProc is a terminal's program and the directory it runs in.
-type rexProc struct {
-	Cmd string `json:"cmd"`
-	Dir string `json:"dir"`
-}
-
 // A rexSession is an open Rex session. State, Kind, Msg and Block describe its agent's pane, once
 // resolveAgents or on has picked it: the most urgent state the pane's program reports ("open" when
 // it reports none), what a blocked one waits for, and what it says it is doing. Ports are every
@@ -100,36 +90,11 @@ type rexProc struct {
 type rexSession struct {
 	ID, Label string
 	State     string
-	Procs     []rexProc
 	Msg       string
 	Kind      string
 	Block     string
 	Panes     []rexPane
 	Ports     []rexPort
-}
-
-// runsClaudeIn is whether one of the session's terminals runs Claude Code in dir.
-func (s rexSession) runsClaudeIn(dir string) bool {
-	for _, p := range s.Procs {
-		if p.runsClaudeIn(dir) {
-			return true
-		}
-	}
-	return false
-}
-
-func (p rexProc) runsClaudeIn(dir string) bool {
-	return filepath.Base(p.Cmd) == "claude" && filepath.Clean(p.Dir) == filepath.Clean(dir)
-}
-
-// onClaudeIn is the session with the pane that runs Claude Code in dir as its agent's.
-func (s rexSession) onClaudeIn(dir string) rexSession {
-	for _, p := range s.Panes {
-		if slices.ContainsFunc(p.Procs, func(p rexProc) bool { return p.runsClaudeIn(dir) }) {
-			return s.on(p.ID)
-		}
-	}
-	return s
 }
 
 // agentPane is the pane the session's agent runs in: the recorded one while it is open, else the
@@ -183,10 +148,7 @@ func (s rexSession) on(block string) rexSession {
 func resolveAgents(sessions []rexSession, panes map[string]string) []rexSession {
 	out := make([]rexSession, len(sessions))
 	for n, s := range sessions {
-		s.Procs, s.Ports = nil, sessionPorts(s.Panes)
-		for _, p := range s.Panes {
-			s.Procs = append(s.Procs, p.Procs...)
-		}
+		s.Ports = sessionPorts(s.Panes)
 		out[n] = s.on(s.agentPane(panes[s.ID]))
 		// A session with no pane left is still open.
 		if out[n].State == "" {
@@ -479,8 +441,7 @@ func agentSessions() ([]rexSession, error) {
 	return resolveAgents(sessions, loadState().Panes), nil
 }
 
-// agentStates maps each Rex session's ID and label to its agent's state. By both: the state file
-// holds IDs, and labels for older dispatches.
+// agentStates maps each Rex session's ID to its agent's state.
 func agentStates() (map[string]string, error) {
 	sessions, err := agentSessions()
 	if err != nil {
@@ -493,17 +454,15 @@ func statesByName(sessions []rexSession) map[string]string {
 	states := map[string]string{}
 	for _, s := range sessions {
 		states[s.ID] = s.State
-		states[s.Label] = s.State
 	}
 	return states
 }
 
-// findSession is the open session for a dispatched key: the recorded one, given by ID or label, else
-// one whose label still starts with the key, as dispatch names it (fld-1704-…, review-repo-12-…).
-// An agent that renamed a session recorded by label (older dispatches) keeps the key in it.
+// findSession is the open session for a dispatched key: the recorded one, by ID, else one whose
+// label still starts with the key, as dispatch names it (fld-1704-…, review-repo-12-…).
 func findSession(sessions []rexSession, key, recorded string) (rexSession, bool) {
 	for _, s := range sessions {
-		if recorded != "" && (s.ID == recorded || s.Label == recorded) {
+		if recorded != "" && s.ID == recorded {
 			return s, true
 		}
 	}
@@ -555,7 +514,7 @@ func newSession(label, cwd, window string, cmd []string) (id, name string, err e
 	return id, name, nil
 }
 
-// repoSibling is the last open session, in Rex's order, of an agent or watcher working in repo:
+// repoSibling is the last open session, in Rex's order, of an agent working in repo:
 // a new session there goes after it, so the sidebar keeps a repo's sessions together. "" for none,
 // or when repo is "".
 func repoSibling(s State, repo string, open []rexSession) string {
@@ -566,11 +525,6 @@ func repoSibling(s State, repo string, open []rexSession) string {
 	for key, d := range s.Dispatched {
 		if d.Session != "" && repoOf(key, d.Dir) == repo {
 			same[d.Session] = true
-		}
-	}
-	for _, w := range watchers {
-		if id := s.WatcherSessions[w.Name]; id != "" && repoOf(w.Name, w.Dir) == repo {
-			same[id] = true
 		}
 	}
 	after := ""
@@ -586,15 +540,12 @@ func repoSibling(s State, repo string, open []rexSession) string {
 // that are neither open nor anything's recorded session. Not by openness alone: a session another
 // foreman started since open was listed isn't in it.
 func recordPane(s *State, session, block string, open []rexSession) {
-	keep := map[string]bool{s.Orchestrator: true}
+	keep := map[string]bool{}
 	for _, o := range open {
 		keep[o.ID] = true
 	}
 	for _, d := range s.Dispatched {
 		keep[d.Session] = true
-	}
-	for _, id := range s.WatcherSessions {
-		keep[id] = true
 	}
 	for id := range s.Panes {
 		if !keep[id] {
