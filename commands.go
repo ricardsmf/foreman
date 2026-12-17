@@ -656,6 +656,9 @@ func candidateNotes(c cleanupCandidate) []string {
 	if c.Dirty {
 		notes = append(notes, "uncommitted changes")
 	}
+	if c.Kept != "" {
+		notes = append(notes, "kept: "+c.Kept)
+	}
 	if c.Agent != "" {
 		notes = append(notes, "agent "+c.Agent)
 	}

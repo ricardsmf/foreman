@@ -544,7 +544,9 @@ of a working agent's screen, a PR's first sentence and facts, a report's headlin
 6. **closed**: agents whose session is closed (`◇`), folded into one row that counts them (`▸ 8
    closed`); `c`, or `enter` on that row, lists them, and `c` folds them again. They stay until `K` drops them from the queue or `^x` on the board cleans up
    their worktree, and the board drops one whose ticket is Done or whose PR is merged or closed,
-   each time its tickets load (a task stays: nothing outside says it's done). A dropped agent shows
+   each time its tickets load (a task stays: nothing outside says it's done). One whose PR ended
+   but whose worktree [stayed](#cleaning-up) isn't dropped: its row reads `worktree kept: why`
+   until that is dealt with. A dropped agent shows
    again if its session reopens. `enter` resumes one: a new session in its worktree runs the dispatched agent with `--continue`, which
    picks the newest conversation in that directory, so without a worktree it may be another one.
 
@@ -767,9 +769,30 @@ FLD-1704 · #1395 conflicts with develop · elsewhere 2 need you, 1 to review
 
 ## Cleaning up
 
-`^x` lists the dispatches whose ticket is Done, whose PR is merged or closed, or whose task's session
-is closed. Those with
-uncommitted changes or a working agent start unticked. `enter` runs `git worktree remove` on the
+A PR's worktree goes by itself once the PR is merged or closed: each time the queue loads the open
+PRs (the board's refresh, every five minutes or on focus), each dispatch whose PR is no longer
+among them is checked with GitHub. The PR is a fix's or a review's own, or the one a ticket's or a
+task's agent opened; dispatches sharing a directory, a fix in its ticket's worktree, go together.
+Its worktree goes only when all of these hold; otherwise it stays, and its queue row, `^x` and
+`foreman cleanup` say why (`kept: uncommitted changes`):
+
+- it is a worktree foreman made, `<repo>-<key>`, `-pr-<n>`, `-fix-<n>` or `-task-<n>` beside
+  its main checkout, and not the checkout itself (a dispatch without a worktree is left alone);
+- it is on the PR's head branch, or for a review detached;
+- it has no uncommitted changes to tracked files and no untracked files git doesn't ignore;
+- it has no commits that neither origin's branches nor the PR's last head on GitHub have;
+- no agent of its dispatches is working or waiting on a prompt, as Rex reports it. When Rex
+  can't be read, nothing goes.
+
+It goes with `git worktree remove`, never `--force`, its reports and evidence with it, and the
+finished agent's Rex session is closed, as `^x` does. The branch is deleted only when its tip is
+the PR's head on GitHub, so nothing is lost; otherwise it stays, and a ticket's next dispatch goes
+back to it. The status line names what went and, once each, what stayed and why. Nothing runs in
+the background: with no board or queue open, nothing is removed until one loads the PRs again.
+
+`^x` lists the dispatches whose ticket is Done, whose PR is merged or closed (a ticket's or a
+task's own PR too), or whose task's session is closed. Those with
+uncommitted changes, a working agent or a worktree kept as above start unticked. `enter` runs `git worktree remove` on the
 ticked ones (never `--force`, so changes stop it); branches and their commits stay, and the
 reports, evidence and the agent's Rex session go.
 
@@ -802,7 +825,8 @@ reports, evidence and the agent's Rex session go.
 ## State
 
 - State (repo per project, last agent per repo, dispatched tickets, PRs and tasks with their sessions, and titles, each session's agent pane, the last task number per repo, queue items
-  marked reviewed, the branch each cleaned-up ticket's worktree was on) is in
+  marked reviewed, the branch each cleaned-up ticket's worktree was on, why a finished PR's
+  worktree was kept) is in
   `~/.local/state/foreman/state.json`, written atomically. foreman and its commands (`dispatch`, `cleanup`…) all write it,
   so each write holds `state.json.lock`, and foreman re-reads it every few seconds. An unreadable
   file is moved to `state.json.corrupt` rather than overwritten.
@@ -831,8 +855,10 @@ reports, evidence and the agent's Rex session go.
     ones, `text` being its key and `at` the time GitHub gives.
   - `ticket-done` when the board finds a dispatched ticket Done, each time its tickets load; and
     for a review or a fix, whose key is its PR's, `pr-merged` or `pr-closed` when the board finds
-    the dispatch over (in `^x`, or as it drops finished agents from the queue).
-  - `cleaned-up`, with the reason `^x` gave, or `worktree gone`.
+    the dispatch over (in `^x`, as it drops finished agents from the queue, or as the queue
+    removes its worktree).
+  - `cleaned-up`, with the reason `^x` gave, `merged` or `closed` by `foreman` when the queue
+    removed the worktree itself, or `worktree gone`.
 
   Each change is logged once, whichever process sees it first: the dispatch's record in
   `state.json` keeps its `id`, the time of the report logged (`reported`), the PR logged (`pr`),

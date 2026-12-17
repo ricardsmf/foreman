@@ -128,6 +128,10 @@ func itemLabel(it queueItem) (string, string) {
 	if _, n, ok := strings.Cut(it.InPr, "#"); ok {
 		what = "in #" + n
 	}
+	// Its PR is over, but its worktree stayed: the row says why, as ^x does.
+	if it.Kept != "" {
+		what = "worktree kept: " + it.Kept
+	}
 	switch {
 	case it.Agent == "working":
 		return fg(cYellow, "●"), fg(cYellow, "working")

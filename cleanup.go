@@ -25,6 +25,7 @@ type cleanupCandidate struct {
 	Dirty   bool   // uncommitted changes: git refuses to remove it
 	Agent   string // the agent's reported state, if its session is still open
 	Session string // the agent's Rex session label
+	Kept    string // why autoCleanup left its worktree when its PR ended
 }
 
 type cleanupView struct {
@@ -65,7 +66,7 @@ func cleanupCandidates(ctx context.Context, jira *Jira, state State, agents map[
 		wg.Go(func() {
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			c, ok, err := checkCleanup(ctx, jira, key, dir, agents[d.Session] != "")
+			c, ok, err := checkCleanup(ctx, jira, key, dir, d.PrEnded, agents[d.Session] != "")
 			if err != nil {
 				mu.Lock()
 				failed = append(failed, key+": "+firstLine(err.Error()))
@@ -74,7 +75,7 @@ func cleanupCandidates(ctx context.Context, jira *Jira, state State, agents map[
 			if !ok {
 				return
 			}
-			c.Session = d.Session
+			c.Session, c.Kept = d.Session, d.Kept
 			if s := agents[c.Session]; s != "" {
 				c.Agent = s
 			}
@@ -95,8 +96,9 @@ func cleanupCandidates(ctx context.Context, jira *Jira, state State, agents map[
 }
 
 // defaultPicked is whether cleanup ticks the candidate unasked: a running agent may still be
-// writing there, and git refuses a worktree with changes anyway.
-func defaultPicked(c cleanupCandidate) bool { return !c.Dirty && !agentActive(c.Agent) }
+// writing there, git refuses a worktree with changes anyway, and one autoCleanup kept is mine to
+// look at first.
+func defaultPicked(c cleanupCandidate) bool { return !c.Dirty && !agentActive(c.Agent) && c.Kept == "" }
 
 const cleanupWorkers = 8
 
@@ -133,11 +135,14 @@ func forget(s *State, keys []string) {
 }
 
 // checkCleanup is the worktree as a candidate, when its ticket is done, its PR closed, or, for a
-// task, its agent's session closed. An error means it couldn't tell: a failed Jira or GitHub call
-// mustn't read as "still open".
-func checkCleanup(ctx context.Context, jira *Jira, key, dir string, sessionOpen bool) (cleanupCandidate, bool, error) {
+// task, its agent's session closed. prEnded is how the PR a ticket's or a task's agent opened
+// ended, "" while it is open or there is none: that makes it a candidate too. An error means it
+// couldn't tell: a failed Jira or GitHub call mustn't read as "still open".
+func checkCleanup(ctx context.Context, jira *Jira, key, dir, prEnded string, sessionOpen bool) (cleanupCandidate, bool, error) {
 	c := cleanupCandidate{Key: key, Dir: dir}
-	if isTask(key) {
+	if prEnded != "" && !noRepoTask(key) {
+		c.Reason = prEnded
+	} else if isTask(key) {
 		// Nothing outside says a task is done; closing its session is how I say so.
 		if sessionOpen {
 			return c, false, nil
@@ -200,7 +205,8 @@ func dropFinished(ctx context.Context, jira *Jira) []string {
 	}
 	var keys []string
 	for _, it := range queueItems(loadState(), sessions, nil) {
-		if it.Kind != agentItem || it.Group != closed || isTask(it.Key) || !exists(it.Dir) {
+		// One whose worktree stayed shows why until that is dealt with.
+		if it.Kind != agentItem || it.Group != closed || isTask(it.Key) || !exists(it.Dir) || it.Kept != "" {
 			continue
 		}
 		if reason, err := finished(ctx, jira, it.Key, it.Dir); err == nil && reason != "" {
@@ -419,6 +425,9 @@ func (m *model) renderCleanup(width, h int) []string {
 		}
 		if c.Dirty {
 			notes = append(notes, fg(cRed, "uncommitted changes"))
+		}
+		if c.Kept != "" {
+			notes = append(notes, fg(cYellow, "kept: "+c.Kept))
 		}
 		if c.Agent != "" {
 			color := cOverlay

@@ -95,10 +95,10 @@ func TestCleanupRemovesATasksScratchDirectory(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "notes.md"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok, err := checkCleanup(context.Background(), nil, "task:1", dir, true); ok || err != nil {
+	if _, ok, err := checkCleanup(context.Background(), nil, "task:1", dir, "", true); ok || err != nil {
 		t.Errorf("open session: candidate %t, %v", ok, err)
 	}
-	c, ok, err := checkCleanup(context.Background(), nil, "task:1", dir, false)
+	c, ok, err := checkCleanup(context.Background(), nil, "task:1", dir, "", false)
 	if !ok || err != nil || c.Reason != "session closed" || !c.Scratch || c.Main || c.Dirty {
 		t.Fatalf("closed session: %+v, %t, %v", c, ok, err)
 	}

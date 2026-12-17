@@ -34,6 +34,9 @@ type Dispatched struct {
 	Pr       string    `json:"pr,omitempty"`
 	PrEnded  string    `json:"prEnded,omitempty"`
 	Ended    string    `json:"ended,omitempty"`
+	// Kept is why its worktree stayed when its PR ended, which autoCleanup would have removed:
+	// "uncommitted changes", "agent working"…
+	Kept string `json:"kept,omitempty"`
 }
 
 type State struct {

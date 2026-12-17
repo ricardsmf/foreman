@@ -64,6 +64,8 @@ type queueItem struct {
 	// InPr is the open PR of mine whose head is the commit the agent's worktree is on: its work is
 	// there to review, so its report no longer waits on me.
 	InPr string
+	// Kept is why its worktree stayed when its PR ended (Dispatched.Kept).
+	Kept string
 	// News is what someone else did on a PR that I haven't marked seen, which lifts it to review.
 	News string
 	// Wait is what a PR waits on, in a few words, and On the PR of mine it is stacked on, "" for
@@ -404,7 +406,7 @@ func evidence(dir string) (media, captures []string) {
 func queueItems(s State, sessions []rexSession, prs []Pr) []queueItem {
 	var items []queueItem
 	for key, d := range s.Dispatched {
-		it := queueItem{Kind: agentItem, Key: key, Title: d.Title, Session: d.Session, Dir: d.Dir}
+		it := queueItem{Kind: agentItem, Key: key, Title: d.Title, Session: d.Session, Dir: d.Dir, Kept: d.Kept}
 		if rs, ok := findSession(sessions, key, d.Session); ok {
 			it.on(rs)
 		} else if d.Hidden {
@@ -905,14 +907,16 @@ func (q *queueModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			break
 		}
 		q.prs = msg.prs
-		var ended tea.Cmd
 		q.state = notePrs(q.state, q.prs)
-		if gone := goneOwnPrs(q.state, q.prs); len(gone) > 0 {
-			// GitHub says how each ended; the next poll reads what that logged.
-			ended = func() tea.Msg {
-				noteOwnPrsEnded(gone)
-				return nil
+		gone, prs := goneOwnPrs(q.state, q.prs), q.prs
+		// GitHub says how each ended; the next poll reads what that logged. Then the worktrees of
+		// the PRs that ended go, those that nothing there can be lost from.
+		ended := func() tea.Msg {
+			noteOwnPrsEnded(gone)
+			if said := autoCleanup(prs); said != "" {
+				return queueStatusMsg{text: said, color: cSubtext}
 			}
+			return nil
 		}
 		if stale := staleDismissals(q.state, q.prs); len(stale) > 0 {
 			q.state, _ = updateState(func(s *State) {
