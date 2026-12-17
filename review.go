@@ -1,39 +1,23 @@
 package main
 
 // Reviewing an agent's work before any of it is in a PR: the queue's r opens the diff since its
-// dispatch in plannotator review and sends the agent what I submit there, and foreman dispatch
-// --review puts another agent on it.
+// dispatch in codiff beside the agent, which takes the comments I send from there, and foreman
+// dispatch --review puts another agent on it.
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 )
 
-// reviewWait is how long r waits on a review in Plannotator, which ends when I submit it or close
-// its page: hours, it may be.
-const reviewWait = 8 * time.Hour
-
-// plannotatorApproved is what plannotator review prints for an approval with no notes.
-const plannotatorApproved = "# Code Review\nCode review completed — no changes requested."
-
-type queueReviewedMsg struct {
-	key string
-	out []byte
-	err error
-}
-
-// openReview opens the agent's work since its dispatch, committed or not, in plannotator review,
-// which waits until I submit it or close its page.
+// openReview opens the agent's work since its dispatch, committed or not, in codiff's terminal
+// review, in a pane split right of the agent's. codiff's m types my comments into the agent's pane,
+// so the agent has to be running: a closed one is resumed first.
 func (q *queueModel) openReview(it queueItem) tea.Cmd {
 	switch {
 	case it.Kind != agentItem || it.Watcher || it.Orchestrator || it.review():
@@ -45,93 +29,33 @@ func (q *queueModel) openReview(it queueItem) tea.Cmd {
 	case !exists(it.Dir):
 		q.say(tilde(it.Dir)+" is gone", cOverlay)
 		return nil
-	case q.reviewing[it.Key]:
-		q.say(it.Key+"'s review is open in Plannotator already", cOverlay)
+	case it.Agent == "" || it.Block == "":
+		q.say(it.Key+"'s agent isn't running: enter resumes it, then r reviews its work", cOverlay)
 		return nil
 	}
-	if q.reviewing == nil {
-		q.reviewing = map[string]bool{}
-	}
-	q.reviewing[it.Key] = true
-	q.say("Opening "+it.Key+"'s diff in Plannotator; what you submit there goes to the agent", cSubtext)
-	key, title, dir, started := it.Key, it.Title, it.Dir, q.state.Dispatched[it.Key].StartedFrom
+	q.say("Opening "+it.Key+"'s diff in codiff beside its agent; m there sends the agent your comments", cSubtext)
+	session, block, dir, started := it.Session, it.Block, it.Dir, q.state.Dispatched[it.Key].StartedFrom
 	return func() tea.Msg {
-		// since-base shows the work from the merge base with HEAD to the working tree, untracked
-		// files too: what d shows.
-		args := []string{"review", "--diff-type", "since-base", "--title", key + ": " + title, "--json"}
-		if from := diffFrom(dir, false, started); from != "" {
-			args = append(args, "--base", from)
+		if err := rex.split(block, reviewCmd(dir, block, diffFrom(dir, false, started))); err != nil {
+			return queueStatusMsg{text: "codiff: " + firstLine(err.Error()), color: cRed}
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), reviewWait)
-		defer cancel()
-		out, err := plannotator(ctx, append(args, dir)...)
-		return queueReviewedMsg{key, out, err}
+		if err := rex.show(session); err != nil {
+			return queueStatusMsg{text: firstLine(err.Error()), color: cRed}
+		}
+		return nil
 	}
 }
 
-// takeReview sends the agent what I submitted in Plannotator: my annotations, or the notes of an
-// approval. A bare approval or a closed page sends nothing.
-func (q *queueModel) takeReview(msg queueReviewedMsg) tea.Cmd {
-	delete(q.reviewing, msg.key)
-	if msg.err != nil {
-		q.say(firstLine(msg.err.Error()), cRed)
-		return nil
+// reviewCmd is codiff's terminal review of dir's work: from the merge base with from to the working
+// tree, untracked files too, which is what d shows; with no from, the uncommitted changes alone.
+// --from-block names the agent's pane, which codiff sends the comments to. A bare commit would be
+// read as that one commit, hence --branch.
+func reviewCmd(dir, block, from string) []string {
+	cmd := []string{which("codiff"), "--tui", "--here", "--from-block", block}
+	if from != "" {
+		cmd = append(cmd, "--branch", from)
 	}
-	var r struct{ Decision, Message string }
-	if err := json.Unmarshal(msg.out, &r); err != nil {
-		q.say("plannotator review: "+firstLine(err.Error()), cRed)
-		return nil
-	}
-	text := strings.TrimSpace(r.Message)
-	switch {
-	case r.Decision == "approved" && (text == "" || text == plannotatorApproved):
-		q.say("✓ "+msg.key+": approved in Plannotator", cGreen)
-		return nil
-	case r.Decision == "dismissed" || text == "":
-		q.say(msg.key+"'s review closed with nothing to send; nothing went to the agent", cOverlay)
-		return nil
-	}
-	n := slices.IndexFunc(q.all, func(it queueItem) bool { return it.Kind == agentItem && it.Key == msg.key })
-	if n < 0 {
-		q.say(msg.key+" is gone from the queue; its review wasn't sent", cYellow)
-		return nil
-	}
-	it, state := q.all[n], q.state
-	q.say("Sending "+it.Key+" the review…", cSubtext)
-	return tea.Sequence(func() tea.Msg {
-		said, err := deliverReview(state, it, text+"\n")
-		if err != nil {
-			return queueStatusMsg{text: "Review of " + it.Key + ": " + firstLine(err.Error()), color: cRed}
-		}
-		return queueStatusMsg{text: said, color: cGreen}
-	}, pollQueue)
-}
-
-// reviewFile is where my review of a dispatch's diff is kept for its agent to read.
-func reviewFile(key string) string { return filepath.Join(evidenceDir(key), "review.md") }
-
-// deliverReview writes the review beside the agent's report and tells the agent to read it: typed
-// into its pane, or for a closed session, as the turn the resumed agent starts with.
-func deliverReview(s State, it queueItem, text string) (string, error) {
-	file := reviewFile(it.Key)
-	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
-		return "", err
-	}
-	if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
-		return "", err
-	}
-	message := fmt.Sprintf("I reviewed your changes and left my review in %s. Read it and address each point.", file)
-	said := "✓ Sent " + it.Key + " the review in its pane"
-	if it.Agent == "" {
-		if _, err := resumeAgent(s, it.Key, it.Title, it.Dir, message); err != nil {
-			return "", err
-		}
-		said = "✓ Resumed " + it.Key + " with the review"
-	} else if err := sendToAgent(it.Session, it.Block, message); err != nil {
-		return "", err
-	}
-	_ = appendLog(it.Key, logEntry{By: byMe, Kind: "review", Text: "my review of its diff"})
-	return said, nil
+	return append(cmd, dir)
 }
 
 // A WorkReview asks for a review of what a dispatch's agent did, before any of it is pushed.

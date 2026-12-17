@@ -2,8 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -91,10 +89,9 @@ func TestOracleCountsAndFlagsNeverRed(t *testing.T) {
 	}
 }
 
-// r opens the agent's work since its dispatch in plannotator review, one at a time; what I annotate
-// there reaches the agent as review.md and a pointer typed into its pane, and an approval sends
-// nothing.
-func TestReviewInPlannotator(t *testing.T) {
+// r opens the agent's work since its dispatch in codiff, split right of the agent's pane, which
+// takes the comments; a closed agent has to be resumed first.
+func TestReviewInCodiff(t *testing.T) {
 	rex := useFakeRex(t)
 	tempState(t)
 	dir := t.TempDir()
@@ -106,14 +103,6 @@ func TestReviewInPlannotator(t *testing.T) {
 	_, _ = updateState(func(s *State) {
 		s.change("FLD-1", func(d *Dispatched) { d.Session, d.ID, d.StartedFrom = "s1", "a", start })
 	})
-	var calls [][]string
-	reply, fail := "", error(nil)
-	old := plannotator
-	t.Cleanup(func() { plannotator = old })
-	plannotator = func(_ context.Context, args ...string) ([]byte, error) {
-		calls = append(calls, args)
-		return []byte(reply), fail
-	}
 	q := &queueModel{details: map[string][]string{}, width: 100, height: 30, state: loadState(),
 		sessions: []rexSession{{ID: "s1", Label: "fld-1", State: "idle", Block: "b1"}}}
 	q.rebuild()
@@ -123,72 +112,34 @@ func TestReviewInPlannotator(t *testing.T) {
 	}
 	review := press()
 	if review == nil {
-		t.Fatalf("r: no review started: %q", q.status)
+		t.Fatalf("r: no review opened: %q", q.status)
 	}
-	if again := press(); again != nil || !strings.Contains(q.status, "open in Plannotator already") {
-		t.Errorf("r again while the review is open: %q", q.status)
+	if msg := review(); msg != nil {
+		t.Fatalf("r: %+v", msg)
 	}
-	reply = `{"decision":"annotated","message":"## app.go:11\n\nwhy 3?"}`
-	_, send := q.Update(review())
-	if len(calls) != 1 {
-		t.Fatalf("plannotator ran %d times; want once", len(calls))
-	}
-	args := calls[0]
-	if args[0] != "review" || args[len(args)-1] != dir || argOf(args, "--base") != start ||
-		argOf(args, "--diff-type") != "since-base" || argOf(args, "--title") != "FLD-1: FLD-1" || !slices.Contains(args, "--json") {
-		t.Errorf("plannotator %q", args)
-	}
-	if send == nil {
-		t.Fatalf("annotated: nothing sent: %q", q.status)
-	}
-	if said := deliverNow(t, send); said != "✓ Sent FLD-1 the review in its pane" {
-		t.Errorf("said %q", said)
-	}
-	file := filepath.Join(evidenceDir("FLD-1"), "review.md")
-	if b, err := os.ReadFile(file); err != nil || string(b) != "## app.go:11\n\nwhy 3?\n" {
-		t.Errorf("review.md: %q, %v", b, err)
-	}
-	typed := "send s1 b1 I reviewed your changes and left my review in " + file + ". Read it and address each point."
-	if len(rex.calls) != 2 || rex.calls[0] != typed || rex.calls[1] != "press s1 b1 enter" {
-		t.Errorf("typed into the pane: %q", rex.calls)
-	}
-	if log := logLines(readLog("FLD-1")); len(log) != 3 || !strings.HasSuffix(log[2], "**me sends**: my review of its diff") {
-		t.Errorf("the log: %q", log)
+	split := "split b1 " + strings.Join([]string{which("codiff"), "--tui", "--here", "--from-block", "b1", "--branch", start, dir}, "\x00")
+	if len(rex.calls) != 2 || rex.calls[0] != split || rex.calls[1] != "show s1" {
+		t.Errorf("rex: %q", rex.calls)
 	}
 
-	// Closed, the review can be opened again; an approval, a closed page and a failure send nothing.
+	// No commit to diff from, codiff shows the uncommitted changes.
+	if got := reviewCmd(dir, "b1", ""); slices.Contains(got, "--branch") || got[len(got)-1] != dir {
+		t.Errorf("no from: %q", got)
+	}
+
+	// A closed agent has no pane to take the comments.
 	rex.calls = nil
-	for _, tc := range []struct {
-		reply  string
-		fail   error
-		status string
-	}{
-		{`{"decision":"approved","message":"# Code Review\nCode review completed — no changes requested."}`, nil, "✓ FLD-1: approved in Plannotator"},
-		{`{"decision":"dismissed","message":"Review session closed without feedback."}`, nil, "nothing went to the agent"},
-		{`{"decision":"annotated","message":""}`, nil, "nothing went to the agent"},
-		{"", errors.New("plannotator review: no such folder\nmore"), "plannotator review: no such folder"},
-	} {
-		reply, fail = tc.reply, tc.fail
-		review := press()
-		if review == nil {
-			t.Fatalf("r after the last review closed: %q", q.status)
-		}
-		if _, cmd := q.Update(review()); cmd != nil || !strings.Contains(q.status, tc.status) {
-			t.Errorf("%s: status %q, sent %t", tc.reply, q.status, cmd != nil)
-		}
+	q.sessions = nil
+	q.rebuild()
+	if cmd := press(); cmd != nil || !strings.Contains(q.status, "enter resumes it") {
+		t.Errorf("r on a closed agent: %q", q.status)
 	}
 	if len(rex.calls) != 0 {
-		t.Errorf("sent the agent %q", rex.calls)
-	}
-	// Approved with notes, the notes go as a review does.
-	reply, fail = `{"decision":"approved","message":"# Code Review — Approved with Notes\nname it better"}`, nil
-	if _, send := q.Update(press()()); send == nil || deliverNow(t, send) != "✓ Sent FLD-1 the review in its pane" {
-		t.Errorf("approved with notes: %q", q.status)
+		t.Errorf("rex: %q", rex.calls)
 	}
 
 	// What r doesn't take.
-	n := len(calls)
-	if cmd := q.openReview(queueItem{Kind: agentItem, Key: "app#3", Dir: dir}); cmd != nil || len(calls) != n {
+	if cmd := q.openReview(queueItem{Kind: agentItem, Key: "app#3", Dir: dir}); cmd != nil {
 		t.Error("r reviewed a review agent's work")
 	}
 }

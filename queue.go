@@ -639,7 +639,6 @@ type queueModel struct {
 	docs         map[string]doc      // by key + sig: the item's report, read for its card and brief
 	details      map[string][]string // by key + sig
 	feedback     *reply              // the reply being typed to an agent
-	reviewing    map[string]bool     // by key: the agents whose diff is open in plannotator review
 	confirmKill  string              // the session the first K asked to close
 	seen         map[string]string   // by key + sig: the seen token of the prompt a detail shows
 	portNext     map[string]int      // by key: which of an agent's ports p opens next
@@ -971,8 +970,6 @@ func (q *queueModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if q.tab == todayTab {
 			q.loadToday()
 		}
-	case queueReviewedMsg:
-		return q, q.takeReview(msg)
 	case queueStatsMsg:
 		q.statsLoading = false
 		// A count of the days or the grouping I have since left is counted again.

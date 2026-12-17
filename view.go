@@ -473,7 +473,7 @@ var queueHelp = []helpKey{
 	{"y  n", "on an agent that waits on a prompt: press enter, or esc, in its pane"},
 	{"x", "mark reviewed: it moves up again with something new"},
 	{"d", "the worktree's diff"},
-	{"r", "review that diff in Plannotator; what you submit there is sent to the agent"},
+	{"r", "review that diff in codiff beside the agent; m there sends it your comments"},
 	{"m", "on a PR that conflicts: have its agent merge the base in, or open the form for a fix that does"},
 	{"t", "on a PR with review threads to answer: have its agent address them, or open the form for a fix that does"},
 	{"v", "show the evidence in a browser beside the board"},
