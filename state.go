@@ -35,10 +35,6 @@ type Dispatched struct {
 	Pr       string    `json:"pr,omitempty"`
 	PrEnded  string    `json:"prEnded,omitempty"`
 	Ended    string    `json:"ended,omitempty"`
-	// Card is its card on Plannotator's Board and CardDir the project that holds it, "" when it has
-	// none: a ticket's is the Board sync's own, anything else's one of its own.
-	Card    string `json:"card,omitempty"`
-	CardDir string `json:"cardDir,omitempty"`
 }
 
 type State struct {
@@ -72,9 +68,6 @@ type State struct {
 	// Branches maps a ticket to the branch its worktree was on when cleanup removed it: of the
 	// several a ticket may have, its next dispatch goes back to that one, and drops the note.
 	Branches map[string]string `json:"branches,omitempty"`
-	// BoardSynced maps each ticket foreman watch keeps on Plannotator's Board to the Jira status its
-	// card was last put in line with: the card moves again only when that status changes.
-	BoardSynced map[string]string `json:"boardSynced,omitempty"`
 	// Board is the view and the filter the board was last on, which it opens on.
 	Board *BoardView `json:"board,omitempty"`
 }
@@ -191,9 +184,6 @@ func readState() State {
 	}
 	if s.Branches == nil {
 		s.Branches = map[string]string{}
-	}
-	if s.BoardSynced == nil {
-		s.BoardSynced = map[string]string{}
 	}
 	return s
 }

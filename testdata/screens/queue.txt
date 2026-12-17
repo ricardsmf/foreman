@@ -5,17 +5,15 @@
 ▌
     0-0 fg=ansi5
     1-99 bg=#363a4f
-▌  ● FLD-3 asks in the Inbox                                                                now
+▌  ● FLD-3 asks you
     0-0 fg=ansi5
     1-2 bg=#363a4f
     3-3 fg=ansi1 bg=#363a4f
     4-4 bg=#363a4f
     5-9 bg=#363a4f bold
     10-10 bg=#363a4f
-    11-27 fg=ansi1 bg=#363a4f
-    28-91 bg=#363a4f
-    92-94 fg=#8087a2 bg=#363a4f
-    95-99 bg=#363a4f
+    11-18 fg=ansi1 bg=#363a4f
+    19-99 bg=#363a4f
 ▌  Three
     0-0 fg=ansi5
     1-2 bg=#363a4f
@@ -26,15 +24,9 @@
     1-99 bg=#363a4f
 ▌  Which store: Redis or Postgres?
     0-0 fg=ansi5
-    1-99 bg=#363a4f
-▌
-    0-0 fg=ansi5
-    1-99 bg=#363a4f
-▌  i opens its thread
-    0-0 fg=ansi5
     1-2 bg=#363a4f
-    3-20 fg=#8087a2 bg=#363a4f
-    21-99 bg=#363a4f
+    3-33 fg=#a5adcb bg=#363a4f
+    34-99 bg=#363a4f
 ▌
     0-0 fg=ansi5
     1-99 bg=#363a4f
@@ -87,17 +79,19 @@
 
 
 
- i open its Inbox thread   space read   enter go to it   f reply   x reviewed   ? keys
-    1-1 fg=#a5adcb
-    3-23 fg=#8087a2
-    27-31 fg=#a5adcb
-    33-36 fg=#8087a2
-    40-44 fg=#a5adcb
-    46-53 fg=#8087a2
-    57-57 fg=#a5adcb
-    59-63 fg=#8087a2
-    67-67 fg=#a5adcb
-    69-76 fg=#8087a2
-    80-80 fg=#a5adcb
-    82-85 fg=#8087a2
+
+
+ enter go to it   f reply   space read   d diff   K K close   ? keys
+    1-5 fg=#a5adcb
+    7-14 fg=#8087a2
+    18-18 fg=#a5adcb
+    20-24 fg=#8087a2
+    28-32 fg=#a5adcb
+    34-37 fg=#8087a2
+    41-41 fg=#a5adcb
+    43-46 fg=#8087a2
+    50-50 fg=#a5adcb
+    52-58 fg=#8087a2
+    62-62 fg=#a5adcb
+    64-67 fg=#8087a2
 

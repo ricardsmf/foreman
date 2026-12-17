@@ -138,8 +138,8 @@ const sessionEnv = `s=$("${REX_BIN_DIR:+$REX_BIN_DIR/}rex" --timeout 3s whoami -
 [ -n "$s" ] && export REX_SESSION="$s"
 exec "$@"`
 
-// inSession is the command run with REX_SESSION set: Plannotator's Inbox takes an agent's pane
-// from REX_SESSION and REX_BLOCK, to show its Rex status and go to it.
+// inSession is the command run with REX_SESSION set: with REX_BLOCK, which Rex sets, it names the
+// agent's pane to a tool that shows the pane's Rex status or goes to it.
 func inSession(cmd []string) []string {
 	if len(cmd) == 0 {
 		return cmd

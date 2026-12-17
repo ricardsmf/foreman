@@ -36,8 +36,9 @@ type config struct {
 	IgnoreChecks *[]string `json:"ignoreChecks"`
 	// Watchers replaces the default list; an empty one turns them off.
 	Watchers *[]Watcher `json:"watchers"`
-	// PlannotatorBoard turns on foreman watch's sync of my tickets to Plannotator's Board.
-	PlannotatorBoard *PlannotatorBoard `json:"plannotatorBoard"`
+	// Board is the key that turned on a sync of my tickets to Plannotator's Board, which is gone:
+	// a config that still has it loads, and the key does nothing.
+	Board json.RawMessage `json:"plannotatorBoard"`
 }
 
 // loadConfig applies the config file, if there is one, over the defaults.
@@ -99,13 +100,14 @@ func loadConfig() error {
 			watchers = append(watchers, w)
 		}
 	}
-	if b := c.PlannotatorBoard; b != nil {
-		if b.Dir == "" {
-			return fmt.Errorf("%s: plannotatorBoard needs the dir of the Plannotator project its cards go in", tilde(configFile))
-		}
-		b.Dir = expandHome(b.Dir)
-		plannotatorBoard = b
-	}
 	site = strings.TrimRight(site, "/")
 	return nil
+}
+
+// expandHome turns a leading ~/ into the home directory.
+func expandHome(dir string) string {
+	if rest, ok := strings.CutPrefix(dir, "~/"); ok {
+		return filepath.Join(home, rest)
+	}
+	return dir
 }

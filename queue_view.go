@@ -76,10 +76,10 @@ func (q *queueModel) detailLines(it queueItem) []string {
 		lines = []string{"# " + it.Key + ": " + it.Title, "", fg(cOverlay, "Loading…")}
 	}
 	// Not part of the detail that is kept: the ports change while a report stays as it is.
-	// Under a prompt or a question, which the detail starts with, else over the rest.
+	// Under a prompt, which the detail starts with, else over the rest.
 	switch {
 	case len(it.Ports) == 0:
-	case it.Agent == "blocked" || len(it.Inbox) > 0:
+	case it.Agent == "blocked":
 		lines = append(slices.Clone(lines), "", portsLine(it.Ports))
 	default:
 		lines = append([]string{portsLine(it.Ports), ""}, lines...)
@@ -148,9 +148,6 @@ func itemLabel(it queueItem) (string, string) {
 		if it.Agent == "" {
 			what = "not running, enter starts it"
 		}
-	}
-	if _, ok := it.asksInbox(); ok {
-		return fg(cRed, "●"), fg(cRed, "asks in the Inbox")
 	}
 	switch {
 	case it.Agent == "working":
@@ -341,11 +338,7 @@ func (q *queueModel) listLines(width int) (lines []string, from, to int) {
 func (q *queueModel) card(it queueItem, sel bool, width int) []string {
 	cw := paneText(width)
 	mark, what := itemLabel(it)
-	when := it.When
-	if ask, ok := it.asksInbox(); ok && when.IsZero() {
-		when = ask.Since
-	}
-	body := []string{lr(mark+" "+bold(shortKey(it))+" "+what, fg(cOverlay, age(when)), cw)}
+	body := []string{lr(mark+" "+bold(shortKey(it))+" "+what, fg(cOverlay, age(it.When)), cw)}
 	for _, l := range wrapN(itemTitle(it), cw, 2) {
 		body = append(body, fg(cSubtext, l))
 	}
@@ -363,14 +356,11 @@ func (q *queueModel) card(it queueItem, sel bool, width int) []string {
 	return append(out, bar+paint(bg, "", width-1))
 }
 
-// cardBody is what a card says under its title: the question it asks in the Inbox, what the pane
-// asks, or the report's headline and a line of its facts.
+// cardBody is what a card says under its title: what the pane asks, or the report's headline and a
+// line of its facts.
 func (q *queueModel) cardBody(it queueItem, width int) []string {
 	if it.Kind == prItem {
 		return factsLine(prFacts(it), width)
-	}
-	if ask, ok := it.asksInbox(); ok {
-		return append(wrapN(ask.Prompt, width, 6), "", fg(cOverlay, inboxNote(it)))
 	}
 	var out []string
 	if it.Agent == "blocked" {
@@ -531,15 +521,10 @@ func (q *queueModel) keys() string {
 
 // rowKeys are the keys of the row under the cursor, the likeliest first.
 func (q *queueModel) rowKeys(it queueItem) []string {
-	_, inbox := it.asksInbox()
 	var keys []string
 	switch {
 	case it.Fold > 0:
 		return []string{"enter list them", "space read", "^l board"}
-	case inbox && it.Agent == "":
-		keys = []string{"i open its Inbox thread", "space read", "enter resume", "x reviewed"}
-	case inbox:
-		keys = []string{"i open its Inbox thread", "space read", "enter go to it", "f reply", "x reviewed"}
 	case pressable(it) && q.seen[detailKey(it)] != "":
 		keys = []string{"y press enter", "n press esc", "space read", "enter go to it", "f reply"}
 	case it.Kind == prItem:

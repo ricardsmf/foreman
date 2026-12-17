@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -81,7 +80,6 @@ func TestQueueSizeFollowsUrgency(t *testing.T) {
 	tempState(t)
 	tempHome(t)
 	t.Setenv("REX_BLOCK", "")
-	askInbox(t, "/w/1", "Which store: Redis or Postgres?")
 	dispatched(t, "FLD-1", "/w/1")
 	dispatched(t, "FLD-2", "/w/2")
 	if err := os.WriteFile(filepath.Join(evidenceDir("FLD-2"), "report.md"), []byte(sampleReport), 0o644); err != nil {
@@ -92,11 +90,11 @@ func TestQueueSizeFollowsUrgency(t *testing.T) {
 		s.change("FLD-1", func(d *Dispatched) { d.Session = "s1" })
 	})
 	q := &queueModel{details: map[string][]string{}, width: 100, height: 40, state: loadState(),
-		sessions: []rexSession{{ID: "s1", Label: "fld-1", State: "working"}, {ID: "s3", Label: "fld-3", State: "working", Msg: "Running the tests"}}}
+		sessions: []rexSession{{ID: "s1", Label: "fld-1", State: "blocked", Kind: "question"}, {ID: "s3", Label: "fld-3", State: "working", Msg: "Running the tests"}}}
 	q.rebuild()
 	lines := q.render(100, 40)
 	screen := ansi.Strip(strings.Join(lines, "\n"))
-	for _, want := range []string{"Your move", "FLD-1 asks in the Inbox", "Which store: Redis or Postgres?", "i opens its thread",
+	for _, want := range []string{"Your move", "FLD-1 asks you",
 		"FLD-2 done", "The log outlives cleanup", "2 left open", "Agents at work", "Three", "FLD-3 · Running the tests"} {
 		if !strings.Contains(screen, want) {
 			t.Errorf("the queue lacks %q:\n%s", want, screen)
@@ -137,8 +135,7 @@ func TestQueueSizeFollowsUrgency(t *testing.T) {
 	}
 
 	// With nothing that waits on me, the queue says so.
-	setInbox(nil)
-	q.state, _ = updateState(func(s *State) { delete(s.Dispatched, "FLD-2") })
+	q.state, _ = updateState(func(s *State) { delete(s.Dispatched, "FLD-1"); delete(s.Dispatched, "FLD-2") })
 	q.rebuild()
 	if screen := ansi.Strip(strings.Join(q.render(100, 40), "\n")); !strings.Contains(screen, "Nothing waits on you.") {
 		t.Errorf("nothing pending:\n%s", screen)
@@ -178,12 +175,4 @@ func TestBoardGroupsByStatus(t *testing.T) {
 	if m.reading != 0 {
 		t.Errorf("esc: reading %d", m.reading)
 	}
-}
-
-// askInbox has the agent dispatched in dir ask prompt in Plannotator's Inbox, as the queue last read it.
-func askInbox(t *testing.T, dir, prompt string) {
-	t.Helper()
-	putLines(t, filepath.Join(claudeProjectDir(dir), "s-one.jsonl"), "{}")
-	setInbox([]inboxAsk{{Thread: "msg_1", Prompt: prompt, Open: 1, Since: time.Now(), URL: "http://127.0.0.1:1/#thread=msg_1", session: "s-one"}})
-	t.Cleanup(func() { setInbox(nil) })
 }

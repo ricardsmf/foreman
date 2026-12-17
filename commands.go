@@ -35,13 +35,11 @@ const commandsUsage = `usage: foreman agents [--json] [--prs]   every dispatched
                                           from an agent: record the result of running the oracle NAME, which
                                           my queue counts (3/5 green). --stays-green: nothing can make it
                                           red first, as for a refactor
-       foreman wait [--timeout D] KEY     block until the agent stops working or asks (default 30m); print
+       foreman wait [--timeout D] KEY     block until the agent stops working (default 30m); print
                                           KEY and its state, then why it stopped, by exit code:
                                           0 done (idle, done, closed): the report's first line
                                           2 blocked (blocked, error): what its pane asks, and the seen
                                             token reply --seen takes, as screen prints it
-                                          3 asked: its question in Plannotator's Inbox and the thread's
-                                            URL, where I answer it; the first line is KEY asked
                                           4 timeout: still working after D, on stderr
                                           1 wait failed, as for an unknown KEY
        foreman cleanup [--dry-run] [KEY…] remove finished worktrees, as ^x on the board
@@ -81,8 +79,6 @@ type agentInfo struct {
 	Videos      int         `json:"videos,omitempty"`
 	// Seen is the token reply --seen takes, for what the pane shows now.
 	Seen string `json:"seen,omitempty"`
-	// Inbox are the questions it has open in Plannotator's Inbox, each with the page that answers it.
-	Inbox []inboxAsk `json:"inbox,omitempty"`
 	// Oracles are the checks it recorded with foreman oracle: each one's last result, and whether
 	// it was ever red.
 	Oracles []Oracle `json:"oracles,omitempty"`
@@ -114,7 +110,7 @@ func agentInfoOf(it queueItem, s State) agentInfo {
 	a := agentInfo{
 		Key: it.Key, Kind: kindName(it), Group: groupNames[it.Group], State: cmp.Or(it.Agent, "closed"),
 		Title: it.Title, Session: it.Session, Pane: it.Block, WaitsFor: it.Waits, Dir: it.Dir, Report: it.Report,
-		Screenshots: it.Shots, Videos: it.Videos, Oracles: it.Oracles, Inbox: it.Inbox,
+		Screenshots: it.Shots, Videos: it.Videos, Oracles: it.Oracles,
 	}
 	if it.Kind == prItem {
 		a.State, a.Session, a.Pane, a.URL, a.Status, a.WaitsFor = "", "", "", it.Pr.URL, it.Pr.Status, it.Wait
@@ -184,7 +180,6 @@ func runAgents(argv []string, out io.Writer) error {
 	}
 	s := loadState()
 	infos := []agentInfo{}
-	setInbox(readInbox())
 	items := queueItems(s, sessions, prs)
 	for _, it := range items {
 		infos = append(infos, agentInfoOf(it, s))
@@ -209,8 +204,6 @@ func writeAgents(out io.Writer, infos []agentInfo) error {
 		switch {
 		case a.Kind == "pr":
 			state = a.Status
-		case len(a.Inbox) > 0 && a.Group == groupNames[needsYou] && a.State != "blocked" && a.State != "error":
-			state = "asks in the Inbox"
 		}
 		note := ""
 		if a.Report != "" {
@@ -432,7 +425,6 @@ func runWait(argv []string, out io.Writer) error {
 	}
 	key := args[0]
 	look := func() (queueItem, error) {
-		setInbox(readInbox())
 		_, it, err := lookup(key)
 		return it, err
 	}
@@ -450,7 +442,6 @@ func runWait(argv []string, out io.Writer) error {
 const (
 	waitDone    = 0
 	waitBlocked = 2
-	waitAsked   = 3
 	waitTimeout = 4
 )
 
@@ -462,17 +453,8 @@ type exitError struct {
 
 func (e exitError) Error() string { return e.msg }
 
-// asking is whether the agent asks me in Plannotator's Inbox: one that ended its turn on the
-// question, or went on while it waits on me under needs you.
-func asking(it queueItem) bool {
-	_, ok := it.asksInbox()
-	return ok || (len(it.Inbox) > 0 && it.Agent != "working")
-}
-
 // writeStopped prints the agent's key and state, the line wait has always printed, then why it
-// stopped, and returns wait's exit code for that. A prompt in its pane comes before a question in
-// the Inbox; an agent that asks there shows as done or working to Rex, so its first line says asked
-// instead.
+// stopped, and returns wait's exit code for that.
 func writeStopped(out io.Writer, it queueItem, capture func(queueItem) (string, error)) int {
 	switch {
 	case it.Agent == "blocked" || it.Agent == "error":
@@ -492,16 +474,6 @@ func writeStopped(out io.Writer, it queueItem, capture func(queueItem) (string, 
 		}
 		fmt.Fprintln(out, seenHint(it, screen))
 		return waitBlocked
-	case asking(it):
-		a := it.Inbox[0]
-		fmt.Fprintf(out, "%s asked\n", it.Key)
-		fmt.Fprintln(out, "asked: "+strings.ReplaceAll(strings.TrimSpace(a.Prompt), "\n", "\n  "))
-		more := ""
-		if open := a.Open - 1; open > 0 {
-			more = ", with " + plural(open, "more question")
-		}
-		fmt.Fprintf(out, "it waits on me in Plannotator's Inbox%s: %s\n", more, a.URL)
-		return waitAsked
 	}
 	fmt.Fprintf(out, "%s %s\n", it.Key, cmp.Or(it.Agent, "closed"))
 	if line := reportLine(it.Report); line != "" {
@@ -588,9 +560,8 @@ const (
 	waitSettle = 10 * time.Second
 )
 
-// waitIdle polls look until the agent stops working: it asks in the Inbox, is blocked, fails,
-// finishes or its session closes. An agent not working at the start gets settle to begin; one
-// that asks returns at once.
+// waitIdle polls look until the agent stops working: it is blocked, fails, finishes or its
+// session closes. An agent not working at the start gets settle to begin.
 func waitIdle(look func() (queueItem, error), timeout, settle, poll time.Duration, sleep func(time.Duration)) (queueItem, error) {
 	started := false
 	for waited := time.Duration(0); ; waited += poll {
@@ -599,8 +570,6 @@ func waitIdle(look func() (queueItem, error), timeout, settle, poll time.Duratio
 			return it, err
 		}
 		switch {
-		case asking(it):
-			return it, nil
 		case it.Agent == "working":
 			started = true
 		case started || waited >= settle:

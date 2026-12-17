@@ -468,7 +468,7 @@ func dispatch(ctx context.Context, jira *Jira, d Dispatch, progress func(string)
 	if err != nil {
 		return "", err
 	}
-	markDispatched(issue.Key, issue.Summary, cwd, session, d.Agent, from, cardFrom{Issue: &issue}, progress)
+	markDispatched(issue.Key, issue.Summary, cwd, session, d.Agent, from)
 	return fmt.Sprintf("✓ %s is working on %s in session %s · %s (%s)", d.Agent, issue.Key, name, tilde(cwd), branch), nil
 }
 
@@ -595,7 +595,7 @@ func dispatchTask(d TaskDispatch, progress func(string)) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	markDispatched(key, title, cwd, session, d.Agent, from, cardFrom{}, progress)
+	markDispatched(key, title, cwd, session, d.Agent, from)
 	return fmt.Sprintf("✓ %s is working on %s in session %s · %s (%s)", d.Agent, key, name, tilde(cwd), branch), nil
 }
 
@@ -611,18 +611,18 @@ func dispatchNoRepoTask(d TaskDispatch, task, title, skill string, progress func
 	if err := resetEvidence(key); err != nil {
 		return "", err
 	}
-	prompt := noRepoTaskPrompt(key, title, task, d.Agent, cwd, skill)
+	prompt := noRepoTaskPrompt(key, title, task, cwd, skill)
 	session, name, err := start(d.Agent, key, prompt, cwd, sessionLabel(key, title), progress)
 	if err != nil {
 		return "", err
 	}
-	markDispatched(key, title, cwd, session, d.Agent, "", cardFrom{}, progress)
+	markDispatched(key, title, cwd, session, d.Agent, "")
 	return fmt.Sprintf("✓ %s is working on %s in session %s · %s (no repo)", d.Agent, key, name, tilde(cwd)), nil
 }
 
 // noRepoTaskPrompt is what the agent on a task with no repo starts with: most are questions, so
 // the report is where the work lands, and there is no branch to commit on.
-func noRepoTaskPrompt(key, title, task, agent, cwd, skill string) string {
+func noRepoTaskPrompt(key, title, task, cwd, skill string) string {
 	lines := []string{
 		fmt.Sprintf("# %s: %q", key, title),
 		"",
@@ -642,7 +642,7 @@ func noRepoTaskPrompt(key, title, task, agent, cwd, skill string) string {
 		"2. **Do the task**, and only it: find the answer from the sources that hold it (files on this machine, the tools you have, the web), and say where a fact came from. Change nothing outside the working directory unless the task asks for it.",
 		"3. **Report**: write the report below, then finish with the same summary in your final message.",
 	)
-	lines = append(lines, askSection(agent)...)
+	lines = append(lines, askSection...)
 	dir := evidenceDir(key)
 	return strings.Join(append(lines,
 		"",
@@ -687,7 +687,7 @@ func taskPrompt(key, title, task, agent, cwd, branch string, worktree bool, skil
 		"7. **Report**: write the report below (for a change, with the oracle's result before and after), then finish with the same summary in your final message.",
 	)
 	lines = append(lines, oracleSection()...)
-	lines = append(lines, askSection(agent)...)
+	lines = append(lines, askSection...)
 	lines = append(lines, reportSection(key, true)...)
 	return strings.Join(lines, "\n")
 }
@@ -767,7 +767,7 @@ func ticketPrompt(d Dispatch, cwd, branch, ticket, skill string) string {
 		"7. **Report**: write the report below, with each oracle's result before and after the change, then finish with the same summary in your final message.",
 	)
 	lines = append(lines, oracleSection()...)
-	lines = append(lines, askSection(d.Agent)...)
+	lines = append(lines, askSection...)
 	lines = append(lines, reportSection(issue.Key, true)...)
 	return strings.Join(lines, "\n")
 }
@@ -908,7 +908,7 @@ func dispatchReview(ctx context.Context, jira *Jira, d PrDispatch, progress func
 		return "", err
 	}
 	// A review changes no code, so it has no work to diff from a start.
-	markDispatched(pr.Key, v.Title, cwd, session, d.Agent, "", cardFrom{PrURL: cmp.Or(v.URL, pr.URL)}, progress)
+	markDispatched(pr.Key, v.Title, cwd, session, d.Agent, "")
 	return fmt.Sprintf("✓ %s is reviewing %s in session %s · %s", d.Agent, pr.Key, name, tilde(cwd)), nil
 }
 
@@ -952,7 +952,7 @@ func dispatchFix(ctx context.Context, jira *Jira, d PrDispatch, progress func(st
 	if err != nil {
 		return "", err
 	}
-	markDispatched(key, title, cwd, session, d.Agent, from, cardFrom{PrURL: cmp.Or(v.URL, pr.URL)}, progress)
+	markDispatched(key, title, cwd, session, d.Agent, from)
 	return fmt.Sprintf("✓ %s is fixing %s in session %s · %s (%s)", d.Agent, pr.Key, name, tilde(cwd), v.HeadRefName), nil
 }
 
@@ -1004,7 +1004,7 @@ func fixPrompt(d PrDispatch, v PrView, discussion, ticketKey, ticket, cwd string
 		"",
 		"Leave pushing and answering the reviewers to me: do not push, reply to or resolve comments, or change the PR or the Jira ticket.",
 	)
-	lines = append(lines, askSection(d.Agent)...)
+	lines = append(lines, askSection...)
 	lines = append(lines, reportSection(fixKey(pr.Key), true)...)
 	return strings.Join(lines, "\n")
 }
@@ -1039,32 +1039,18 @@ func agentArgs(agent string) []string {
 	case "Claude (yolo)":
 		cmd = append(cmd, "--dangerously-skip-permissions")
 	}
-	// The Inbox and foreman oracle without a permission prompt: a prompt would park the question,
-	// or a result, on me.
-	cmd = append(cmd, "--allowedTools", "mcp__plannotator__plannotator_inbox", "Bash(foreman oracle:*)")
+	// foreman oracle without a permission prompt: a prompt would park a result on me.
+	cmd = append(cmd, "--allowedTools", "Bash(foreman oracle:*)")
 	// The report and evidence go outside the working directory.
 	return append(cmd, "--add-dir", evidenceRoot)
 }
 
-// askSection tells an implementing agent how to ask me: a Claude agent in Plannotator's Inbox,
-// whose answer starts its next turn; pi, which has no Inbox tool, in its report.
-func askSection(agent string) []string {
-	if agent == agentPi {
-		return []string{
-			"",
-			"## Asking",
-			"",
-			"When you need an answer from me to go on, put the question in your report, with the choices you see and the one you would take, and stop to ask me. My answer comes as a message.",
-		}
-	}
-	return []string{
-		"",
-		"## Asking",
-		"",
-		"When you need an answer from me, ask with your `plannotator_inbox` tool (`send_message`): the question in a `:::question` block, each choice you see on a `- [ ] <choice>` line, and the one you would take on a `Recommended: <choice>` line.",
-		"When you can't go on without the answer, add a `Stopped: <why>` line and end your turn: my answer starts your next one.",
-		"When a wrong guess would be cheap to undo, add a `Holds up: <what waits on the answer>` line instead and go on with your recommendation: my answer reaches you once you are idle.",
-	}
+// askSection tells an implementing agent how to ask me: in its report, which it stops on.
+var askSection = []string{
+	"",
+	"## Asking",
+	"",
+	"When you need an answer from me to go on, put the question in your report, with the choices you see and the one you would take, and stop to ask me. My answer comes as a message.",
 }
 
 // resumeCommand continues the agent's latest conversation in its working directory. A worktree is
@@ -1135,10 +1121,8 @@ func headCommit(dir string) string {
 	return strings.TrimSpace(out)
 }
 
-// markDispatched records the dispatch and puts it on Plannotator's Board. from is the commit the
-// agent starts from, "" for none; card what its card is made from. A Board that fails is a line in
-// progress, and the dispatch goes on.
-func markDispatched(key, title, cwd, session, agent, from string, card cardFrom, progress func(string)) {
+// markDispatched records the dispatch. from is the commit the agent starts from, "" for none.
+func markDispatched(key, title, cwd, session, agent, from string) {
 	id := newDispatchID()
 	_, err := updateState(func(s *State) {
 		s.Dispatched[key] = Dispatched{Dir: cwd, Session: session, Agent: agent, Title: title, StartedFrom: from, ID: id}
@@ -1150,9 +1134,6 @@ func markDispatched(key, title, cwd, session, agent, from string, card cardFrom,
 	}
 	_ = writeEvents(logEntry{Key: key, Dispatch: id, By: role(), Kind: kindDispatched,
 		Title: title, Agent: agent, Dir: cwd, Repo: mainCheckout(cwd), StartedFrom: from})
-	if line := dispatchCard(key, id, title, cwd, card); line != "" {
-		progress(line)
-	}
 }
 
 // evidenceDir is where the agent on a ticket or PR writes its report and evidence, e.g. …/evidence/fld-1671.

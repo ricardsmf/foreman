@@ -742,7 +742,7 @@ func TestCleanupRemembersTheTicketsBranch(t *testing.T) {
 	if got := loadState().Branches; !maps.Equal(got, map[string]string{"FLD-1": "rf/fld-1-page"}) {
 		t.Errorf("branches = %v, want FLD-1 on rf/fld-1-page", got)
 	}
-	markDispatched("FLD-1", "Page", ticket, "", agentPi, "", cardFrom{}, func(string) {})
+	markDispatched("FLD-1", "Page", ticket, "", agentPi, "")
 	if got := loadState().Branches; len(got) != 0 {
 		t.Errorf("after the next dispatch: branches = %v", got)
 	}
@@ -770,7 +770,7 @@ func TestDiffFromReusedBranch(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := headCommit(cwd)
-	markDispatched("FLD-5", "Thing", cwd, "s", agentPi, start, cardFrom{}, func(string) {})
+	markDispatched("FLD-5", "Thing", cwd, "s", agentPi, start)
 	writeFile(t, filepath.Join(cwd, "mine.txt"), "this agent's\n")
 	git(t, cwd, "add", ".")
 	git(t, cwd, "commit", "-q", "-m", "my work")
@@ -792,7 +792,7 @@ func TestDiffFromReusedBranch(t *testing.T) {
 	}
 
 	// Dispatching again, as a review would, records no start and drops the old one.
-	markDispatched("FLD-5", "Thing", cwd, "s", agentPi, "", cardFrom{}, func(string) {})
+	markDispatched("FLD-5", "Thing", cwd, "s", agentPi, "")
 	if got := loadState().Dispatched["FLD-5"].StartedFrom; got != "" {
 		t.Errorf("a dispatch without a start kept %q", got)
 	}
@@ -1328,6 +1328,13 @@ func TestLoadConfig(t *testing.T) {
 	}
 	if err := loadConfig(); err == nil {
 		t.Error("an unknown key should be an error")
+	}
+	// The key of the Board sync that is gone still loads, and does nothing.
+	if err := os.WriteFile(configFile, []byte(`{"plannotatorBoard": {"dir": "~/work/x"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := loadConfig(); err != nil {
+		t.Errorf("a config with plannotatorBoard: %v", err)
 	}
 }
 
@@ -2107,29 +2114,6 @@ func TestWaitIdle(t *testing.T) {
 		!strings.Contains(err.Error(), "still working after 1m0s") || slept != time.Minute {
 		t.Errorf("an agent that keeps working: after %s, %v", slept, err)
 	}
-
-	// An agent that asks in the Inbox and goes on shows as working; wait returns on its question.
-	n := 0
-	look := func() (queueItem, error) {
-		n++
-		it := queueItem{Key: "FLD-1", Agent: "working", Group: working}
-		if n == 3 {
-			it.Inbox, it.Group = []inboxAsk{{Prompt: "Which repo?"}}, needsYou
-		}
-		return it, nil
-	}
-	var slept time.Duration
-	if it, err := waitIdle(look, time.Minute, 10*time.Second, 2*time.Second, func(d time.Duration) { slept += d }); err != nil || len(it.Inbox) != 1 || slept != 4*time.Second {
-		t.Errorf("an agent that asks: %+v after %s, %v", it, slept, err)
-	}
-	// One that ended its turn on the question returns at once, settle or not, marked reviewed or not.
-	slept = 0
-	look = func() (queueItem, error) {
-		return queueItem{Key: "FLD-1", Agent: "done", Group: idle, Inbox: []inboxAsk{{Prompt: "Which repo?"}}}, nil
-	}
-	if _, err := waitIdle(look, time.Minute, 10*time.Second, 2*time.Second, func(d time.Duration) { slept += d }); err != nil || slept != 0 {
-		t.Errorf("an agent that stopped to ask: after %s, %v", slept, err)
-	}
 }
 
 // wait says why the agent stopped, after the line it always printed, with an exit code for each.
@@ -2177,26 +2161,6 @@ func TestWaitSaysWhy(t *testing.T) {
 		out, code = stopped(queueItem{Key: "FLD-2", Agent: "error"}, func(queueItem) (string, error) { return "", errors.New("no block") })
 		if code != waitBlocked || out != "FLD-2 error\nblocked: its pane can't be read: no block\n" {
 			t.Errorf("unreadable pane, exit %d:\n%s", code, out)
-		}
-	})
-
-	t.Run("asked", func(t *testing.T) {
-		ask := inboxAsk{Prompt: "Which repo?\nreports-app or api?", Open: 2, URL: "http://127.0.0.1:1/#thread=msg_1"}
-		it := queueItem{Key: "FLD-3", Agent: "done", Group: needsYou, Inbox: []inboxAsk{ask}}
-		out, code := stopped(it, noPane)
-		if code != waitAsked || out != "FLD-3 asked\nasked: Which repo?\n  reports-app or api?\n"+
-			"it waits on me in Plannotator's Inbox, with 1 more question: http://127.0.0.1:1/#thread=msg_1\n" {
-			t.Errorf("exit %d:\n%s", code, out)
-		}
-		// A prompt in its pane comes first.
-		it.Agent = "error"
-		if _, code := stopped(it, func(queueItem) (string, error) { return "", errors.New("no block") }); code != waitBlocked {
-			t.Errorf("failed with a question open: exit %d", code)
-		}
-		// One that went on working, its question marked reviewed, isn't stopped on it.
-		it.Agent, it.Group = "working", working
-		if _, code := stopped(it, noPane); code != waitDone {
-			t.Errorf("working with a question reviewed: exit %d", code)
 		}
 	})
 }
@@ -2505,26 +2469,22 @@ func TestOrchestratorLimits(t *testing.T) {
 	}
 }
 
-// A Claude agent asks in Plannotator's Inbox, without a permission prompt; pi, which has no Inbox
-// tool, in its report.
+// Every agent, Claude or pi, asks in its report and stops; Claude runs foreman oracle without a
+// permission prompt.
 func TestAgentsAsk(t *testing.T) {
 	tempState(t)
-	p := taskPrompt("task:app-1", "t", "do it", agentClaude, "/w", "b", true, "")
-	for _, want := range []string{"## Asking", "`plannotator_inbox`", "`:::question`", "`Recommended: <choice>`", "`Stopped: <why>`", "`Holds up: "} {
-		if !strings.Contains(p, want) {
-			t.Errorf("the task prompt lacks %q:\n%s", want, p)
+	for _, agent := range []string{agentClaude, agentPi} {
+		p := taskPrompt("task:app-1", "t", "do it", agent, "/w", "b", true, "")
+		if !strings.Contains(p, "## Asking") || !strings.Contains(p, "put the question in your report") {
+			t.Errorf("%s's prompt doesn't ask in its report:\n%s", agent, p)
 		}
-	}
-	p = taskPrompt("task:app-1", "t", "do it", agentPi, "/w", "b", true, "")
-	if !strings.Contains(p, "## Asking") || !strings.Contains(p, "put the question in your report") || strings.Contains(p, "plannotator_inbox") {
-		t.Errorf("pi's prompt doesn't ask in its report:\n%s", p)
 	}
 	cmd := agentArgs(agentClaude)
 	at, add := slices.Index(cmd, "--allowedTools"), slices.Index(cmd, "--add-dir")
-	if at < 0 || cmd[at+1] != "mcp__plannotator__plannotator_inbox" || cmd[at+2] != "Bash(foreman oracle:*)" || add != at+3 {
+	if at < 0 || cmd[at+1] != "Bash(foreman oracle:*)" || add != at+2 {
 		t.Errorf("claude's args = %q", cmd)
 	}
-	if strings.Contains(orchestratorGuide, "§") || strings.Contains(orchestratorGuide, "foreman answer") || !strings.Contains(orchestratorGuide, "Plannotator's Inbox") {
+	if strings.Contains(orchestratorGuide, "§") || strings.Contains(orchestratorGuide, "foreman answer") {
 		t.Errorf("guide:\n%s", orchestratorGuide)
 	}
 }
@@ -2900,17 +2860,15 @@ func TestQueueFoldKeys(t *testing.T) {
 func TestItemRecords(t *testing.T) {
 	got := itemRecords([]queueItem{
 		{Key: "FLD-1", Title: "One", Group: needsYou, Agent: "blocked"},
-		{Key: "task:repo-2", Group: needsYou, Agent: "done", Inbox: []inboxAsk{{Prompt: "Which\none?"}}},
 		{Key: "repo#9", Group: toReview, Kind: prItem, Pr: &Pr{Status: "approved", Category: "Done"}},
 		{Key: "FLD-4", Group: toReview, Agent: "idle"},
 		{Key: "FLD-5", Group: working, Agent: "working"},
 	})
 	b64 := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
 	want := map[string]string{
-		"FLD-1":       "\x1b]7501;state=blocked:id=FLD-1:app=foreman:kind=permission:title=" + b64("FLD-1: One") + ":msg=" + b64("waits on a prompt") + "\x1b\\",
-		"task-repo-2": "\x1b]7501;state=blocked:id=task-repo-2:app=foreman:kind=question:title=" + b64("task:repo-2") + ":msg=" + b64("asks in the Inbox: Which one?") + "\x1b\\",
-		"pr-repo-9":   "\x1b]7501;state=done:id=pr-repo-9:app=foreman:title=" + b64("repo#9") + ":msg=" + b64("PR approved") + "\x1b\\",
-		"FLD-4":       "\x1b]7501;state=done:id=FLD-4:app=foreman:title=" + b64("FLD-4") + ":msg=" + b64("report ready") + "\x1b\\",
+		"FLD-1":     "\x1b]7501;state=blocked:id=FLD-1:app=foreman:kind=permission:title=" + b64("FLD-1: One") + ":msg=" + b64("waits on a prompt") + "\x1b\\",
+		"pr-repo-9": "\x1b]7501;state=done:id=pr-repo-9:app=foreman:title=" + b64("repo#9") + ":msg=" + b64("PR approved") + "\x1b\\",
+		"FLD-4":     "\x1b]7501;state=done:id=FLD-4:app=foreman:title=" + b64("FLD-4") + ":msg=" + b64("report ready") + "\x1b\\",
 	}
 	if !maps.Equal(got, want) {
 		t.Errorf("itemRecords:\n%q\nwant\n%q", got, want)
@@ -3018,14 +2976,8 @@ func TestMain(m *testing.M) {
 			panic(err)
 		}
 		stateFile = filepath.Join(dir, "state.json")
-		// Nor asks a Plannotator Inbox that runs on this Mac for its threads.
-		inboxRegistry = filepath.Join(dir, "inbox.json")
 		// Nor shows a notification on this Mac, unless it puts its own in notify's place.
 		notify = func(string, string, string) error { return nil }
-		// Nor puts cards on its Board: the Inbox knows no project, unless a test fakes the Board.
-		plannotator = func(_ context.Context, args ...string) ([]byte, error) {
-			return nil, errors.New("plannotator card: card_no_project: not a project")
-		}
 		code := m.Run()
 		_ = os.RemoveAll(dir)
 		os.Exit(code)

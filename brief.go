@@ -374,15 +374,7 @@ func (q *queueModel) itemBrief(it queueItem, width, h int) []string {
 	out = append(out, "")
 	detail := q.details[detailKey(it)]
 	d := q.doc(it)
-	ask, inbox := it.asksInbox()
 	switch {
-	case inbox:
-		out = append(out, fg(cRed, "Asks in the Inbox")+fg(cOverlay, ": "+inboxNote(it)), "")
-		out = append(out, wrap(ask.Prompt, width)...)
-		if d.head != "" {
-			out = append(append(out, ""), wrapN(inline(d.head), width, 3)...)
-			out = append(out, outlineLines(d, "Also in the report", width)...)
-		}
 	case it.Kind == prItem:
 		_, what := itemLabel(it)
 		out = append(out, fg(cOverlay, "Waits on  ")+what)

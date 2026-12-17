@@ -179,7 +179,6 @@ func TestScreensLook(t *testing.T) {
 	a := testApp(t, false)
 	matchScreen(t, "app", a.content())
 
-	askInbox(t, "/w/3", "Which store: Redis or Postgres?")
 	dispatched(t, "FLD-2", "/w/2")
 	if err := os.WriteFile(filepath.Join(evidenceDir("FLD-2"), "report.md"), []byte(sampleReport), 0o644); err != nil {
 		t.Fatal(err)
@@ -188,7 +187,7 @@ func TestScreensLook(t *testing.T) {
 		s.Dispatched["FLD-3"] = Dispatched{Dir: "/w/3", Title: "[Reports App] Three", Session: "s3"}
 	})
 	q := &queueModel{details: map[string][]string{}, width: 100, height: 40, state: loadState(), statusColor: cOverlay,
-		sessions: []rexSession{{ID: "s1", Label: "fld-1", State: "working"}, {ID: "s3", Label: "fld-3", State: "working", Msg: "Running the tests"}}}
+		sessions: []rexSession{{ID: "s1", Label: "fld-1", State: "working"}, {ID: "s3", Label: "fld-3", State: "blocked", Kind: "question", Msg: "Which store: Redis or Postgres?"}}}
 	q.rebuild()
 	matchScreen(t, "queue", q.content())
 	q.input(tea.KeyPressMsg{Code: tea.KeyDown})

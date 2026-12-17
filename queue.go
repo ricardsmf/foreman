@@ -83,8 +83,6 @@ type queueItem struct {
 	Unwoken bool
 	// Orchestrator marks the orchestrator's session.
 	Orchestrator bool
-	// Inbox are the questions it has open in Plannotator's Inbox, the longest wait first.
-	Inbox []inboxAsk
 	// Oracles are the checks the agent recorded with foreman oracle, as each stands.
 	Oracles []Oracle
 	// Sig is what the item showed; marking it reviewed holds until this changes.
@@ -182,22 +180,12 @@ func mainCheckout(dir string) string {
 // pending is whether the item waits on me: it asks something or has a report to read.
 func (it queueItem) pending() bool { return it.Group == needsYou || it.Group == toReview }
 
-// urgent is whether the item is blocked on me rather than done: an agent that asks, failed, or
-// put a question to me in Plannotator's Inbox that I haven't answered.
+// urgent is whether the item is blocked on me rather than done: an agent that asks or failed.
 func (it queueItem) urgent() bool {
 	if it.Kind == prItem {
 		return it.Group == needsYou
 	}
-	return it.Agent == "blocked" || it.Agent == "error" || len(it.Inbox) > 0
-}
-
-// asksInbox is the question the row shows from the Inbox, while it waits on me: the agent's own
-// prompt and its failure come before it.
-func (it queueItem) asksInbox() (inboxAsk, bool) {
-	if len(it.Inbox) == 0 || it.Group != needsYou || it.Agent == "blocked" || it.Agent == "error" {
-		return inboxAsk{}, false
-	}
-	return it.Inbox[0], true
+	return it.Agent == "blocked" || it.Agent == "error"
 }
 
 // queuedPr is whether the PR waits on me: mine and blocked, or mine and approved (the board files
@@ -447,10 +435,6 @@ func queueItems(s State, sessions []rexSession, prs []Pr) []queueItem {
 		it.Shots += len(captures)
 		// Not the state itself: closing a finished agent's session shouldn't bring its report back.
 		it.Sig = fmt.Sprintf("%t %d", it.urgent(), it.When.Unix())
-		it.Inbox = inboxAsks(d.Dir)
-		for _, a := range it.Inbox {
-			it.Sig += fmt.Sprintf(" i%s %d", a.Thread, a.Since.Unix())
-		}
 		it.Oracles = readOracles(key)
 		reviewed := s.Dismissed[key] == it.Sig
 		if !it.review() {
@@ -704,10 +688,8 @@ func (q *queueModel) say(text string, c color.Color) {
 }
 
 // pollQueue reads the state file and the sessions: from Rex's events while they arrive, which
-// costs no call, else by listing them, and asks Plannotator's Inbox what waits there. It logs the
-// reports written since the last poll.
+// costs no call, else by listing them. It logs the reports written since the last poll.
 func pollQueue() tea.Msg {
-	setInbox(readInbox())
 	sessions, err := agentSessions()
 	return queueStateMsg{noteReports(loadState()), sessions, err == nil, watchRuns()}
 }
@@ -859,7 +841,7 @@ func itemDetail(it queueItem) []string {
 		}
 		return append(prWaitLines(it), strings.Split(prMarkdown(*it.Pr, v), "\n")...)
 	}
-	out := inboxLines(it)
+	var out []string
 	if it.Report != "" {
 		b, err := os.ReadFile(it.Report)
 		if err != nil {
@@ -945,11 +927,8 @@ func (q *queueModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			break
 		}
 		q.prs = msg.prs
-		var linked, ended tea.Cmd
-		var link func()
-		if q.state, link = notePrs(q.state, q.prs); link != nil {
-			linked = func() tea.Msg { link(); return nil }
-		}
+		var ended tea.Cmd
+		q.state = notePrs(q.state, q.prs)
 		if gone := goneOwnPrs(q.state, q.prs); len(gone) > 0 {
 			// GitHub says how each ended; the next poll reads what that logged.
 			ended = func() tea.Msg {
@@ -964,7 +943,7 @@ func (q *queueModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			})
 		}
-		return q, tea.Batch(q.rebuild(), linked, ended)
+		return q, tea.Batch(q.rebuild(), ended)
 	case queueTicketsMsg:
 		q.issues = msg.issues
 		if q.tab == todayTab {
@@ -1142,13 +1121,6 @@ func (q *queueModel) input(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		q.say(said, cOverlay)
 		return q.browse(it.Ports[n].url())
-	case "i":
-		if len(it.Inbox) == 0 {
-			q.say(it.Key+" asks nothing in the Plannotator Inbox", cOverlay)
-			return nil
-		}
-		q.say("Opened the Inbox thread "+it.Key+" asks in", cOverlay)
-		return q.browse(it.Inbox[0].URL)
 	case "o", "O":
 		url := ""
 		switch {

@@ -25,7 +25,7 @@ var orchestratorGuide = strings.ReplaceAll(`# Foreman orchestrator
 
 I talk to you to get work done across my repos. A change to a repo's code goes to an agent through §foreman dispatch§, which gives it a worktree, a report and a row in my queue. Here you brief the agents, bring their finished work together, and answer what I ask about code, reports and tickets.
 
-My queue, in the foreman pane, shows me every agent, its report, and what it waits on, and I answer agents there or in Plannotator's Inbox. Tell me what it can't show: what several reports add up to, where they overlap, what to do next.
+My queue, in the foreman pane, shows me every agent, its report, and what it waits on, and I answer agents there. Tell me what it can't show: what several reports add up to, where they overlap, what to do next.
 
 §foreman --help§ lists every command with its options: read it before your first foreman command in a conversation. Run each foreman command on its own, unpiped and unchained: that form runs without my approval. Your Rex session is named §`+orchestratorName+`§; keep that name.
 
@@ -44,7 +44,6 @@ The agent starts from your text alone, plus the ticket or PR when there is one. 
 
 - **Done**: summarise §foreman report KEY§, outcome first, then what's left open. For several, add where they touch the same files or depend on each other's choices.
 - **Blocked**: the agent waits on a prompt in its pane, and I answer on its row in the queue. Tell me in a line which agent and what it wants, with what the command would change when its text doesn't say, then wait on it again.
-- **Asked**: the agent asks me in Plannotator's Inbox, and waits on me there; my answer there reaches it. Tell me in a line which agent and what it asks, with the link to its thread that §foreman wait§ printed (or the §url§ under §inbox§ in its entry in §foreman agents --json§), then wait on it again.
 - **Oracles**: the §oracles§ in its entry in §foreman agents --json§ are the checks the agent recorded, each with its last §result§. When the agent is done, tell me how many are green, and name each that is §red§ and each that is green with neither §wasRed§ nor §staysGreen§: it was never seen failing, so it may check nothing.
 - What I tell you to pass on to an agent that didn't ask goes with §foreman reply KEY§. Write it to stand alone: my words, with what "yes" or "the second option" refers to spelled out.
 - A reply to something you read on an agent's pane passes the token §foreman screen§ or §foreman wait§ printed under it: §foreman reply --seen TOKEN KEY "…"§. foreman refuses it when the pane has changed since; then read the pane again and check with me whether the answer still fits.

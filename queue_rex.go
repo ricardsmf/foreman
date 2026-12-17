@@ -73,8 +73,6 @@ func itemRecords(items []queueItem) map[string]string {
 			state, kind, msg = "blocked", cmp.Or(it.Waits, "permission"), cmp.Or(it.Doing, waitsFor(it.Waits))
 		case it.Agent == "error":
 			state, msg = "error", "failed"
-		case len(it.Inbox) > 0 && it.Group == needsYou:
-			state, kind, msg = "blocked", "question", "asks in the Inbox: "+it.Inbox[0].Prompt
 		}
 		id = oneLine(recordIDRe.ReplaceAllString(id, "-"), 32)
 		report := "\x1b]7501;state=" + state + ":id=" + id + ":app=foreman"

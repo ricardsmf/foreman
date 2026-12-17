@@ -101,8 +101,7 @@ func defaultPicked(c cleanupCandidate) bool { return !c.Dirty && !agentActive(c.
 const cleanupWorkers = 8
 
 // discard forgets the dispatches and removes their reports and evidence, logging each as cleaned
-// up by by, for the reason reasons gives by its key. A task's card ships, when its PR hasn't
-// ended it already: a ticket's and a PR's follow their ticket and PR instead.
+// up by by, for the reason reasons gives by its key.
 func discard(reasons map[string]string, by string) {
 	if len(reasons) == 0 {
 		return
@@ -124,11 +123,6 @@ func discard(reasons map[string]string, by string) {
 		}
 	}
 	_ = writeEvents(events...)
-	for _, k := range keys {
-		if isTask(k) {
-			endCard(was[k], "cleaned up")
-		}
-	}
 }
 
 // forget drops keys from the state with their dismissals.
