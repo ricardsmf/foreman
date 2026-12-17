@@ -144,7 +144,8 @@ reading pane's place. Type to filter, `↑↓` pick, `enter` set, `esc` back.
   (`Claude (yolo)`). Auto mode is the one for an agent left alone that needs no prompts.
 - Claude's prompt names the repo's skills it can invoke (those without
   `disable-model-invocation`) and tells it to use them for the steps they cover, minus any part
-  that pushes or posts. A review gets the same.
+  that pushes or posts. A review gets the same; a [fix that publishes](#fixing-a-pr) keeps a
+  skill's push and thread replies, and leaves out only opening a PR and posting to Jira or Slack.
 - The worktree is `<repo>-<key>`. The most recently committed `origin/` branch containing the
   ticket key is checked out; a local branch of the same name is used as is, unpushed commits and
   all. With none on origin, the most recently committed local branch containing the key that was
@@ -390,8 +391,18 @@ context names.
 - The agent gets the PR description and file list, its reviews with a comment, its unresolved
   review threads (inline comments with their replies; resolved ones are counted, not shown), its
   conversation, the Jira ticket named in the title or branch, and your context. It is told to
-  commit on the branch and to leave pushing, replying to and resolving comments, and the PR and
-  ticket, to you; its report says what it did about each comment.
+  commit on the branch on top of the PR's commits; its report says what it did about each comment.
+- On a PR of yours whose head branch is its own, the fix finishes the job: once the build, tests and
+  linters that cover the change are green, the agent pushes the branch (a plain `git push`, never
+  with force), replies on each review thread it addressed with what changed or why it left the
+  code as it is, resolves the threads it fixed, and updates the PR description where the change
+  makes it wrong. With a check still red it commits, doesn't push, reply or resolve, and says in
+  its report which and why. It still asks first, in its report, before it changes the Jira ticket,
+  posts to Slack or touches production data.
+- On someone else's PR, or one whose head branch is shared (`main`, `master`, `develop`,
+  `release/*`, `hotfix/*` and the like), it leaves pushing, replying to and resolving comments,
+  and the PR and ticket, to you. A review of a PR stays read-only, and a ticket's or a task's agent
+  still doesn't push or open its PR.
 - In the queue, `enter` on one of your PRs goes to its fix agent when there is one, before the
   ticket's.
 
@@ -410,8 +421,10 @@ context names.
   commit (a PR this one was stacked on, squash-merged); then to build, run the tests and linters
   that cover the files that conflicted, commit the merge, and say in its report what conflicted
   and how each was resolved.
-- The agent doesn't push, so the PR conflicts until you do. Its row comes back under **review**
-  once it has written that report, the merge commit not yet in the PR.
+- On a branch of its own, as a [fix](#fixing-a-pr) decides, the agent pushes the merge (plainly)
+  once those checks are green, and the PR stops conflicting. With one red, or on a shared branch,
+  it doesn't push, so the PR conflicts until you do; its row comes back under **review** once it
+  has written that report, the merge commit not yet in the PR.
 
 ### A PR with review threads
 
@@ -424,7 +437,11 @@ them.
 - The PR's reviews, unresolved threads and conversation, as a fix's prompt has them, are written
   to `threads.md` beside the agent's report, and the agent is told to read it, address each
   unresolved thread and each review comment that asks for a change, commit, and say in its report
-  what it did about each. It doesn't push, reply or resolve.
+  what it did about each.
+- On a branch of its own it then publishes as a [fix](#fixing-a-pr) does once its checks are
+  green: pushes plainly, replies on the threads it addressed, resolves those it fixed, and
+  corrects the PR description. On a shared branch, or with a check red, it doesn't push, reply or
+  resolve.
 - With no agent on the branch, the board's dispatch form opens on the PR with `fix it` on, and
   `enter` dispatches the fix, which works from the threads.
 

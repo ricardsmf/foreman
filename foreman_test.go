@@ -2425,7 +2425,7 @@ func TestFixPrompt(t *testing.T) {
 	v.Author.Login = "li"
 	d := PrDispatch{Pr: pr, Agent: agentClaude, Fix: true}
 	md := discussionMarkdown(testDiscussion(t))
-	p := fixPrompt(d, v, md, "FLD-1786", "the ticket", "/w/reports-app-fld-1786", true)
+	p := fixPrompt(d, v, md, "FLD-1786", "the ticket", "/w/reports-app-fld-1786", "rf", true)
 	for _, want := range []string{
 		`# Fix bloqit/reports-app#1260: "Van filter"`,
 		"Working directory: /w/reports-app-fld-1786",
@@ -2448,11 +2448,73 @@ func TestFixPrompt(t *testing.T) {
 	}
 
 	d.Context = "Only the naming nits"
-	p = fixPrompt(d, v, md, "", "", "/w/reports-app-fix-1260", false)
+	p = fixPrompt(d, v, md, "", "", "/w/reports-app-fix-1260", "rf", false)
 	for _, want := range []string{"## What to fix\n\nOnly the naming nits", "a git worktree created for this fix", "Do what the What to fix section asks"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("the prompt lacks %q:\n%s", want, p)
 		}
+	}
+}
+
+// A fix on a PR of mine, on its own branch, publishes once it is green: it pushes without force,
+// answers and resolves the threads and corrects the description. On a shared branch, or with my
+// login unknown, it commits and leaves that to me; Jira, Slack and production data always wait.
+func TestFixPromptPublishesOnMyBranch(t *testing.T) {
+	tempState(t)
+	d := PrDispatch{Pr: Pr{Key: "reports-app#1260", Repo: "bloqit/reports-app", Number: 1260}, Agent: agentClaude, Fix: true}
+	v := PrView{Title: "Van filter", HeadRefName: "rf/FLD-1786-van-filter", BaseRefName: "develop"}
+	v.Author.Login = "RF"
+	md := discussionMarkdown(testDiscussion(t))
+	p := fixPrompt(d, v, md, "", "", "/w/reports-app-fix-1260", "rf", false)
+	for _, want := range []string{
+		"6. **Publish**, once the build, tests and linters that cover the change are green: push the branch with a plain `git push`, never with force",
+		"reply on each review thread you addressed with what changed, or why you left the code as it is",
+		"resolve the threads you fixed",
+		"update the PR description where your change makes it wrong",
+		"With a check still red, don't push, reply or resolve: say in the report which one and why.",
+		"7. **Report**",
+		"Ask me first, in your report, before you change the Jira ticket, post to Slack, or touch production data.",
+	} {
+		if !strings.Contains(p, want) {
+			t.Errorf("the prompt lacks %q:\n%s", want, p)
+		}
+	}
+	if strings.Contains(p, "do not push") || strings.Contains(p, "--force") {
+		t.Errorf("my fix is told not to publish, or to force:\n%s", p)
+	}
+	// A repo skill's push isn't left out, so a skill that publishes may do the publish step.
+	repo := skillRepo(t, "ship")
+	p = fixPrompt(d, v, md, "", "", repo, "rf", false)
+	if !strings.Contains(p, "Pushing this branch and answering this PR's threads go as the workflow says.") || strings.Contains(p, "any part of a skill that pushes") {
+		t.Errorf("the skills section forbids the publish step:\n%s", p)
+	}
+	for _, tc := range []struct{ name, head, me string }{
+		{"on develop", "develop", "rf"},
+		{"on a release branch", "release/2.4", "rf"},
+		{"on a hotfix branch", "hotfix-login", "rf"},
+		{"with my login unknown", "rf/FLD-1786-van-filter", ""},
+		{"on someone else's PR", "rf/FLD-1786-van-filter", "li"},
+	} {
+		v.HeadRefName = tc.head
+		p := fixPrompt(d, v, md, "", "", "/w/x", tc.me, false)
+		if !strings.Contains(p, "do not push, reply to or resolve comments") || strings.Contains(p, "**Publish**") {
+			t.Errorf("%s: the fix publishes:\n%s", tc.name, p)
+		}
+	}
+}
+
+func TestPublishesFix(t *testing.T) {
+	for branch, want := range map[string]bool{
+		"rf/FLD-1-thing": true, "li/fix-dev-docs": true, "releases-notes": true,
+		"main": false, "master": false, "develop": false, "Develop": false, "": false,
+		"release/1.2": false, "release-1.2": false, "hotfix/oops": false, "hotfix": false,
+	} {
+		if got := publishesFix(true, branch); got != want {
+			t.Errorf("my PR on %q publishes: %t, want %t", branch, got, want)
+		}
+	}
+	if publishesFix(false, "rf/FLD-1-thing") {
+		t.Error("someone else's PR publishes")
 	}
 }
 

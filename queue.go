@@ -1213,12 +1213,43 @@ func (q *queueModel) prAgent(p Pr) (queueItem, bool) {
 }
 
 // conflictAsk is what the agent on a conflicting PR's branch is told: merge the PR's base in. A
-// merge and not a rebase, which I would have to push with force. One line, as a pane takes it.
+// merge and not a rebase, which would need a push with force. On a PR that publishesFix, the agent
+// pushes the merge once it is green; else it leaves that to me. One line, as a pane takes it.
 func conflictAsk(p Pr) string {
-	return fmt.Sprintf("PR #%[1]d, on this branch, conflicts with its base, `%[2]s`. Fetch origin and merge `origin/%[2]s` into the branch: a merge, not a rebase, since I push without force. "+
+	merge := fmt.Sprintf("PR #%[1]d, on this branch, conflicts with its base, `%[2]s`. Fetch origin and merge `origin/%[2]s` into the branch: a merge, not a rebase, since the branch is pushed without force. "+
 		"Resolve each conflict so that what both sides changed still holds; where it is with commits of this branch that `%[2]s` already has under another commit (a PR this one was stacked on, squash-merged), take `%[2]s`'s side. "+
-		"Then build, run the tests and linters that cover the files that conflicted, and commit the merge. Don't push. Say in your report what conflicted and how you resolved each.", p.Number, p.Base)
+		"Then build, run the tests and linters that cover the files that conflicted, and commit the merge. ", p.Number, p.Base)
+	if !publishesFix(p.Mine, p.Branch) {
+		return merge + "Don't push. Say in your report what conflicted and how you resolved each."
+	}
+	return merge + "Once they are green, push the branch with a plain `git push`, never with force; with one still red, don't push, and say in your report which one and why. " +
+		askFirst + " Say in your report what conflicted, how you resolved each, and what you pushed."
 }
+
+// publishesFix is whether an agent fixing a PR finishes the job once the build, tests and linters
+// are green: pushes without force, answers and resolves the review threads it fixed, and corrects
+// the PR description. Only on a PR of mine, on a branch of its own: on someone else's, or on a
+// shared branch, it commits and leaves the rest to me.
+func publishesFix(mine bool, branch string) bool { return mine && !sharedBranch(branch) }
+
+// sharedBranch is whether branch is one a team works on rather than a PR's own: a mainline, or a
+// release's or a hotfix's.
+func sharedBranch(branch string) bool {
+	b := strings.ToLower(branch)
+	switch b {
+	case "", "main", "master", "develop", "development", "dev", "trunk", "staging", "production":
+		return true
+	}
+	for _, line := range []string{"release", "hotfix"} {
+		if b == line || strings.HasPrefix(b, line+"/") || strings.HasPrefix(b, line+"-") {
+			return true
+		}
+	}
+	return false
+}
+
+// askFirst is what an agent that publishes a fix still asks me before doing.
+const askFirst = "Ask me first, in your report, before you post to Jira or Slack or touch production data."
 
 // mergeBase has the agent on a conflicting PR's branch merge the PR's base in: the one fixing the
 // PR, else its ticket's, while its worktree is on that branch. With none there, the board's
@@ -1297,9 +1328,14 @@ func threadsFile(key string) string { return filepath.Join(evidenceDir(key), "th
 // threadsAsk is what the agent on a PR's branch is told when the PR has review threads to answer,
 // which file holds. One line, as a pane takes it.
 func threadsAsk(p Pr, file string) string {
-	return fmt.Sprintf("PR #%d, on this branch, has review threads to answer: they are in %s, with the PR's reviews and conversation. "+
+	address := fmt.Sprintf("PR #%d, on this branch, has review threads to answer: they are in %s, with the PR's reviews and conversation. "+
 		"Address each unresolved thread, and each review comment that asks for a change, keeping to the PR's scope; one you think is wrong or already handled, leave the code as it is and say why. "+
-		"Then build, run the tests and linters that cover what you touched, and commit. Don't push, reply to or resolve comments. Say in your report what you did about each thread.", p.Number, file)
+		"Then build, run the tests and linters that cover what you touched, and commit. ", p.Number, file)
+	if !publishesFix(p.Mine, p.Branch) {
+		return address + "Don't push, reply to or resolve comments. Say in your report what you did about each thread."
+	}
+	return address + "Once they are green, push the branch with a plain `git push`, never with force; reply on each thread you addressed with what changed, or why you left the code as it is; resolve the threads you fixed; and update the PR description where your change makes it wrong (`gh api graphql` has `addPullRequestReviewThreadReply` and `resolveReviewThread`). " +
+		"With one still red, don't push, reply or resolve, and say in your report which one and why. " + askFirst + " Say in your report what you did about each thread, and what you pushed and posted."
 }
 
 // deliverThreads writes the PR's discussion, as a fix's prompt has it, beside the agent's report,

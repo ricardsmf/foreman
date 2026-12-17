@@ -44,13 +44,20 @@ func TestConflictGoesToTheAgentOnTheBranch(t *testing.T) {
 	dispatched(t, "FLD-1", dir)
 	_, _ = updateState(func(s *State) { s.change("FLD-1", func(d *Dispatched) { d.Session, d.Agent = "s1", agentClaude }) })
 	ask := conflictAsk(p)
-	for _, want := range []string{"PR #7, on this branch, conflicts with its base, `develop`", "merge `origin/develop` into the branch", "not a rebase", "Don't push."} {
+	for _, want := range []string{"PR #7, on this branch, conflicts with its base, `develop`", "merge `origin/develop` into the branch", "not a rebase",
+		"Once they are green, push the branch with a plain `git push`, never with force; with one still red, don't push", askFirst} {
 		if !strings.Contains(ask, want) {
 			t.Errorf("the ask lacks %q: %s", want, ask)
 		}
 	}
 	if strings.Contains(ask, "\n") {
 		t.Errorf("the ask has a newline, which a pane takes as enter: %q", ask)
+	}
+	// Someone else's PR, or a shared branch, waits for me to push.
+	for _, other := range []Pr{{Number: 7, Base: "develop", Branch: p.Branch}, {Number: 7, Base: "main", Branch: "develop", Mine: true}} {
+		if ask := conflictAsk(other); !strings.Contains(ask, "Don't push.") || strings.Contains(ask, "git push") {
+			t.Errorf("mine %t on %s: %s", other.Mine, other.Branch, ask)
+		}
 	}
 
 	send := pressM(t, q, rexSession{ID: "s1", Label: "fld-1", State: "idle", Block: "b1"})

@@ -946,7 +946,9 @@ func dispatchFix(ctx context.Context, jira *Jira, d PrDispatch, progress func(st
 		return "", err
 	}
 	from := headCommit(cwd)
-	prompt := fixPrompt(d, v, discussionMarkdown(discussion), ticketKey, ticket, cwd, reused)
+	// Unknown, the PR reads as someone else's, and the agent leaves publishing to me.
+	me, _ := ghLogin()
+	prompt := fixPrompt(d, v, discussionMarkdown(discussion), ticketKey, ticket, cwd, me, reused)
 	session, name, err := start(d.Agent, key, prompt, cwd, sessionLabel(key, title), progress)
 	if err != nil {
 		return "", err
@@ -956,10 +958,13 @@ func dispatchFix(ctx context.Context, jira *Jira, d PrDispatch, progress func(st
 }
 
 // fixPrompt is what the agent fixing a PR starts with. discussion is the PR's reviews and comments
-// as markdown; ticket is the ticket named by ticketKey, empty when it couldn't be read.
-func fixPrompt(d PrDispatch, v PrView, discussion, ticketKey, ticket, cwd string, reused bool) string {
+// as markdown; ticket is the ticket named by ticketKey, empty when it couldn't be read. me is my
+// GitHub login: on a PR of mine, on a branch of its own, the agent publishes the fix once it is
+// green (see publishesFix).
+func fixPrompt(d PrDispatch, v PrView, discussion, ticketKey, ticket, cwd, me string, reused bool) string {
 	pr := d.Pr
 	head, base := v.HeadRefName, v.BaseRefName
+	publish := publishesFix(me != "" && strings.EqualFold(v.Author.Login, me), head)
 	where := "a git worktree created for this fix"
 	if reused {
 		where = "a worktree that already had it checked out, so it may hold work of its own: check `git status`, and `git log` against `origin/" + head + "`, before you start"
@@ -981,7 +986,12 @@ func fixPrompt(d PrDispatch, v PrView, discussion, ticketKey, ticket, cwd string
 	} else if ticketKey != "" {
 		lines = append(lines, "", fmt.Sprintf("The PR mentions %s, but the ticket could not be read.", ticketKey))
 	}
-	lines = append(lines, skillsSection(cwd)...)
+	skills := skillsSection(cwd)
+	if publish && len(skills) > 0 {
+		// The workflow's publish step is what the usual limit leaves out.
+		skills[len(skills)-1] = "The workflow's limits win over a skill's: leave out any part of a skill that opens a PR or posts to Jira or Slack. Pushing this branch and answering this PR's threads go as the workflow says."
+	}
+	lines = append(lines, skills...)
 	scope := "Address each unresolved review thread and each review comment that asks for a change."
 	if d.Context != "" {
 		scope = "Do what the What to fix section asks; the review comments are its context."
@@ -990,19 +1000,31 @@ func fixPrompt(d PrDispatch, v PrView, discussion, ticketKey, ticket, cwd string
 	if ticket != "" {
 		acceptance = ", the ticket's acceptance criteria"
 	}
-	lines = append(lines,
-		"",
-		"## Workflow",
-		"",
-		"1. **Understand.** Read the repo's AGENTS.md / CLAUDE.md, the PR description"+acceptance+", the review comments and the code they point at. If a comment is ambiguous, ask instead of guessing, as below.",
-		"2. **Fix.** "+scope+" Keep to the PR's scope. A comment you think is wrong or already handled: leave the code as it is and say why in the report, so I can answer the reviewer.",
+	understand := "1. **Understand.** Read the repo's AGENTS.md / CLAUDE.md, the PR description" + acceptance + ", the review comments and the code they point at. If a comment is ambiguous, ask instead of guessing, as below."
+	verify := []string{
 		"3. **Verify.** Build, and run the tests and linters that cover what you touched.",
 		"4. **Show it working.** Capture evidence that the fix does what the comments ask, as described below.",
 		"5. **Commit** on this branch, on top of the PR's commits, leaving them as they are.",
-		"6. **Report**: for each comment, what you changed or why you didn't, then how you verified it. Write it as described below and end your final message with it.",
-		"",
-		"Leave pushing and answering the reviewers to me: do not push, reply to or resolve comments, or change the PR or the Jira ticket.",
-	)
+	}
+	lines = append(lines, "", "## Workflow", "", understand)
+	if publish {
+		lines = append(lines, "2. **Fix.** "+scope+" Keep to the PR's scope. A comment you think is wrong or already handled: leave the code as it is and say why, on its thread and in the report.")
+		lines = append(lines, verify...)
+		lines = append(lines,
+			"6. **Publish**, once the build, tests and linters that cover the change are green: push the branch with a plain `git push`, never with force; reply on each review thread you addressed with what changed, or why you left the code as it is; resolve the threads you fixed; and update the PR description where your change makes it wrong. `gh api graphql` has `addPullRequestReviewThreadReply` and `resolveReviewThread`, and `gh pr edit --body-file` sets the description. With a check still red, don't push, reply or resolve: say in the report which one and why.",
+			"7. **Report**: for each comment, what you changed or why you didn't, then how you verified it and what you pushed and posted. Write it as described below and end your final message with it.",
+			"",
+			"Ask me first, in your report, before you change the Jira ticket, post to Slack, or touch production data.",
+		)
+	} else {
+		lines = append(lines, "2. **Fix.** "+scope+" Keep to the PR's scope. A comment you think is wrong or already handled: leave the code as it is and say why in the report, so I can answer the reviewer.")
+		lines = append(lines, verify...)
+		lines = append(lines,
+			"6. **Report**: for each comment, what you changed or why you didn't, then how you verified it. Write it as described below and end your final message with it.",
+			"",
+			"Leave pushing and answering the reviewers to me: do not push, reply to or resolve comments, or change the PR or the Jira ticket.",
+		)
+	}
 	lines = append(lines, askSection...)
 	lines = append(lines, reportSection(fixKey(pr.Key), true)...)
 	return strings.Join(lines, "\n")

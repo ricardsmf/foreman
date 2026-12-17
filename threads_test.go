@@ -54,13 +54,21 @@ func TestThreadsGoToTheAgentOnTheBranch(t *testing.T) {
 	_, _ = updateState(func(s *State) { s.change("FLD-1", func(d *Dispatched) { d.Session, d.Agent = "s1", agentClaude }) })
 	file := threadsFile("FLD-1")
 	ask := threadsAsk(p, file)
-	for _, want := range []string{"PR #7, on this branch, has review threads to answer", file, "Address each unresolved thread", "Don't push, reply to or resolve"} {
+	for _, want := range []string{"PR #7, on this branch, has review threads to answer", file, "Address each unresolved thread",
+		"Once they are green, push the branch with a plain `git push`, never with force", "reply on each thread you addressed", "resolve the threads you fixed",
+		"update the PR description where your change makes it wrong", "With one still red, don't push, reply or resolve", askFirst} {
 		if !strings.Contains(ask, want) {
 			t.Errorf("the ask lacks %q: %s", want, ask)
 		}
 	}
 	if strings.Contains(ask, "\n") {
 		t.Errorf("the ask has a newline, which a pane takes as enter: %q", ask)
+	}
+	// Someone else's PR, or a shared branch, waits for me to push, reply and resolve.
+	for _, other := range []Pr{{Number: 7, Branch: p.Branch}, {Number: 7, Branch: "release/3.1", Mine: true}} {
+		if ask := threadsAsk(other, file); !strings.Contains(ask, "Don't push, reply to or resolve") || strings.Contains(ask, "git push") {
+			t.Errorf("mine %t on %s: %s", other.Mine, other.Branch, ask)
+		}
 	}
 
 	send := pressT(t, q, rexSession{ID: "s1", Label: "fld-1", State: "idle", Block: "b1"})
