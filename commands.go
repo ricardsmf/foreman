@@ -419,7 +419,11 @@ func runWait(argv []string, out io.Writer) error {
 		_, it, err := lookup(key)
 		return it, err
 	}
-	it, err := waitIdle(look, *timeout, waitSettle, waitPoll, time.Sleep)
+	settle := waitSettle
+	if s, it, err := lookup(key); err == nil {
+		settle = waitSettleFor(it, s.Dispatched[it.Key])
+	}
+	it, err := waitIdle(look, *timeout, settle, waitPoll, time.Sleep)
 	if err != nil {
 		return err
 	}
@@ -549,7 +553,19 @@ const (
 	// waitSettle is how long wait gives an agent that isn't working to start: a reply sent just
 	// before takes a moment to show as working.
 	waitSettle = 10 * time.Second
+	// hostWaitSettle is waitSettle for an agent on an agent host, whose Claude Code takes longer to
+	// say it is working, and whose state is read through a listing of that host.
+	hostWaitSettle = time.Minute
 )
+
+// waitSettleFor is how long wait gives the agent to start working: longer for one just started on
+// an agent host, open with no state of its own yet and no report.
+func waitSettleFor(it queueItem, d Dispatched) time.Duration {
+	if d.Host != "" && it.Agent == "open" && it.Report == "" {
+		return hostWaitSettle
+	}
+	return waitSettle
+}
 
 // waitIdle polls look until the agent stops working: it is blocked, fails, finishes or its
 // session closes. An agent not working at the start gets settle to begin.

@@ -331,7 +331,8 @@ func newBranchWorktree(repo, cwd, branch, base string, progress func(string)) er
 
 // prepareTaskWorktree creates cwd on a new branch named after the task's title, from where new
 // work starts. A name already taken, here or on origin, gets a number: -2, -3…
-func prepareTaskWorktree(repo, cwd, title string, n int, progress func(string)) (branch string, err error) {
+// from, when given, is the branch to start from instead: origin's of that name, else the local one.
+func prepareTaskWorktree(repo, cwd, title string, n int, from string, progress func(string)) (branch string, err error) {
 	if exists(cwd) {
 		return "", fmt.Errorf("%s already exists", tilde(cwd))
 	}
@@ -339,8 +340,26 @@ func prepareTaskWorktree(repo, cwd, title string, n int, progress func(string)) 
 	if err != nil {
 		return "", err
 	}
+	if from != "" {
+		if base, err = startFrom(repo, remotes, from); err != nil {
+			return "", err
+		}
+	}
 	branch = freeBranch(repo, remotes, branchPrefix+cmp.Or(slug(title), fmt.Sprintf("task-%d", n)))
 	return branch, newBranchWorktree(repo, cwd, branch, base, progress)
+}
+
+// startFrom is the ref a task asked to start from names: origin's branch of that name, which the
+// fetch just brought, else the local branch, which may hold commits not pushed yet.
+func startFrom(repo string, remotes []string, name string) (string, error) {
+	name = strings.TrimPrefix(name, "origin/")
+	if slices.Contains(remotes, "origin/"+name) {
+		return "origin/" + name, nil
+	}
+	if _, err := sh("", "git", "-C", repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+name); err == nil {
+		return name, nil
+	}
+	return "", fmt.Errorf("no branch %s in %s, here or on origin", name, tilde(repo))
 }
 
 // prepareFixWorktree puts the PR's head branch, which is on origin, in a worktree with origin's as
@@ -565,6 +584,8 @@ type TaskDispatch struct {
 	Task  string
 	// Host is as Dispatch's.
 	Host string
+	// Base is the branch the worktree starts from, "" for origin's develop or default branch.
+	Base string
 }
 
 // taskTitle is the task's first line, short enough for the queue.
@@ -644,7 +665,7 @@ func dispatchTask(d TaskDispatch, progress func(string)) (string, error) {
 	}
 	if d.Worktree {
 		cwd = fmt.Sprintf("%s-task-%d", d.Repo, n)
-		if branch, err = prepareTaskWorktree(d.Repo, cwd, title, n, progress); err != nil {
+		if branch, err = prepareTaskWorktree(d.Repo, cwd, title, n, d.Base, progress); err != nil {
 			return "", err
 		}
 	}
@@ -675,7 +696,7 @@ func dispatchTaskOnHost(d TaskDispatch, host, task, title, skill string, progres
 	return dispatchOnHost(hostRun{
 		host: host, agent: d.Agent, title: title, label: sessionLabel(key, title), repo: d.Repo,
 		spec: hostSpec{Kind: "task", Repo: homePath(d.Repo), Origin: strings.TrimSpace(origin), Key: key,
-			Title: title, N: n, Worktree: d.Worktree, BranchPrefix: branchPrefix},
+			Title: title, N: n, Worktree: d.Worktree, BranchPrefix: branchPrefix, Base: d.Base},
 		prompt: func(p hostPrepared) string {
 			return taskPromptIn(d.Repo, key, title, task, p.Dir, p.Branch, d.Worktree, "")
 		},

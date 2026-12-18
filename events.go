@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -57,8 +58,23 @@ var endedKinds = map[string]string{"merged": "pr-merged", "closed": "pr-closed",
 
 func eventsFile() string { return filepath.Join(filepath.Dir(stateFile), "events.jsonl") }
 
-// newDispatchID names a dispatch by when it started, to the millisecond.
-func newDispatchID() string { return time.Now().UTC().Format("20060102T150405.000Z") }
+// newDispatchID names a dispatch by when it started, to the millisecond. Two in the same
+// millisecond, as one process can start, get the next one up, so no two ids are the same.
+func newDispatchID() string {
+	lastID.Lock()
+	defer lastID.Unlock()
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	if !now.After(lastID.at) {
+		now = lastID.at.Add(time.Millisecond)
+	}
+	lastID.at = now
+	return now.Format("20060102T150405.000Z")
+}
+
+var lastID struct {
+	sync.Mutex
+	at time.Time
+}
 
 // withEvents runs fn on the event log opened for appending, holding an exclusive lock on it: foreman's
 // commands and the queue are separate processes that append at once.

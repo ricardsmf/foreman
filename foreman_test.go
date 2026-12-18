@@ -1749,7 +1749,7 @@ func TestPrepareTaskWorktree(t *testing.T) {
 	git(t, repo, "branch", "rf/add-a-flag")
 
 	cwd := repo + "-task-1"
-	branch, err := prepareTaskWorktree(repo, cwd, "Add a flag", 1, func(string) {})
+	branch, err := prepareTaskWorktree(repo, cwd, "Add a flag", 1, "", func(string) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1759,7 +1759,7 @@ func TestPrepareTaskWorktree(t *testing.T) {
 	if got, want := git(t, cwd, "rev-parse", "HEAD"), git(t, repo, "rev-parse", "origin/develop"); got != want {
 		t.Errorf("the task starts at %s, want origin/develop %s", got, want)
 	}
-	if _, err := prepareTaskWorktree(repo, cwd, "Add a flag", 1, func(string) {}); err == nil {
+	if _, err := prepareTaskWorktree(repo, cwd, "Add a flag", 1, "", func(string) {}); err == nil {
 		t.Error("reused an existing directory")
 	}
 }

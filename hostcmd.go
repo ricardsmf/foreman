@@ -47,6 +47,7 @@ type hostSpec struct {
 	Last     string `json:"last,omitempty"`    // the branch a ticket's last worktree was on
 	Title    string `json:"title,omitempty"`   // a task's
 	N        int    `json:"n,omitempty"`       // a task's number
+	Base     string `json:"base,omitempty"`    // the branch a task starts from
 	Worktree bool   `json:"worktree"`
 	// BranchPrefix is the Mac's, which a host without its config doesn't know.
 	BranchPrefix string `json:"branchPrefix"`
@@ -206,7 +207,7 @@ func hostPrepare(spec hostSpec) (hostPrepared, error) {
 		p.Dir, p.Branch, err = prepareWorktree(repo, repo+"-"+strings.ToLower(spec.Key), issue, spec.Last, logf)
 	case spec.Kind == "task" && spec.Worktree:
 		p.Dir = fmt.Sprintf("%s-task-%d", repo, spec.N)
-		p.Branch, err = prepareTaskWorktree(repo, p.Dir, spec.Title, spec.N, logf)
+		p.Branch, err = prepareTaskWorktree(repo, p.Dir, spec.Title, spec.N, spec.Base, logf)
 	case spec.Kind == "ticket" || spec.Kind == "task":
 		p.Branch, err = workBranch(repo)
 	default:

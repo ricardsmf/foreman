@@ -35,6 +35,8 @@ type config struct {
 	IgnoreChecks *[]string `json:"ignoreChecks"`
 	// Hosts are the machines a dispatch's agent can run on instead of this one.
 	Hosts []agentHost `json:"hosts"`
+	// Roots replaces the directories whose checkouts are the repos; ~/ is the home directory.
+	Roots *[]string `json:"roots"`
 }
 
 // loadConfig applies the config file, if there is one, over the defaults.
@@ -67,6 +69,12 @@ func loadConfig() error {
 		ignoreChecks = *c.IgnoreChecks
 	}
 	agentHosts = c.Hosts
+	if c.Roots != nil {
+		repoRoots = nil
+		for _, r := range *c.Roots {
+			repoRoots = append(repoRoots, hostPath(r))
+		}
+	}
 	site = strings.TrimRight(site, "/")
 	return nil
 }

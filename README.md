@@ -134,8 +134,8 @@ reading pane's place. Type to filter, `↑↓` pick, `enter` set, `esc` back.
 
 ## Dispatching
 
-- Repos are the git checkouts directly under `~/work/code` and `~/projects`; the last one used per
-  Jira project is preselected.
+- Repos are the git checkouts directly under `~/work/code` and `~/projects`, or the
+  [config](#config)'s `roots`; the last one used per Jira project is preselected.
 - The agent starts on the one last dispatched in that repo, else on Claude. It follows the repo as
   you move through the list, until you pick one yourself.
 - Claude runs one of three ways: with its default permission prompts, in auto mode (`Claude
@@ -191,6 +191,8 @@ A task is work with no ticket or PR behind it: `^t` on the board opens the dispa
 - Its key is `task:<repo>-<n>`, numbered per repo directory name and never reused. The worktree is
   `<repo>-task-<n>` on a new `rf/<title>` branch from `origin/develop`, else origin's default
   branch; a name already taken locally or on origin gets `-2`, `-3`…
+- `foreman dispatch --base BRANCH` starts it from another branch instead, for work stacked on
+  another: origin's branch of that name, else the local one, unpushed commits and all.
 - The title is the task's first line. It names the Rex session (`task-foreman-3-add-a-verbose`)
   and the queue row.
 - The agent gets the task and the same workflow as a ticket, with a target it states itself in
@@ -221,7 +223,7 @@ The board's dispatch from the command line, for scripts and agents. Progress goe
 result line to stdout.
 
 ```
-foreman dispatch --repo foreman [--agent claude|auto|yolo] [--no-worktree] [--poteto] [--title T] [--host vps|mac] 'what to do'
+foreman dispatch --repo foreman [--agent claude|auto|yolo] [--no-worktree] [--poteto] [--title T] [--base B] [--host vps|mac] 'what to do'
 foreman dispatch [--agent claude|auto|yolo] [--poteto] [--title T] 'what to ask or do'   # no repo
 foreman dispatch --ticket FLD-1700 [--repo reports-app] [...] ['extra context']
 foreman dispatch --pr reports-app#1185 [--agent claude] ['what to focus on']
@@ -337,7 +339,8 @@ foreman stats [--days N] [--by ticket|repo] [--json]
   answered meanwhile isn't typed as a message; `screen` again shows what is there now. A working
   agent's spinner and timer sit in those lines, so its token rarely holds for `--now`.
 - `wait` gives an agent that isn't working ten seconds to start, so `reply` then `wait` waits for the
-  answer rather than returning at once.
+  answer rather than returning at once. One just started on an [agent host](#agent-hosts), which
+  has said nothing yet and written no report, gets a minute: Claude Code there takes longer.
 - `wait` prints `KEY STATE`, then why the agent stopped, with an exit code for each: 0 done (idle,
   done or closed), then the report's first line; 2 blocked (blocked or error), then what its pane
   asks, the lines a seen token covers reaching up to the top of a taller prompt, and the seen token
@@ -882,13 +885,15 @@ reports, evidence and the agent's Rex session go.
   "branchPrefix": "rf/",
   "reviewCheck": "review-tier",
   "ignoreChecks": ["post review-tier status"],
-  "hosts": [{"label": "vps", "owners": ["ricardsmf"]}]
+  "hosts": [{"label": "vps", "owners": ["ricardsmf"]}],
+  "roots": ["~/work/code", "~/projects"]
 }
 ```
 
 `reviewCheck` and `ignoreChecks` say which of a PR's checks aren't CI; see [Reviews](#reviews).
 `"reviewCheck": ""` and `"ignoreChecks": []` turn that off. `hosts` are the
-[agent hosts](#agent-hosts), none by default.
+[agent hosts](#agent-hosts), none by default. `roots` are the directories whose checkouts are the
+repos, `~/work/code` and `~/projects` by default.
 
 ## State
 
