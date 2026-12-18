@@ -273,7 +273,8 @@ New Foreman Task…:
 - A pane on a remote host is in a directory of that host's, so its host is asked for the origin
   of the repo it is in (`rex.exec.session`, Rex server 1.0.2-preview.1), and the repo here with
   the same owner/name goes first, as `here`. A pane outside git, or in a repo that isn't here,
-  puts none first. The task still runs on this host, in the repo here.
+  puts none first. The task runs where any dispatch of that repo runs: on this Mac, or on the
+  [agent host](#agent-hosts) its owner goes to.
 - A longer brief, a ticket or a PR goes through the board's form, which has the editor (`^e`).
 
 Show Foreman Page opens the PR of the agent in the focused pane in a browser split beside that
@@ -287,7 +288,8 @@ pane, so the PR sits next to the conversation about it:
 - In a pane with no dispatch, it opens the PR of the branch checked out there, when it has one.
 - The page opens as one [beside the board](#pages-beside-the-board) does: in a new tab of the
   browser already in that Rex tab, else in a browser split right of the pane.
-- A pane on a remote host fails: the dispatches are on this host.
+- A pane on a remote host fails, an [agent host](#agent-hosts)'s too: the browser would run
+  there. `o` on the PR's row in the queue opens it beside the board.
 
 ### Reading and steering agents
 

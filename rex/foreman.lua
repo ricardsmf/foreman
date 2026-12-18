@@ -138,7 +138,7 @@ end
 -- it takes itself to be in. It asks GitHub for the PR, so it gets most of the 30 seconds an
 -- action has.
 local function page(ctx)
-  if ctx.server then error("Show Foreman Page: the pane is on " .. tostring(ctx.server) .. ", and foreman's dispatches are on this host", 0) end
+  if ctx.server then error("Show Foreman Page: the pane is on " .. tostring(ctx.server) .. ", where the browser would run; o on its PR's row in foreman's queue opens it here", 0) end
   if not ctx.block_id then error("Show Foreman Page: no pane is in focus", 0) end
   local r, err = rex.exec(shell('foreman page --in "$FOREMAN_DIR"'),
     { env = { FOREMAN_DIR = pane_dir(ctx) or "", REX_BLOCK = ctx.block_id }, timeout = 25 })
