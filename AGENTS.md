@@ -3,7 +3,8 @@
 One Go `package main`, and `rex/foreman.lua`, which runs inside Rex. `README.md` is the spec: a
 change in behaviour updates its section in the same commit.
 
-- Checks: `gofmt -l .`, `go vet ./...` and `go test -race ./...`, all clean.
+- Checks: `gofmt -l .`, `go vet ./...` and `go test -race ./...`, all clean. `.githooks/pre-push`
+  runs them before every push.
 - Tests stay off the machine. `useFakeRex(t, …)` puts a fake in `rex` and `tempState(t)` moves
   `stateFile` and the evidence to a temp dir; a test that loads or updates the state calls one of
   them first, or it writes the real `~/.local/state/foreman/state.json`.

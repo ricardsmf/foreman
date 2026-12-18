@@ -1,0 +1,9 @@
+#!/bin/sh
+# No CI runs for this repo, so this is its gate: a push leaves only when every check passes.
+cd "$(git rev-parse --show-toplevel)" || exit 1
+# The tests run git in temp repos, which the hook's own GIT_* variables would point back here.
+# shellcheck disable=SC2046 # one variable name per word
+unset $(git rev-parse --local-env-vars)
+unformatted=$(gofmt -l .) || exit 1
+[ -z "$unformatted" ] || { echo "gofmt: $unformatted" >&2; exit 1; }
+go vet ./... && go test -race ./...

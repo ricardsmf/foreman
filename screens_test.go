@@ -195,7 +195,8 @@ func TestScreensLook(t *testing.T) {
 	matchScreen(t, "queue-brief", q.content())
 	q.input(tea.KeyPressMsg{Code: tea.KeyEscape})
 	q.input(tea.KeyPressMsg{Code: tea.KeyTab})
-	matchScreen(t, "queue-today", q.content())
+	// The header shows today's date, and the recorded screen the day it was recorded on.
+	matchScreen(t, "queue-today", strings.Replace(q.content(), time.Now().Format("Mon 2 Jan"), "Thu 26 Nov", 1))
 
 	// The greys a light terminal gets.
 	sub, over, sur, sel, pan := cSubtext, cOverlay, cSurface, bgSelected, bgPanel
