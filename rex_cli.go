@@ -420,9 +420,23 @@ func (rexCLI) events(ctx context.Context, each func(rexEvent)) error {
 	return cmd.Wait()
 }
 
-// hostHelper is the label of the session foreman keeps on each agent host: rex.exec.session and
-// rex cp each need a session on the host to work in.
+// hostHelper is the label of the session foreman opens on an agent host while it uses it:
+// rex.exec.session needs a session on the host to run in.
 const hostHelper = "foreman-host"
+
+// hostHelperIdle is how long the helper session waits for foreman's next call before it closes
+// itself: it goes between one and two of these after the last.
+var hostHelperIdle = 5 * time.Minute
+
+// hostUsedFile is the file each call touches on the host while it runs, and the helper looks at.
+const hostUsedFile = `"${TMPDIR:-/tmp}/foreman-host-used.$(id -u)"`
+
+// helperScript is what the helper session runs, its idle seconds as $1: each period it removes
+// hostUsedFile, and when a period ends with no call having touched it again, it closes its own
+// session. A session whose program exits stays open in Rex, so it kills itself.
+const helperScript = `f=` + hostUsedFile + `; touch "$f"
+while [ -e "$f" ]; do rm -f "$f"; sleep "$1"; done
+exec "${REX_BIN_DIR:+$REX_BIN_DIR/}rex" kill "$REX_BLOCK"`
 
 // helpers caches each host's helper session by its ID.
 var helpers sync.Map
@@ -452,8 +466,8 @@ func (rexCLI) helper(host string) (string, error) {
 		}
 	}
 	if id == "" {
-		// sleep for good: the session only holds the terminals Rex makes for exec and cp.
-		out, err := sh("", "rex", "-S", host, "new", hostHelper, "--json", "--", "sleep", "2147483647")
+		idle := strconv.Itoa(int(hostHelperIdle.Seconds()))
+		out, err := sh("", "rex", "-S", host, "new", hostHelper, "--json", "--", "sh", "-c", helperScript, "sh", idle)
 		if err != nil {
 			return "", err
 		}
@@ -469,10 +483,12 @@ func (rexCLI) helper(host string) (string, error) {
 	return id, nil
 }
 
-// hostRunLua runs rex.args.argv in the helper session's host. Rex gives back what the terminal
-// shows, with tabs as spaces, so the command's output comes back in base64, whole.
+// hostRunLua runs rex.args.argv in the helper session's host, touching hostUsedFile every 20
+// seconds while it runs, so the helper stays for it. Rex gives back what the terminal shows, with
+// tabs as spaces, so the command's output comes back in base64, whole.
 const hostRunLua = `
-local wrap = 'f=$(mktemp) || exit 125; "$@" >"$f" 2>&1; c=$?; base64 <"$f" | tr -d "\\n"; rm -f "$f"; exit $c'
+local wrap = 'u=` + hostUsedFile + `; touch "$u"; (while sleep 20 && kill -0 $$; do touch "$u"; done) >/dev/null 2>&1 & t=$!; ' ..
+  'f=$(mktemp) || exit 125; "$@" >"$f" 2>&1; c=$?; kill $t; base64 <"$f" | tr -d "\\n"; rm -f "$f"; exit $c'
 local argv = {"sh", "-c", wrap, "sh"}
 for _, v in ipairs(rex.args.argv) do argv[#argv + 1] = v end
 local r, err = rex.exec.session(argv, {timeout = rex.args.timeout})
@@ -514,14 +530,13 @@ func (c rexCLI) hostRun(host string, argv []string, timeout time.Duration) (stri
 	return string(b), nil
 }
 
-func (c rexCLI) hostCopy(host string, up bool, src, dst string) error {
-	_, err := c.inHelper(host, func(helper string) (string, error) {
-		args := []string{"cp", "-r", "-s", helper, src, host + ":" + dst}
-		if !up {
-			args = []string{"cp", "-r", "-s", helper, host + ":" + src, dst}
-		}
-		return shFor(hostCopyTimeout, "", "rex", args...)
-	})
+// hostCopy copies through rex cp, which opens a block of its own on the host and closes it.
+func (rexCLI) hostCopy(host string, up bool, src, dst string) error {
+	args := []string{"cp", "-r", src, host + ":" + dst}
+	if !up {
+		args = []string{"cp", "-r", host + ":" + src, dst}
+	}
+	_, err := shFor(hostCopyTimeout, "", "rex", args...)
 	return err
 }
 

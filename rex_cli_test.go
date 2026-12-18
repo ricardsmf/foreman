@@ -4,7 +4,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 // fakeRexBin is a directory with a `rex` that runs the script, for a pane's REX_BIN_DIR.
@@ -71,5 +73,46 @@ func TestReplyIsSubmittedInOneInput(t *testing.T) {
 	got, _ := os.ReadFile(log)
 	if want := "[send][--submit][-s][s1][-b][b1][--][-n\nsecond line]\n"; string(got) != want {
 		t.Errorf("rex ran as\n%s\nwant\n%s", got, want)
+	}
+}
+
+// The helper session stays while calls touch the file, and closes its own session once a whole
+// idle period goes by without one.
+func TestHelperScriptClosesItsSessionOnceIdle(t *testing.T) {
+	tmp := t.TempDir()
+	killed := filepath.Join(tmp, "killed")
+	bin := fakeRexBin(t, `echo "$@" > "`+killed+`"`)
+	cmd := exec.Command("sh", "-c", helperScript, "sh", "1")
+	cmd.Env = append(os.Environ(), "TMPDIR="+tmp, "REX_BIN_DIR="+bin, "REX_BLOCK=block:helper")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	echo := exec.Command("sh", "-c", "echo "+hostUsedFile)
+	echo.Env = cmd.Env
+	used, err := echo.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := strings.TrimSpace(string(used))
+	for range 12 {
+		if err := os.WriteFile(file, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	if _, err := os.Stat(killed); err == nil {
+		t.Fatal("the helper closed its session while calls kept coming")
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		_ = cmd.Process.Kill()
+		t.Fatal("the helper is still running 5s after the last call")
+	}
+	got, err := os.ReadFile(killed)
+	if err != nil || strings.TrimSpace(string(got)) != "kill block:helper" {
+		t.Fatalf("the helper ran rex %q (%v), want kill block:helper", got, err)
 	}
 }

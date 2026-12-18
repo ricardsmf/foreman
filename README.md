@@ -363,8 +363,10 @@ An agent can run on another machine Rex reaches, so that agents don't load this 
 stays the one that dispatches, keeps the state and shows the board and the queue; the host gets
 the worktree, the agent's Rex session and a copy of foreman, whose `foreman host` commands do
 the work there. Everything goes through Rex: `rex -S HOST` for sessions, `rex.exec.session` for
-commands and `rex cp` for files, in a session called `foreman-host` that foreman keeps on each
-host for them. There is no SSH.
+commands, in a session called `foreman-host` on the host, and `rex cp` for files. That session
+is there only while foreman uses the host: it closes itself once 5 minutes pass with no command
+(between 5 and 10 after the last), a command still running counting as use, and the next one
+opens it again. There is no SSH.
 
 - `hosts` in the [config](#config) names each host by its Rex label (`rex hosts`) with the
   owners whose repos go there, by their origin's owner: `{"label": "vps", "owners": ["ricardsmf"]}`.
