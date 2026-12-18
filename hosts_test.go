@@ -283,3 +283,56 @@ func TestHostsSessionsJoinTheLivePicture(t *testing.T) {
 		t.Errorf("a fresh listing has %v", got)
 	}
 }
+
+// The queue reads a host agent's evidence through the agent's own session while it is open, and
+// once more after it closes; after that it stops asking, so the host's foreman-host session,
+// which only a call with no agent session to run in opens, closes.
+func TestSyncHostsAsksOnlyWhileAnAgentCanWrite(t *testing.T) {
+	f, _ := hostSetup(t, nil)
+	if err := runDispatch([]string{"--repo", "tool", "--agent", "claude", "--", "Add a flag"}); err != nil {
+		t.Fatal(err)
+	}
+	d := loadState().Dispatched["task:tool-1"]
+	_, id := splitSession(d.Session)
+	sync := func() []string {
+		forgetHostListings()
+		hostSyncs.Lock()
+		clear(hostSyncs.last)
+		hostSyncs.Unlock()
+		f.mu.Lock()
+		f.calls = nil
+		f.mu.Unlock()
+		syncHosts(loadState())
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		var runs []string
+		for _, c := range f.calls {
+			if strings.HasPrefix(c, "run ") {
+				runs = append(runs, c)
+			}
+		}
+		return runs
+	}
+	files := hostForemanBin + " host files task:tool-1"
+	f.open = []rexSession{{ID: d.Session, Label: "task-tool-1-add-a-flag"}}
+	for range 2 {
+		if got := sync(); !slices.Equal(got, []string{"run vps in " + id + " " + files}) {
+			t.Fatalf("open agent: ran %q, want its files read in its session", got)
+		}
+	}
+	f.open = nil
+	if got := sync(); !slices.Equal(got, []string{"run vps " + files}) {
+		t.Fatalf("just closed: ran %q, want one last read", got)
+	}
+	if got := sync(); len(got) != 0 {
+		t.Fatalf("closed and read: ran %q, want nothing", got)
+	}
+	f.open = []rexSession{{ID: d.Session, Label: "task-tool-1-add-a-flag"}}
+	if got := sync(); !slices.Equal(got, []string{"run vps in " + id + " " + files}) {
+		t.Fatalf("resumed: ran %q", got)
+	}
+	f.open = nil
+	if got := sync(); len(got) != 1 {
+		t.Fatalf("closed again: ran %q, want one last read", got)
+	}
+}

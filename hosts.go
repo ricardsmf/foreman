@@ -185,7 +185,7 @@ func dispatchHost(asked string, s State, key, repo string) (host string, byRule 
 // ensureHost readies host for a dispatch: it answers, and its foreman is the build kept for it in
 // ~/.local/share/foreman, copied there when it isn't.
 func ensureHost(host string, progress func(string)) error {
-	out, err := rex.hostRun(host, []string{"sh", "-c", "uname -m; " + hostForemanBin + " host version 2>/dev/null || true"}, 20*time.Second)
+	out, err := rex.hostRun(host, "", []string{"sh", "-c", "uname -m; " + hostForemanBin + " host version 2>/dev/null || true"}, 20*time.Second)
 	if err != nil {
 		return fmt.Errorf("%s %w: %w", host, errHostDown, err)
 	}
@@ -201,7 +201,7 @@ func ensureHost(host string, progress func(string)) error {
 		return nil
 	}
 	progress("Copying foreman to " + host + "…")
-	if _, err := rex.hostRun(host, []string{"mkdir", "-p", ".local/bin"}, 20*time.Second); err != nil {
+	if _, err := rex.hostRun(host, "", []string{"mkdir", "-p", ".local/bin"}, 20*time.Second); err != nil {
 		return err
 	}
 	return rex.hostCopy(host, true, bin, ".local/bin/foreman")
@@ -216,9 +216,10 @@ func hostBinary(arch string) string {
 	return filepath.Join(hostBinaries, "foreman-linux-"+cmp.Or(goarch, arch))
 }
 
-// hostForeman runs foreman host on host and decodes what it prints into out.
-func hostForeman(host string, timeout time.Duration, out any, args ...string) error {
-	text, err := rex.hostRun(host, append([]string{hostForemanBin, "host"}, args...), timeout)
+// hostForeman runs foreman host on host, in session in as hostRun does, and decodes what it
+// prints into out.
+func hostForeman(host, in string, timeout time.Duration, out any, args ...string) error {
+	text, err := rex.hostRun(host, in, append([]string{hostForemanBin, "host"}, args...), timeout)
 	if err != nil {
 		return err
 	}
@@ -247,7 +248,7 @@ func dispatchOnHost(r hostRun, progress func(string)) (string, error) {
 	progress("Preparing the worktree on " + r.host + "…")
 	var p hostPrepared
 	b, _ := json.Marshal(r.spec)
-	err := hostForeman(r.host, fetchTimeout+time.Minute, &p, "prepare", base64.StdEncoding.EncodeToString(b))
+	err := hostForeman(r.host, "", fetchTimeout+time.Minute, &p, "prepare", base64.StdEncoding.EncodeToString(b))
 	for _, line := range p.Log {
 		progress(r.host + ": " + line)
 	}
@@ -315,11 +316,14 @@ var hostSyncs = struct {
 
 // syncHosts brings the report and evidence of each agent on a host here, where the queue and the
 // commands read them, and fetches the branch of each whose report changed, so its commits are
-// here too. A host read less than hostSyncEvery ago, or being read, is left as it is.
+// here too. A host read less than hostSyncEvery ago, or being read, is left as it is. An agent
+// is read while its session is open and once after it closes, as nothing writes its evidence
+// then: foreman stops asking the host, whose helper session can close.
 func syncHosts(s State) {
+	hostsSessions()
 	byHost := map[string][]string{}
 	for key, d := range s.Dispatched {
-		if d.Host != "" && !d.Hidden {
+		if d.Host != "" && !d.Hidden && (liveSession(d) != "" || !d.HostRead) {
 			byHost[d.Host] = append(byHost[d.Host], key)
 		}
 	}
@@ -349,30 +353,76 @@ func syncHost(host string, keys []string, s State) {
 		return
 	}
 	slices.Sort(keys)
+	// Any of these agents' sessions will do to run in, and needs no helper.
+	in := ""
+	for _, key := range keys {
+		in = cmp.Or(in, liveSession(s.Dispatched[key]))
+	}
 	var found map[string]hostEvidence
-	if err := hostForeman(host, 30*time.Second, &found, append([]string{"files"}, keys...)...); err != nil {
+	if err := hostForeman(host, in, 30*time.Second, &found, append([]string{"files"}, keys...)...); err != nil {
 		return
 	}
+	read := map[string]bool{}
 	for _, key := range keys {
 		ev := found[key]
 		local := evidenceDir(key)
-		reported := false
+		reported, copied := false, true
 		for _, f := range ev.Files {
 			dst := filepath.Join(local, f.Path)
 			if st, err := os.Stat(dst); err == nil && st.Size() == f.Size && st.ModTime().Unix() == f.Mod {
 				continue
 			}
 			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+				copied = false
 				continue
 			}
-			if rex.hostCopy(host, false, path.Join(ev.Dir, f.Path), dst) == nil && f.Path == "report.md" {
+			if err := rex.hostCopy(host, false, path.Join(ev.Dir, f.Path), dst); err != nil {
+				copied = false
+			} else if f.Path == "report.md" {
 				reported = true
 			}
 		}
 		if reported {
-			_, _, _ = fetchHostWork(key, s.Dispatched[key])
+			if _, _, err := fetchHostWork(key, s.Dispatched[key]); err != nil {
+				copied = false
+			}
+		}
+		closed := liveSession(s.Dispatched[key]) == ""
+		if copied || !closed {
+			read[key] = closed
 		}
 	}
+	changed := false
+	for key, done := range read {
+		changed = changed || s.Dispatched[key].HostRead != done
+	}
+	if changed {
+		_, _ = updateState(func(st *State) {
+			for key, done := range read {
+				if d, ok := st.Dispatched[key]; ok && d.ID == s.Dispatched[key].ID {
+					d.HostRead = done
+					st.Dispatched[key] = d
+				}
+			}
+		})
+	}
+}
+
+// liveSession is the ID on its host of d's agent session while the host's last listing has it
+// open, else "".
+func liveSession(d Dispatched) string {
+	if d.Host == "" || d.Session == "" {
+		return ""
+	}
+	hostListings.Lock()
+	defer hostListings.Unlock()
+	for _, s := range hostListings.sessions[d.Host] {
+		if s.ID == d.Session {
+			_, id := splitSession(s.ID)
+			return id
+		}
+	}
+	return ""
 }
 
 // hostWorkRef is where an agent's branch on a host is kept in the repo's checkout here.
@@ -388,7 +438,7 @@ func fetchHostWork(key string, d Dispatched) (ref, head string, err error) {
 	var b hostBundle
 	// Beside its evidence directory, which the host keeps for it.
 	remote := d.HostEvidence + ".bundle"
-	if err := hostForeman(d.Host, time.Minute, &b, "bundle", d.Dir, d.StartedFrom, remote); err != nil {
+	if err := hostForeman(d.Host, liveSession(d), time.Minute, &b, "bundle", d.Dir, d.StartedFrom, remote); err != nil {
 		return "", "", err
 	}
 	if b.Bundle == "" {
@@ -434,7 +484,7 @@ func removeOnHost(key string, d Dispatched) error {
 		return fmt.Errorf("%s doesn't answer", d.Host)
 	}
 	var status map[string]hostWorktree
-	if err := hostForeman(d.Host, 30*time.Second, &status, "status", d.Dir); err != nil {
+	if err := hostForeman(d.Host, liveSession(d), 30*time.Second, &status, "status", d.Dir); err != nil {
 		return err
 	}
 	if w := status[d.Dir]; w.Exists {
@@ -444,7 +494,7 @@ func removeOnHost(key string, d Dispatched) error {
 			w.Head = head
 		}
 		var removed map[string]bool
-		if err := hostForeman(d.Host, time.Minute, &removed, "remove", homePath(d.Repo), d.Dir, w.Branch, w.Head); err != nil {
+		if err := hostForeman(d.Host, liveSession(d), time.Minute, &removed, "remove", homePath(d.Repo), d.Dir, w.Branch, w.Head); err != nil {
 			return err
 		}
 	}

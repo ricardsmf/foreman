@@ -83,8 +83,12 @@ func (f *fakeRex) listOn(host string) ([]rexSession, error) {
 
 // hostRun runs a host's foreman in this process, as its `foreman host` would there, and anything
 // else here; run, when set, answers instead.
-func (f *fakeRex) hostRun(host string, argv []string, timeout time.Duration) (string, error) {
-	f.note("run %s %s", host, strings.Join(argv, " "))
+func (f *fakeRex) hostRun(host, in string, argv []string, timeout time.Duration) (string, error) {
+	where := host
+	if in != "" {
+		where += " in " + in
+	}
+	f.note("run %s %s", where, strings.Join(argv, " "))
 	if f.run != nil {
 		return f.run(host, argv)
 	}

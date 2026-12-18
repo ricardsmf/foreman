@@ -206,8 +206,9 @@ type rexAPI interface {
 	// events calls each for every event until the stream ends or ctx does.
 	events(ctx context.Context, each func(rexEvent)) error
 	// hostRun runs argv on an agent host and returns what it printed, stdout and stderr together;
-	// a non-zero exit is an error carrying that output.
-	hostRun(host string, argv []string, timeout time.Duration) (string, error)
+	// a non-zero exit is an error carrying that output. It runs in session in, an agent's there by
+	// its ID on the host, else in the helper session foreman opens there for it.
+	hostRun(host, in string, argv []string, timeout time.Duration) (string, error)
 	// hostCopy copies a file or a directory to the host (up) or from it, whole.
 	hostCopy(host string, up bool, src, dst string) error
 	// listOn lists the sessions on host's server alone, their IDs qualified (hostSession).

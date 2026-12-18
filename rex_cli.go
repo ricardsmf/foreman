@@ -483,12 +483,18 @@ func (rexCLI) helper(host string) (string, error) {
 	return id, nil
 }
 
-// hostRunLua runs rex.args.argv in the helper session's host, touching hostUsedFile every 20
-// seconds while it runs, so the helper stays for it. Rex gives back what the terminal shows, with
-// tabs as spaces, so the command's output comes back in base64, whole.
+// hostRunLua runs rex.args.argv in the session's host. In the helper (rex.args.used) it touches
+// hostUsedFile every 20 seconds while it runs, so the helper stays for it; in an agent's session
+// it doesn't, so the helper closes while foreman works through the agent's. Rex gives back what
+// the terminal shows, with tabs as spaces, so the command's output comes back in base64, whole.
 const hostRunLua = `
-local wrap = 'u=` + hostUsedFile + `; touch "$u"; (while sleep 20 && kill -0 $$; do touch "$u"; done) >/dev/null 2>&1 & t=$!; ' ..
-  'f=$(mktemp) || exit 125; "$@" >"$f" 2>&1; c=$?; kill $t; base64 <"$f" | tr -d "\\n"; rm -f "$f"; exit $c'
+local run = 'f=$(mktemp) || exit 125; "$@" >"$f" 2>&1; c=$?; '
+local tail = 'base64 <"$f" | tr -d "\\n"; rm -f "$f"; exit $c'
+local wrap = run .. tail
+if rex.args.used then
+  wrap = 'u=` + hostUsedFile + `; touch "$u"; (while sleep 20 && kill -0 $$; do touch "$u"; done) >/dev/null 2>&1 & t=$!; ' ..
+    run .. 'kill $t; ' .. tail
+end
 local argv = {"sh", "-c", wrap, "sh"}
 for _, v in ipairs(rex.args.argv) do argv[#argv + 1] = v end
 local r, err = rex.exec.session(argv, {timeout = rex.args.timeout})
@@ -496,13 +502,22 @@ if not r then error(err, 0) end
 return {code = r.code, out = r.output, timed_out = r.timed_out or false}
 `
 
-func (c rexCLI) hostRun(host string, argv []string, timeout time.Duration) (string, error) {
-	out, err := c.inHelper(host, func(helper string) (string, error) {
-		args, _ := json.Marshal(map[string]any{"argv": argv, "timeout": int(timeout.Seconds())})
+func (c rexCLI) hostRun(host, in string, argv []string, timeout time.Duration) (string, error) {
+	run := func(session string, used bool) (string, error) {
+		args, _ := json.Marshal(map[string]any{"argv": argv, "timeout": int(timeout.Seconds()), "used": used})
 		wait := timeout + 30*time.Second
 		return shInput(wait, string(args), "rex", "-S", host, "--timeout", wait.String(),
-			"do", "-s", helper, "-e", hostRunLua, "--args", "-", "--json")
-	})
+			"do", "-s", session, "-e", hostRunLua, "--args", "-", "--json")
+	}
+	var out string
+	var err error
+	if in != "" {
+		out, err = run(in, false)
+	}
+	// The agent's session may have closed since it was listed.
+	if in == "" || err != nil && strings.Contains(err.Error(), "not found") {
+		out, err = c.inHelper(host, func(helper string) (string, error) { return run(helper, true) })
+	}
 	if err != nil {
 		return "", err
 	}

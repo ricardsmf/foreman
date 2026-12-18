@@ -363,10 +363,11 @@ An agent can run on another machine Rex reaches, so that agents don't load this 
 stays the one that dispatches, keeps the state and shows the board and the queue; the host gets
 the worktree, the agent's Rex session and a copy of foreman, whose `foreman host` commands do
 the work there. Everything goes through Rex: `rex -S HOST` for sessions, `rex.exec.session` for
-commands, in a session called `foreman-host` on the host, and `rex cp` for files. That session
-is there only while foreman uses the host: it closes itself once 5 minutes pass with no command
-(between 5 and 10 after the last), a command still running counting as use, and the next one
-opens it again. There is no SSH.
+commands and `rex cp` for files. A command about an agent whose session is open there runs in
+that session, in a block of its own that Rex hides and closes; others, such as a dispatch's
+before its agent starts, run in a session called `foreman-host`, which is there only while
+foreman uses it: it closes itself once 5 minutes pass with none of those (between 5 and 10 after
+the last), one still running counting as use, and the next one opens it again. There is no SSH.
 
 - `hosts` in the [config](#config) names each host by its Rex label (`rex hosts`) with the
   owners whose repos go there, by their origin's owner: `{"label": "vps", "owners": ["ricardsmf"]}`.
@@ -393,7 +394,8 @@ opens it again. There is no SSH.
   may still run there.
 - The row says which host an agent is on. Its report and evidence are copied here from the host,
   at most every 5 seconds, as the queue polls and as `foreman report`, `agents` and `wait`
-  read them. When its report changes, its commits come too: the host bundles its branch since
+  read them, while its session is open and once more after it closes; then the host isn't asked
+  for them again unless the session reopens. When its report changes, its commits come too: the host bundles its branch since
   the dispatch, and the bundle is fetched into `refs/foreman/<key>` in the repo here, which links
   its PR as a worktree here would.
 - `d` fetches its commits and shows them; what it hasn't committed stays on the host. `r` runs

@@ -44,6 +44,9 @@ type Dispatched struct {
 	Branch       string `json:"branch,omitempty"`
 	Repo         string `json:"repo,omitempty"`
 	HostEvidence string `json:"hostEvidence,omitempty"`
+	// HostRead is whether its evidence was read from its host since its session there closed:
+	// nothing writes it then, so the queue stops asking the host for it.
+	HostRead bool `json:"hostRead,omitempty"`
 }
 
 type State struct {
