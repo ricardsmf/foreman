@@ -11,29 +11,29 @@
   Progress  2
     2-9 bold
     10-12 fg=#8087a2
- ▌✓ FLD-2                                                                  done (closed)  FLD-2
+ ▌● Three                                                                       asks you  FLD-3
     1-1 fg=ansi5 bg=#363a4f
-    2-2 fg=ansi2 bg=#363a4f
+    2-2 fg=ansi1 bg=#363a4f
     3-3 bg=#363a4f
     4-8 bg=#363a4f bold
-    9-74 bg=#363a4f
-    75-78 fg=ansi2 bg=#363a4f
-    79-87 fg=#8087a2 bg=#363a4f
+    9-79 bg=#363a4f
+    80-87 fg=ansi1 bg=#363a4f
     88-89 bg=#363a4f
     90-97 fg=#8087a2 bg=#363a4f
     98-98 bg=#363a4f
-  ● Three                                                                        working  FLD-3
-    2-2 fg=ansi3
+  ✓ FLD-2                                                                  done (closed)  FLD-2
+    2-2 fg=ansi2
     4-8 fg=#a5adcb
-    81-87 fg=ansi3
+    75-78 fg=ansi2
+    79-87 fg=#8087a2
     90-97 fg=#8087a2
 
  ──────────────────────────────────────────────────────────────────────────────────────────────────
     1-98 fg=#494d64
- FLD-2: FLD-2
-    1-12 bold
+ FLD-3: [Reports App] Three
+    1-26 bold
 
- Now: done (closed)
+ Now: asks you
     1-4 bold
 
 
