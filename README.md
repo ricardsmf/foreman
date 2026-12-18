@@ -227,7 +227,7 @@ foreman dispatch --ticket FLD-1700 [--repo reports-app] [...] ['extra context']
 foreman dispatch --pr reports-app#1185 [--agent claude] ['what to focus on']
 foreman dispatch --pr reports-app#1185 --fix [--agent claude] [--title T] ['what to fix']
 foreman dispatch --review FLD-1700 [--agent claude] ['what to focus on']
-foreman repos [--json] [--in DIR]
+foreman repos [--json] [--in DIR] [--origin URL]
 ```
 
 `-` as the text reads it from stdin. A ticket without `--repo` goes to its project's last repo. A
@@ -237,6 +237,9 @@ ticket or PR whose agent session is still open needs `--again`, like the board's
   well: for a dispatch started where nobody reads its output, as [the palette's](#from-rexs-command-palette) is.
 - `foreman repos` lists the repos `--repo` takes, each with the agent a dispatch there starts on.
   The one the current directory is in, or `--in DIR`, reads `here`, from inside a worktree too.
+  So does the one whose origin ends in the same owner/name as `--origin URL`, whatever host and
+  form each URL has (`forgejo:o/r.git`, `ssh://git@host:2222/o/r.git`, `https://…/o/r`): a
+  clone on another host.
   `--json` gives `repos` (each one's `name`, `path`, `agent` and `here`), `agents` (each
   one's `label` and `note`) and `noRepoAgent`, the agent a task with no repo starts on.
 
@@ -265,7 +268,10 @@ New Foreman Task…:
   as a notification, and the agent shows in the queue.
 - foreman runs through the login shell, whose `PATH` has it. The repo, the agent and the task
   travel in the environment, so the shell reads nothing you typed.
-- A pane on a remote host puts no repo first: its directory is that host's.
+- A pane on a remote host is in a directory of that host's, so its host is asked for the origin
+  of the repo it is in (`rex.exec.session`, Rex server 1.0.2-preview.1), and the repo here with
+  the same owner/name goes first, as `here`. A pane outside git, or in a repo that isn't here,
+  puts none first. The task still runs on this host, in the repo here.
 - A longer brief, a ticket or a PR goes through the board's form, which has the editor (`^e`).
 
 Show Foreman Page opens the PR of the agent in the focused pane in a browser split beside that

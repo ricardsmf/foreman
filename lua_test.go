@@ -24,6 +24,11 @@ type rexHost struct {
 	cwd       string // the directory of the focused pane's program
 	paneAsk   int    // how many times the pane was asked for it
 	paneAsked string // the block it was last asked of
+	// remoteOrigin answers rex.exec.session's git remote get-url origin, on the pane's host; ""
+	// is a directory outside git.
+	remoteOrigin string
+	remoteRan    []string // what rex.exec.session ran, and in which pane's directory
+
 }
 
 type startedCommand struct {
@@ -111,8 +116,17 @@ func newRexHost(t *testing.T) *rexHost {
 		}
 		return 1
 	}
-	// rex.exec is called, and rex.exec.start is a field of it.
-	exec := table(map[string]lua.LValue{"start": fn(func(L *lua.LState) int {
+	// rex.exec is called, and rex.exec.start and rex.exec.session are fields of it.
+	exec := table(map[string]lua.LValue{"session": fn(func(L *lua.LState) int {
+		opts := L.OptTable(2, L.NewTable())
+		h.remoteRan = append(stringsOf(L.CheckTable(1)), "in "+opts.RawGetString("block").String())
+		if h.remoteOrigin == "" {
+			L.Push(table(map[string]lua.LValue{"ok": lua.LFalse, "code": lua.LNumber(128), "output": lua.LString("fatal: not a git repository\r\n")}))
+			return 1
+		}
+		L.Push(table(map[string]lua.LValue{"ok": lua.LTrue, "code": lua.LNumber(0), "output": lua.LString(h.remoteOrigin + "\r\n")}))
+		return 1
+	}), "start": fn(func(L *lua.LState) int {
 		opts := L.OptTable(2, L.NewTable())
 		h.started = append(h.started, startedCommand{stringsOf(L.CheckTable(1)), stringMap(opts.RawGetString("env")), lua.LVAsBool(opts.RawGetString("detach"))})
 		L.Push(L.NewTable())
@@ -207,11 +221,17 @@ func paletteRepos(t *testing.T, h *rexHost) (app, tool, worktree string) {
 	}
 	git(t, tool, "worktree", "add", "-q", worktree)
 	h.run = func(argv []string, env map[string]string) (string, string, bool) {
-		if len(argv) != 3 || argv[0] != "/bin/login-shell" || argv[1] != "-lc" || argv[2] != `foreman repos --json --in "$FOREMAN_DIR"` {
+		// --origin only with an origin to give, so a foreman from before it still lists the repos.
+		args := []string{"--json", "--in", env["FOREMAN_DIR"]}
+		want := `foreman repos --json --in "$FOREMAN_DIR"`
+		if origin, ok := env["FOREMAN_ORIGIN"]; ok {
+			args, want = append(args, "--origin", origin), want+` --origin "$FOREMAN_ORIGIN"`
+		}
+		if len(argv) != 3 || argv[0] != "/bin/login-shell" || argv[1] != "-lc" || argv[2] != want {
 			t.Errorf("rex.exec ran %q", argv)
 		}
 		var out bytes.Buffer
-		if err := runRepos([]string{"--json", "--in", env["FOREMAN_DIR"]}, &out); err != nil {
+		if err := runRepos(args, &out); err != nil {
 			return "", err.Error(), false
 		}
 		return out.String(), "", true
@@ -307,24 +327,42 @@ func TestPaletteTaskUnanswered(t *testing.T) {
 	}
 }
 
-// A remote host's pane isn't asked for its directory, which is that host's; and a foreman that
-// fails says why in the action's error.
+// A remote host's pane isn't asked for its directory, which is that host's: its host is asked for
+// the origin of the repo it is in, and the repo here with the same origin comes first. And a
+// foreman that fails says why in the action's error.
 func TestPaletteTaskRemoteAndFailure(t *testing.T) {
+	for _, tc := range []struct{ name, origin, first string }{
+		{"a clone of a repo here", "git@github.com:o/tool.git", "|tool|here"},
+		{"outside git", "", "|app|"},
+		{"a repo not here", "git@github.com:o/other.git", "|app|"},
+	} {
+		h := newRexHost(t)
+		_, tool, _ := paletteRepos(t, h)
+		git(t, tool, "remote", "add", "origin", "https://github.com/o/tool.git")
+		h.remoteOrigin = tc.origin
+		h.answers = []func(*lua.LTable) (lua.LValue, string){func(spec *lua.LTable) (lua.LValue, string) {
+			if got := items(spec); len(got) == 0 || !strings.HasSuffix(got[0], tc.first) {
+				t.Errorf("%s: repos offered %q; want %q first", tc.name, got, tc.first)
+			}
+			return lua.LNil, "cancelled"
+		}}
+		if err := h.do("foreman_task", map[string]string{"block_id": "block:1", "server": "devbox"}); err != nil {
+			t.Fatal(err)
+		}
+		if h.paneAsk != 0 {
+			t.Errorf("%s: asked a remote pane for its directory", tc.name)
+		}
+		if want := "git remote get-url origin in block:1"; strings.Join(h.remoteRan, " ") != want {
+			t.Errorf("%s: its host ran %q; want %q", tc.name, h.remoteRan, want)
+		}
+	}
+
+	// A pane on this host is read here, and its host isn't asked.
 	h := newRexHost(t)
 	paletteRepos(t, h)
-	h.answers = []func(*lua.LTable) (lua.LValue, string){func(spec *lua.LTable) (lua.LValue, string) {
-		for _, it := range items(spec) {
-			if strings.HasSuffix(it, "|here") {
-				t.Errorf("a remote pane put %q first", it)
-			}
-		}
-		return lua.LNil, "cancelled"
-	}}
-	if err := h.do("foreman_task", map[string]string{"block_id": "block:1", "server": "devbox"}); err != nil {
-		t.Fatal(err)
-	}
-	if h.paneAsk != 0 {
-		t.Error("asked a remote pane for its directory")
+	h.answers = []func(*lua.LTable) (lua.LValue, string){noAnswer("cancelled")}
+	if err := h.do("foreman_task", map[string]string{"block_id": "block:1"}); err != nil || h.remoteRan != nil {
+		t.Errorf("a local pane: err %v, its host ran %q", err, h.remoteRan)
 	}
 
 	h = newRexHost(t)

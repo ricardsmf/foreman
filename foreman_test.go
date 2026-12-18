@@ -1809,6 +1809,36 @@ func TestRepos(t *testing.T) {
 	if lines := strings.Split(strings.TrimSpace(out.String()), "\n"); len(lines) != 2 || !strings.HasSuffix(lines[1], agentAuto) || strings.Contains(out.String(), "here") {
 		t.Errorf("repos outside every repo:\n%s", out.String())
 	}
+
+	// --origin marks the repo whose origin is the same repo, by whatever URL each reaches it: a
+	// pane on another host is in a clone of its own.
+	git(t, app, "remote", "add", "origin", "https://github.com/o/app.git")
+	git(t, tool, "remote", "add", "origin", "ssh://git@git.example.com:2222/O/Tool.git")
+	for origin, want := range map[string]string{
+		"git@github.com:o/tool.git\r\n":  "tool",
+		"https://git.example.com/O/tool": "tool",
+		"git@github.com:o/app":           "app",
+		"https://github.com/o/other.git": "",
+		"":                               "",
+	} {
+		out.Reset()
+		if err := runRepos([]string{"--json", "--in", root, "--origin", origin}, &out); err != nil {
+			t.Fatal(err)
+		}
+		var got struct{ Repos []repoInfo }
+		if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		here := ""
+		for _, r := range got.Repos {
+			if r.Here {
+				here += r.Name
+			}
+		}
+		if here != want {
+			t.Errorf("--origin %q: here is %q; want %q", origin, here, want)
+		}
+	}
 }
 
 // --notify shows how a dispatch ended where nobody reads its output: the result line, or why it

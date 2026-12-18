@@ -22,18 +22,30 @@ local function shell(command)
 end
 
 -- The directory of the program in the focused pane. A remote host's pane has none here: its
--- directory is on that host, and the repos are on this one.
+-- directory is on that host, and the repos are on this one (see pane_origin).
 local function pane_dir(ctx)
   if ctx.server or not ctx.block_id then return nil end
   local proc = rex.block(ctx.block_id):process{}
   return proc and proc.foreground and proc.foreground.cwd or nil
 end
 
+-- The origin of the repo a remote host's pane is in, asked of that host: the repo here with the
+-- same origin is the one to offer first. Nil on this host, or outside git.
+local function pane_origin(ctx)
+  if not ctx.server or not ctx.block_id then return nil end
+  local ok, r = pcall(rex.exec.session, { "git", "remote", "get-url", "origin" }, { block = ctx.block_id, timeout = 5 })
+  if not ok or not r or not r.ok then return nil end
+  return (r.output:gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
 -- What a dispatch can take: { repos = { { name, path, agent, here } }, agents = { { label, note } },
 -- noRepoAgent }.
 local function listing(ctx)
-  local r, err = rex.exec(shell('foreman repos --json --in "$FOREMAN_DIR"'),
-    { env = { FOREMAN_DIR = pane_dir(ctx) or "" }, timeout = 15 })
+  -- --origin only for a remote pane in a repo: a foreman from before it refuses the flag.
+  local origin, command = pane_origin(ctx), 'foreman repos --json --in "$FOREMAN_DIR"'
+  if origin and origin ~= "" then command = command .. ' --origin "$FOREMAN_ORIGIN"' end
+  local r, err = rex.exec(shell(command),
+    { env = { FOREMAN_DIR = pane_dir(ctx) or "", FOREMAN_ORIGIN = origin }, timeout = 15 })
   if not r then error(err, 0) end
   if not r.ok then
     local why = r.stderr:gsub("%s+$", "")

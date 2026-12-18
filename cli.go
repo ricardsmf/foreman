@@ -318,17 +318,22 @@ func runRepos(argv []string, out io.Writer) error {
 	fs := newFlags("repos")
 	asJSON := fs.Bool("json", false, "")
 	dir := fs.String("in", "", "")
+	origin := fs.String("origin", "", "")
 	if _, err := parseFlags(fs, argv, 0); err != nil {
 		return err
 	}
 	if *dir == "" {
 		*dir, _ = os.Getwd()
 	}
-	here, s := repoAt(*dir), loadState()
+	here, s, clone := repoAt(*dir), loadState(), remoteRepo(*origin)
 	infos := []repoInfo{}
 	nameW, pathW := 0, 0
 	for _, r := range listRepos() {
 		info := repoInfo{Name: filepath.Base(r), Path: r, Agent: defaultAgent(s, r), Here: samePath(r, here)}
+		if clone != "" && !info.Here {
+			url, _ := sh("", "git", "-C", r, "remote", "get-url", "origin")
+			info.Here = remoteRepo(url) == clone
+		}
 		infos = append(infos, info)
 		nameW, pathW = max(nameW, len(info.Name)), max(pathW, len(tilde(r)))
 	}
@@ -352,6 +357,19 @@ func runRepos(argv []string, out io.Writer) error {
 		}
 	}
 	return nil
+}
+
+// remoteRepo is the owner/name a remote URL ends in, lowercased, in any of git's URL forms
+// (scheme://user@host:port/o/r.git, user@host:o/r): a clone on another host may reach the same repo
+// by another URL. "" when the URL has no owner and name.
+func remoteRepo(url string) string {
+	url = strings.ToLower(strings.TrimSpace(url))
+	url = strings.TrimSuffix(strings.TrimSuffix(url, "/"), ".git")
+	parts := strings.FieldsFunc(url, func(r rune) bool { return r == '/' || r == ':' })
+	if len(parts) < 2 {
+		return ""
+	}
+	return parts[len(parts)-2] + "/" + parts[len(parts)-1]
 }
 
 // repoAt is the main checkout of the repo dir is in, from anywhere inside it or inside one of its
