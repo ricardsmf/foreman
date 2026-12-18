@@ -14,8 +14,6 @@
 --     rex.bind("cmd+alt+t", "foreman_task")
 --     rex.bind("cmd+alt+b", "foreman_page")
 
-local terminal = "com.superlogical.terminal"
-
 -- foreman runs through the login shell: the server's own PATH has neither foreman nor what it runs
 -- (rex, git, the agents). What I picked or typed travels in the environment and the command line
 -- only names the variables, so the shell never reads a quote in a task as its own.
@@ -27,7 +25,7 @@ end
 -- directory is on that host, and the repos are on this one.
 local function pane_dir(ctx)
   if ctx.server or not ctx.block_id then return nil end
-  local proc = rex.block.call(terminal, "process", { block_id = ctx.block_id })
+  local proc = rex.block(ctx.block_id):process{}
   return proc and proc.foreground and proc.foreground.cwd or nil
 end
 

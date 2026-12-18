@@ -18,11 +18,12 @@ type rexHost struct {
 	L       *lua.LState
 	actions map[string]*lua.LTable
 	// run answers rex.exec: what the command printed, its stderr and whether it exited with 0.
-	run     func(argv []string, env map[string]string) (stdout, stderr string, ok bool)
-	answers []func(spec *lua.LTable) (lua.LValue, string)
-	started []startedCommand
-	cwd     string // the directory of the focused pane's program
-	paneAsk int    // how many times the pane was asked for it
+	run       func(argv []string, env map[string]string) (stdout, stderr string, ok bool)
+	answers   []func(spec *lua.LTable) (lua.LValue, string)
+	started   []startedCommand
+	cwd       string // the directory of the focused pane's program
+	paneAsk   int    // how many times the pane was asked for it
+	paneAsked string // the block it was last asked of
 }
 
 type startedCommand struct {
@@ -122,6 +123,18 @@ func newRexHost(t *testing.T) *rexHost {
 		L.Push(table(map[string]lua.LValue{"stdout": lua.LString(stdout), "stderr": lua.LString(stderr), "ok": lua.LBool(ok)}))
 		return 1
 	})}))
+	// rex.block(id) is a handle on the pane, whose methods go to it.
+	block := L.NewTable()
+	L.SetMetatable(block, table(map[string]lua.LValue{"__call": fn(func(L *lua.LState) int {
+		id := L.CheckString(2)
+		L.Push(table(map[string]lua.LValue{"process": fn(func(L *lua.LState) int {
+			h.paneAsk++
+			h.paneAsked = id
+			L.Push(table(map[string]lua.LValue{"foreground": table(map[string]lua.LValue{"cwd": lua.LString(h.cwd)})}))
+			return 1
+		})}))
+		return 1
+	})}))
 	L.SetGlobal("rex", table(map[string]lua.LValue{
 		"exec": exec,
 		"action": fn(func(L *lua.LState) int {
@@ -138,11 +151,7 @@ func newRexHost(t *testing.T) *rexHost {
 			L.Push(toLua(L, v))
 			return 1
 		})}),
-		"block": table(map[string]lua.LValue{"call": fn(func(L *lua.LState) int {
-			h.paneAsk++
-			L.Push(table(map[string]lua.LValue{"foreground": table(map[string]lua.LValue{"cwd": lua.LString(h.cwd)})}))
-			return 1
-		})}),
+		"block": block,
 	}))
 	if err := L.DoFile(filepath.Join("rex", "foreman.lua")); err != nil {
 		t.Fatal(err)
@@ -244,6 +253,9 @@ func TestPaletteTask(t *testing.T) {
 	}
 	if err := h.do("foreman_task", map[string]string{"block_id": "block:1"}); err != nil {
 		t.Fatal(err)
+	}
+	if h.paneAsked != "block:1" {
+		t.Errorf("asked %q for its directory, want the focused pane", h.paneAsked)
 	}
 	if len(h.started) != 1 {
 		t.Fatalf("started %d commands, want the dispatch", len(h.started))

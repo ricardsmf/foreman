@@ -15,11 +15,11 @@ import (
 
 type rexCLI struct{}
 
-// attachLua attaches the script to a session: without it, listing another session's blocks fails
-// ("stream is not attached to session") and the session looks as if no agent were running there.
+// attachLua attaches the script to a session: without it, listing another session's blocks gives
+// none and the session looks as if no agent were running there.
 const attachLua = `
 local function attach(id)
-  if rex.session.attach then pcall(rex.session.attach, { session_id = id }) end
+  pcall(rex.session.attach, { session_id = id })
 end
 `
 
