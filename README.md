@@ -293,7 +293,7 @@ foreman agents [--json] [--prs]     every agent by queue group; --prs adds my op
 foreman report KEY                  the report and the paths of its evidence; fails when there is none
 foreman screen [--lines N] KEY      the end of the agent's pane, 40 lines (0: all), and its seen token
 foreman reply [--now] [--seen TOKEN] KEY TEXT|-
-                                    type TEXT into the agent's pane and press enter, as the queue's f
+                                    paste TEXT in the agent's pane and press enter, as the queue's f
 foreman wait [--timeout D] KEY      block until the agent stops working or asks (default 30m), say why
 foreman cleanup [--dry-run] [KEY…]  list finished dispatches and remove what ^x ticks, or only KEY…
 foreman oracle [--stays-green] NAME red|green [NOTE]
@@ -315,6 +315,10 @@ foreman stats [--days N] [--by ticket|repo] [--json]
   each with its `name`, last `result` and `note`, `wasRed` and `staysGreen`. The plain listing ends a row with those URLs.
 - `reply` refuses a closed session, and a working agent unless `--now`: Claude Code handles text
   typed mid-turn its own way.
+- `reply`, and the queue's `f`, `m` and `t`, send the text with `rex send --submit`: Rex pastes it
+  and presses enter as one piece of input, so nothing typed meanwhile lands between them and the
+  enter isn't taken as part of the paste. It takes Rex server 1.0.2-preview.1; an older one refuses
+  the flag and nothing is sent.
 - A seen token, printed by `screen` under the pane and by `agents --json` as `seen`, stands for
   what the pane showed: the state the agent reports to Rex and a hash of the pane's last 12
   non-blank lines, where a permission prompt, a menu or the input box sits; output higher up, a

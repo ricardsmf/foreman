@@ -54,3 +54,22 @@ func TestInSessionRunsWithoutRex(t *testing.T) {
 		t.Errorf("no command: got %q; want none, for the session's shell", got)
 	}
 }
+
+// A reply reaches the agent's pane as one piece of input: Rex pastes it and presses enter, so
+// nothing lands between them and a long reply isn't left sitting in the agent's editor.
+func TestReplyIsSubmittedInOneInput(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "calls")
+	bin := fakeRexBin(t, `for a in "$@"; do printf '[%s]' "$a"; done >>"$REX_CALLS"; echo >>"$REX_CALLS"`)
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	t.Setenv("REX_CALLS", log)
+	old := rex
+	rex = rexCLI{}
+	t.Cleanup(func() { rex = old })
+	if err := sendToAgent("s1", "b1", "-n\nsecond line"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(log)
+	if want := "[send][--submit][-s][s1][-b][b1][--][-n\nsecond line]\n"; string(got) != want {
+		t.Errorf("rex ran as\n%s\nwant\n%s", got, want)
+	}
+}

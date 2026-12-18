@@ -84,8 +84,8 @@ func (f *fakeRex) capture(session, block string, unwrap bool) (string, error) {
 	f.note("capture %s %s", session, block)
 	return "screen of " + block, nil
 }
-func (f *fakeRex) send(s, block, text string) error {
-	f.note("send %s %s %s", s, block, text)
+func (f *fakeRex) submit(s, block, text string) error {
+	f.note("submit %s %s %s", s, block, text)
 	return nil
 }
 func (f *fakeRex) press(s, block, key string) error {
@@ -113,9 +113,9 @@ func (f *fakeRex) events(ctx context.Context, each func(rexEvent)) error {
 func useFakeRex(t *testing.T, open ...rexSession) *fakeRex {
 	t.Helper()
 	f := &fakeRex{open: open, stream: make(chan rexEvent)}
-	oldRex, oldState, oldSettle := rex, stateFile, sendSettle
-	rex, stateFile, sendSettle = f, filepath.Join(t.TempDir(), "state.json"), 0
-	t.Cleanup(func() { rex, stateFile, sendSettle = oldRex, oldState, oldSettle })
+	oldRex, oldState := rex, stateFile
+	rex, stateFile = f, filepath.Join(t.TempDir(), "state.json")
+	t.Cleanup(func() { rex, stateFile = oldRex, oldState })
 	return f
 }
 
@@ -429,7 +429,7 @@ func TestReplyGoesToTheAgentsPane(t *testing.T) {
 	if err := runReply([]string{"FLD-1", "carry on"}, strings.NewReader(""), &out); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"send s1 block:1 carry on", "press s1 block:1 enter"}; !slices.Equal(f.calls, want) {
+	if want := []string{"submit s1 block:1 carry on"}; !slices.Equal(f.calls, want) {
 		t.Errorf("calls = %v; want %v", f.calls, want)
 	}
 }

@@ -28,7 +28,7 @@ const commandsUsage = `usage: foreman agents [--json] [--prs]   every dispatched
        foreman report KEY                the agent's report and its evidence files
        foreman screen [--lines N] KEY     the end of the agent's pane (0: all of it), then its seen token
        foreman reply [--now] [--seen TOKEN] KEY TEXT|-
-                                          type TEXT into the agent's pane and press enter (options before KEY).
+                                          paste TEXT in the agent's pane and press enter (options before KEY).
                                           --seen TOKEN: refuse unless the pane still shows what screen or
                                           agents --json printed TOKEN for; answer what you read with it
        foreman oracle [--stays-green] NAME red|green [NOTE]

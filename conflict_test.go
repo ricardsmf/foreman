@@ -67,7 +67,7 @@ func TestConflictGoesToTheAgentOnTheBranch(t *testing.T) {
 	if said := deliverNow(t, send); said != "✓ Told FLD-1 to merge develop into #7" {
 		t.Errorf("said %q", said)
 	}
-	if len(rex.calls) != 2 || rex.calls[0] != "send s1 b1 "+ask || rex.calls[1] != "press s1 b1 enter" {
+	if len(rex.calls) != 1 || rex.calls[0] != "submit s1 b1 "+ask {
 		t.Errorf("typed into the pane: %q", rex.calls)
 	}
 	if log := messageLines(readMessages("FLD-1")); len(log) != 3 || !strings.HasSuffix(log[2], "**me sends**: merge develop into #7") {
@@ -110,7 +110,7 @@ func TestConflictGoesToTheFixAgentFirst(t *testing.T) {
 	if send == nil {
 		t.Fatalf("m sent nothing: %q", q.status)
 	}
-	if said := deliverNow(t, send); said != "✓ Told fix:app#7 to merge develop into #7" || !strings.HasPrefix(rex.calls[0], "send s2 b2 PR #7") {
+	if said := deliverNow(t, send); said != "✓ Told fix:app#7 to merge develop into #7" || !strings.HasPrefix(rex.calls[0], "submit s2 b2 PR #7") {
 		t.Errorf("said %q, typed %q", said, rex.calls)
 	}
 }

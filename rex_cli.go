@@ -275,9 +275,11 @@ func (rexCLI) capture(session, block string, unwrap bool) (string, error) {
 	return sh("", "rex", args...)
 }
 
-func (rexCLI) send(session, block, text string) error {
-	// After --: a reply that starts with a dash isn't a flag.
-	_, err := sh("", "rex", "send", "-s", session, "-b", block, "--", text)
+func (rexCLI) submit(session, block, text string) error {
+	// --submit pastes and presses enter in one write, outside the paste, so the agent's editor
+	// takes the enter as a key and nothing typed meanwhile lands between them. After --: a reply
+	// that starts with a dash isn't a flag.
+	_, err := sh("", "rex", "send", "--submit", "-s", session, "-b", block, "--", text)
 	return err
 }
 

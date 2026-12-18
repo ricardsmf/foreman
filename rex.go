@@ -196,8 +196,9 @@ type rexAPI interface {
 	show(session string) error
 	// capture is the pane's text, scrollback included; without a block, the focused pane's.
 	capture(session, block string, unwrap bool) (string, error)
-	// send types text into the pane; press presses a key there.
-	send(session, block, text string) error
+	// submit pastes text into the pane and presses enter, as one piece of input; press presses a
+	// key there.
+	submit(session, block, text string) error
 	press(session, block, key string) error
 	// split starts cmd in a new pane right of block.
 	split(block string, cmd []string) error
@@ -555,18 +556,10 @@ func recordPane(s *State, session, block string, open []rexSession) {
 	s.Panes[session] = block
 }
 
-// sendToAgent types text into the agent's pane and presses enter, as if I had replied there.
+// sendToAgent submits text in the agent's pane, as if I had replied there.
 func sendToAgent(session, block, text string) error {
 	if block == "" {
 		return fmt.Errorf("no pane in session %s", session)
 	}
-	if err := rex.send(session, block, text); err != nil {
-		return err
-	}
-	// A separate key press: in one write the agent's editor takes the newline as pasted text.
-	time.Sleep(sendSettle)
-	return rex.press(session, block, "enter")
+	return rex.submit(session, block, text)
 }
-
-// sendSettle is the pause between typing a reply and pressing enter.
-var sendSettle = 150 * time.Millisecond
