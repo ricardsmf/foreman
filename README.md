@@ -221,7 +221,7 @@ The board's dispatch from the command line, for scripts and agents. Progress goe
 result line to stdout.
 
 ```
-foreman dispatch --repo foreman [--agent claude|auto|yolo] [--no-worktree] [--poteto] [--title T] 'what to do'
+foreman dispatch --repo foreman [--agent claude|auto|yolo] [--no-worktree] [--poteto] [--title T] [--host vps|mac] 'what to do'
 foreman dispatch [--agent claude|auto|yolo] [--poteto] [--title T] 'what to ask or do'   # no repo
 foreman dispatch --ticket FLD-1700 [--repo reports-app] [...] ['extra context']
 foreman dispatch --pr reports-app#1185 [--agent claude] ['what to focus on']
@@ -235,6 +235,8 @@ ticket or PR whose agent session is still open needs `--again`, like the board's
 
 - `--notify` shows the result line, or why nothing was dispatched, as a macOS notification as
   well: for a dispatch started where nobody reads its output, as [the palette's](#from-rexs-command-palette) is.
+- `--host NAME` runs a ticket's or a task's agent on that [agent host](#agent-hosts), `--host mac`
+  on this Mac, whatever the config says.
 - `foreman repos` lists the repos `--repo` takes, each with the agent a dispatch there starts on.
   The one the current directory is in, or `--in DIR`, reads `here`, from inside a worktree too.
   So does the one whose origin ends in the same owner/name as `--origin URL`, whatever host and
@@ -349,6 +351,57 @@ foreman stats [--days N] [--by ticket|repo] [--json]
   `ticketsDone`, `prsMerged`, and `total` and each of `rows` (with its `name`, `title` and `repo`)
   as `in`, `out`, `cacheRead` and `cacheWrite` tokens, `cost` in dollars, `unpriced` tokens and
   `agentSeconds`.
+
+## Agent hosts
+
+An agent can run on another machine Rex reaches, so that agents don't load this Mac. foreman here
+stays the one that dispatches, keeps the state and shows the board and the queue; the host gets
+the worktree, the agent's Rex session and a copy of foreman, whose `foreman host` commands do
+the work there. Everything goes through Rex: `rex -S HOST` for sessions, `rex.exec.session` for
+commands and `rex cp` for files, in a session called `foreman-host` that foreman keeps on each
+host for them. There is no SSH.
+
+- `hosts` in the [config](#config) names each host by its Rex label (`rex hosts`) with the
+  owners whose repos go there, by their origin's owner: `{"label": "vps", "owners": ["ricardsmf"]}`.
+  A ticket that ran before goes back to the host it ran on, so its unpushed commits aren't left
+  on another machine; `--host` picks one, or `mac`. Reviews, fixes of a PR, tasks with no repo
+  and a dispatch with poteto-mode run on this Mac.
+- A dispatch first checks the host's foreman (`foreman host version`, the SHA-256 of its
+  executable) and copies the Linux build kept here there, to `~/.local/bin/foreman`, when it
+  isn't that build. The repo is
+  `~/<path under home>` there, as here; a host without it clones it from the repo's origin. Then the
+  worktree is made as it would be here, on the host's own fetch, and the agent's evidence
+  directory there emptied.
+- The prompt names the host's paths: its worktree and its evidence directory. The repo's skills
+  are read from the checkout here. The agent runs the host's `claude`, from its PATH, with no
+  status line or MCP config of this Mac's, and knows its dispatch by `FOREMAN_KEY`, which
+  `foreman oracle` reads, since foreman there keeps no state.
+- A host that doesn't answer leaves a new dispatch here, saying so, unless it was asked for by
+  name or by the ticket having run there: then the dispatch fails.
+- The agent's session is listed with this Mac's, its ID as `HOST/ID`, and every call about it
+  (`^s`, `m`, `t`, capture, kill) goes to that host's server. `^s` shows it in the Rex app
+  connected here, which is a client of the host's server too, found there by its label. A host
+  that doesn't answer a listing within 5 seconds keeps the sessions it listed last, so its agents
+  don't read as closed; their row says `HOST unreachable`, and `enter` won't resume one, as it
+  may still run there.
+- The row says which host an agent is on. Its report and evidence are copied here from the host,
+  at most every 5 seconds, as the queue polls and as `foreman report`, `agents` and `wait`
+  read them. When its report changes, its commits come too: the host bundles its branch since
+  the dispatch, and the bundle is fetched into `refs/foreman/<key>` in the repo here, which links
+  its PR as a worktree here would.
+- `d` fetches its commits and shows them; what it hasn't committed stays on the host. `r` runs
+  codiff on this Mac and refuses, as `--review` does. Review threads for it are copied into its
+  evidence directory on the host.
+- Cleanup leaves a host's dispatches alone, the queue's and `^x`'s. `foreman cleanup KEY`
+  removes one: its commits are fetched here first, then its worktree is removed on the host,
+  never with `--force`, its branch deleted only at the head it had, and its session closed.
+
+A host needs Rex, git, Claude Code signed in, and `~/.local/bin` on the PATH of its Rex server's
+sessions. Its git reaches the repos' origins by this Mac's URLs; when it names the server
+another way, an `insteadOf` maps one to the other, as on the VPS:
+`git config --global --add url.forgejo:.insteadOf ssh://git@git.example.com:2222/`. The first agent in
+a repo on a host stops at Claude Code's question whether to trust the folder: it is under **needs
+you**, and the answer holds for that repo.
 
 ## Questions from agents
 
@@ -811,6 +864,7 @@ reports, evidence and the agent's Rex session go.
 - A dispatch that ran without a worktree is listed as `checkout stays`: only its record, reports and
   session go.
 - A dispatch whose worktree was removed by hand is dropped, with its reports, as soon as `^x` runs.
+- A dispatch on an [agent host](#agent-hosts) is never listed: `foreman cleanup KEY` removes it.
 - A ticket or PR that couldn't be read (Jira or `gh` failed) is reported in the status line, not
   taken as still open.
 
@@ -825,16 +879,18 @@ reports, evidence and the agent's Rex session go.
   "defaultProject": "FLD",
   "branchPrefix": "rf/",
   "reviewCheck": "review-tier",
-  "ignoreChecks": ["post review-tier status"]
+  "ignoreChecks": ["post review-tier status"],
+  "hosts": [{"label": "vps", "owners": ["ricardsmf"]}]
 }
 ```
 
 `reviewCheck` and `ignoreChecks` say which of a PR's checks aren't CI; see [Reviews](#reviews).
-`"reviewCheck": ""` and `"ignoreChecks": []` turn that off.
+`"reviewCheck": ""` and `"ignoreChecks": []` turn that off. `hosts` are the
+[agent hosts](#agent-hosts), none by default.
 
 ## State
 
-- State (repo per project, last agent per repo, dispatched tickets, PRs and tasks with their sessions, and titles, each session's agent pane, the last task number per repo, queue items
+- State (repo per project, last agent per repo, dispatched tickets, PRs and tasks with their sessions, and titles, the agent host of each that runs on one with its branch, repo here and evidence directory there, each session's agent pane, the last task number per repo, queue items
   marked reviewed, the branch each cleaned-up ticket's worktree was on, why a finished PR's
   worktree was kept) is in
   `~/.local/state/foreman/state.json`, written atomically. foreman and its commands (`dispatch`, `cleanup`…) all write it,
@@ -887,7 +943,17 @@ After a change to what `state.json` holds, restart it before anything writes it:
 running the old code saves the state without the fields it doesn't know.
 
 Every call to Rex goes through `rexAPI` (`rex.go`); `rexCLI` (`rex_cli.go`) is the only code that
-runs `rex`, and the tests put a fake in its place.
+runs `rex`, and the tests put a fake in its place. The fake runs an [agent host](#agent-hosts)'s
+`foreman host` commands in the test's own process, on its own paths.
+
+An agent host gets the Linux build of foreman kept for its architecture; build it with the Mac's,
+and the next dispatch to the host copies it there:
+
+```
+go build -o ~/.local/bin/foreman . && \
+  GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o ~/.local/share/foreman/foreman-linux-arm64 . && \
+  GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o ~/.local/share/foreman/foreman-linux-amd64 .
+```
 
 Every session foreman starts asks `rex whoami` for its session and sets `REX_SESSION` before it
 runs its command: Rex gives a pane `REX_BLOCK` alone, and with both a program in the pane can name

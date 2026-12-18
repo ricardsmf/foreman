@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -26,6 +27,8 @@ type fakeRex struct {
 	// showFails is a session show fails on, as on one that closed.
 	showFails string
 	stream    chan rexEvent
+	// run answers hostRun in place of this process's foreman host.
+	run func(host string, argv []string) (string, error)
 }
 
 func (f *fakeRex) note(format string, args ...any) {
@@ -51,15 +54,60 @@ func (f *fakeRex) listed() int {
 	return f.lists
 }
 
-func (f *fakeRex) newSession(label, cwd, window string, cmd []string) (string, string, error) {
-	f.note("new %s", label)
+func (f *fakeRex) newSession(host, label, cwd, window string, cmd []string) (string, string, error) {
+	if host != "" {
+		f.note("new %s on %s in %s", label, host, cwd)
+	} else {
+		f.note("new %s", label)
+	}
 	f.mu.Lock()
 	if f.cmds == nil {
 		f.cmds = map[string][]string{}
 	}
 	f.cmds[label] = cmd
 	f.mu.Unlock()
-	return "session:" + label, "block:" + label, nil
+	return hostSession(host, "session:"+label), "block:" + label, nil
+}
+
+func (f *fakeRex) listOn(host string) ([]rexSession, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []rexSession
+	for _, s := range f.open {
+		if h, _ := splitSession(s.ID); h == host {
+			out = append(out, s)
+		}
+	}
+	return out, nil
+}
+
+// hostRun runs a host's foreman in this process, as its `foreman host` would there, and anything
+// else here; run, when set, answers instead.
+func (f *fakeRex) hostRun(host string, argv []string, timeout time.Duration) (string, error) {
+	f.note("run %s %s", host, strings.Join(argv, " "))
+	if f.run != nil {
+		return f.run(host, argv)
+	}
+	if len(argv) > 1 && argv[0] == hostForemanBin && argv[1] == "host" {
+		var out strings.Builder
+		err := runHostCmd(argv[2:], &out)
+		return out.String(), err
+	}
+	out, err := exec.Command(argv[0], argv[1:]...).CombinedOutput()
+	return string(out), err
+}
+
+// hostCopy copies on this machine: in a test, a host's paths are this machine's.
+func (f *fakeRex) hostCopy(host string, up bool, src, dst string) error {
+	f.note("copy %s %t %s %s", host, up, src, dst)
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	out, err := exec.Command("cp", "-Rp", src, dst).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("%s", out)
+	}
+	return nil
 }
 
 func (f *fakeRex) createSession(label, window string, layout rexLayout) (string, error) {
@@ -329,7 +377,7 @@ func TestNewSessionRecordsItsPane(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	id, name, err := newSession("fld-1-x", "/w", "claude", []string{"claude"})
+	id, name, err := newSession("", "fld-1-x", "/w", "claude", []string{"claude"})
 	if err != nil || name != "fld-1-x-2" || id != "session:fld-1-x-2" {
 		t.Fatalf("newSession = %q, %q, %v; want the label's second", id, name, err)
 	}
@@ -397,7 +445,7 @@ func TestNewSessionJoinsItsRepo(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, wt9 := gitCheckout(t, "app", "app-fld-9")
-	id, _, err := newSession("fld-9", wt9, "claude", []string{"claude"})
+	id, _, err := newSession("", "fld-9", wt9, "claude", []string{"claude"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -406,7 +454,7 @@ func TestNewSessionJoinsItsRepo(t *testing.T) {
 	}
 	// Nothing open in its repo: it stays where Rex put it.
 	f.calls = nil
-	if _, _, err := newSession("x", t.TempDir(), "claude", []string{"claude"}); err != nil {
+	if _, _, err := newSession("", "x", t.TempDir(), "claude", []string{"claude"}); err != nil {
 		t.Fatal(err)
 	}
 	if slices.ContainsFunc(f.calls, func(c string) bool { return strings.HasPrefix(c, "move ") }) {

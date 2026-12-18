@@ -185,8 +185,9 @@ func paneLayout(label, cwd string, cmd []string) rexLayout {
 type rexAPI interface {
 	// sessions lists the open sessions with their panes; no agent's pane is picked yet.
 	sessions() ([]rexSession, error)
-	// newSession starts cmd in a background session, and returns its ID and its pane's.
-	newSession(label, cwd, window string, cmd []string) (id, block string, err error)
+	// newSession starts cmd in a background session on host ("" for this machine), and returns its
+	// ID, qualified with the host (hostSession), and its pane's.
+	newSession(host, label, cwd, window string, cmd []string) (id, block string, err error)
 	// createSession makes a session with one window laid out as layout.
 	createSession(label, window string, layout rexLayout) (id string, err error)
 	kill(session string) error
@@ -204,6 +205,13 @@ type rexAPI interface {
 	split(block string, cmd []string) error
 	// events calls each for every event until the stream ends or ctx does.
 	events(ctx context.Context, each func(rexEvent)) error
+	// hostRun runs argv on an agent host and returns what it printed, stdout and stderr together;
+	// a non-zero exit is an error carrying that output.
+	hostRun(host string, argv []string, timeout time.Duration) (string, error)
+	// hostCopy copies a file or a directory to the host (up) or from it, whole.
+	hostCopy(host string, up bool, src, dst string) error
+	// listOn lists the sessions on host's server alone, their IDs qualified (hostSession).
+	listOn(host string) ([]rexSession, error)
 }
 
 // rex is the Rex foreman talks to; tests put a fake here.
@@ -427,7 +435,8 @@ func followRex(ctx context.Context, changed func()) {
 func openSessions() ([]rexSession, error) {
 	if p := following.Load(); p != nil {
 		if sessions, live := p.snapshot(); live {
-			return sessions, nil
+			// Rex's events are this Mac's server's: the agent hosts' sessions are listed.
+			return append(sessions, hostsSessions()...), nil
 		}
 	}
 	return rex.sessions()
@@ -493,15 +502,16 @@ func freeLabel(base string, sessions []rexSession) string {
 	return label
 }
 
-// newSession starts cmd in a background Rex session named label, or label-2… when that is taken,
-// and records its pane as the agent's. It returns the session's ID, to track it by, and its label.
-func newSession(label, cwd, window string, cmd []string) (id, name string, err error) {
+// newSession starts cmd in a background Rex session on host ("" for this Mac) named label, or
+// label-2… when that is taken there, and records its pane as the agent's. It returns the session's
+// ID, to track it by, and its label.
+func newSession(host, label, cwd, window string, cmd []string) (id, name string, err error) {
 	sessions, err := openSessions()
 	if err != nil {
 		return "", "", err
 	}
-	name = freeLabel(label, sessions)
-	id, block, err := rex.newSession(name, cwd, window, cmd)
+	name = freeLabel(label, sessionsOn(sessions, host))
+	id, block, err := rex.newSession(host, name, cwd, window, cmd)
 	if err != nil {
 		return "", "", err
 	}

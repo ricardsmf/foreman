@@ -11,6 +11,7 @@ import (
 	"image/color"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -54,7 +55,8 @@ type queueItem struct {
 	Block   string    // the agent's pane in that session, "" when it is closed
 	Waits   string    // what a blocked agent says it waits for: permission, question or auth
 	Ports   []rexPort // what the programs in its session listen on
-	Dir     string    // the worktree
+	Dir     string    // the worktree, on Host when it has one
+	Host    string    // the agent host it runs on, "" for this Mac
 	Repo    string    // the repo it works in, by its main checkout's directory name; "" for none
 	Report  string    // report.md's path, "" when the agent wrote none
 	When    time.Time
@@ -281,9 +283,20 @@ var onCommit = regexp.MustCompile(` on [0-9a-f]{7,40}\b`)
 
 // prHolding is the open PR of mine that holds the work in dir: its branch is the one checked out
 // there, in the same repo, and its head the commit dir is on, so nothing there is still unpushed.
-func prHolding(prs []Pr, dir string) string {
-	_, commit := worktreeHead(dir)
-	if p, ok := prOn(prs, dir); ok && commit != "" && p.Head == commit {
+// For a dispatch on a host, its branch is the one it was given and its commit the one last fetched
+// from there.
+func prHolding(prs []Pr, key string, d Dispatched) string {
+	if d.Host != "" {
+		commit := hostWorkHead(d.Repo, key)
+		for _, p := range prs {
+			if p.Mine && p.Branch == d.Branch && p.Checkout != "" && samePath(p.Checkout, d.Repo) && commit != "" && p.Head == commit {
+				return p.Key
+			}
+		}
+		return ""
+	}
+	_, commit := worktreeHead(d.Dir)
+	if p, ok := prOn(prs, d.Dir); ok && commit != "" && p.Head == commit {
 		return p.Key
 	}
 	return ""
@@ -406,8 +419,8 @@ func evidence(dir string) (media, captures []string) {
 func queueItems(s State, sessions []rexSession, prs []Pr) []queueItem {
 	var items []queueItem
 	for key, d := range s.Dispatched {
-		it := queueItem{Kind: agentItem, Key: key, Title: d.Title, Session: d.Session, Dir: d.Dir, Kept: d.Kept}
-		if rs, ok := findSession(sessions, key, d.Session); ok {
+		it := queueItem{Kind: agentItem, Key: key, Title: d.Title, Session: d.Session, Dir: d.Dir, Kept: d.Kept, Host: d.Host}
+		if rs, ok := findSession(sessionsOn(sessions, d.Host), key, d.Session); ok {
 			it.on(rs)
 		} else if d.Hidden {
 			continue
@@ -430,7 +443,7 @@ func queueItems(s State, sessions []rexSession, prs []Pr) []queueItem {
 		it.Oracles = readOracles(key)
 		reviewed := s.Dismissed[key] == it.Sig
 		if !it.review() {
-			it.InPr = prHolding(prs, d.Dir)
+			it.InPr = prHolding(prs, key, d)
 		}
 		switch {
 		case it.urgent() && !reviewed:
@@ -674,6 +687,7 @@ func (q *queueModel) say(text string, c color.Color) {
 // pollQueue reads the state file and the sessions: from Rex's events while they arrive, which
 // costs no call, else by listing them. It logs the reports written since the last poll.
 func pollQueue() tea.Msg {
+	syncHosts(loadState())
 	sessions, err := agentSessions()
 	return queueStateMsg{noteReports(loadState()), sessions, err == nil}
 }
@@ -1316,7 +1330,12 @@ func (q *queueModel) fixThreads(it queueItem) tea.Cmd {
 // worktree is on that branch.
 func (q *queueModel) branchAgent(p Pr) (queueItem, bool) {
 	agent, ok := q.prAgent(p)
-	if branch, _ := worktreeHead(agent.Dir); !ok || branch != p.Branch {
+	branch, _ := worktreeHead(agent.Dir)
+	if d := q.state.Dispatched[agent.Key]; d.Host != "" {
+		// Its worktree is on the host: the branch it was given.
+		branch = d.Branch
+	}
+	if !ok || branch != p.Branch {
 		return queueItem{}, false
 	}
 	return agent, true
@@ -1356,6 +1375,13 @@ func deliverThreads(s State, agent queueItem, p Pr) (string, error) {
 	text := fmt.Sprintf("# Review threads on %s#%d\n\n%s", p.Repo, p.Number, discussionMarkdown(d))
 	if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
 		return "", err
+	}
+	if on := s.Dispatched[agent.Key]; on.Host != "" {
+		there := path.Join(on.HostEvidence, "threads.md")
+		if err := rex.hostCopy(on.Host, true, file, there); err != nil {
+			return "", err
+		}
+		file = there
 	}
 	return tellAgent(s, agent, threadsAsk(p, file), fmt.Sprintf("address #%d's review threads", p.Number))
 }
@@ -1412,11 +1438,18 @@ func (q *queueModel) markReviewed(it queueItem) tea.Cmd {
 // resumeAgent reopens a closed agent: a new Rex session in its worktree that continues its latest
 // conversation, recorded as the agent's session. With a message, the agent starts on it.
 func resumeAgent(s State, key, title, dir, message string) (id string, err error) {
-	if !exists(dir) {
+	agent, d := dispatchedAgent(s, key), s.Dispatched[key]
+	cmd := resumeCommand(agent, message)
+	switch {
+	case unreachable(d.Host):
+		// Its agent may still run there: a second one would work on the same worktree.
+		return "", fmt.Errorf("%s doesn't answer, so %s may still be running there", d.Host, key)
+	case d.Host != "":
+		cmd = hostAgentCommand(agent, key, "", path.Dir(d.HostEvidence), message)
+	case !exists(dir):
 		return "", fmt.Errorf("%s is gone; dispatch it again from the board", tilde(dir))
 	}
-	agent := dispatchedAgent(s, key)
-	id, _, err = newSession(sessionLabel(key, title), dir, agent, resumeCommand(agent, message))
+	id, _, err = newSession(d.Host, sessionLabel(key, title), dir, agent, cmd)
 	if err != nil {
 		return "", err
 	}
@@ -1428,7 +1461,7 @@ func resumeAgent(s State, key, title, dir, message string) (id string, err error
 
 // resume reopens a closed agent from its row, and shows its session.
 func (q *queueModel) resume(it queueItem) tea.Cmd {
-	if !exists(it.Dir) {
+	if it.Host == "" && !exists(it.Dir) {
 		q.say(tilde(it.Dir)+" is gone; dispatch it again from the board", cOverlay)
 		return nil
 	}
@@ -1468,6 +1501,9 @@ func (q *queueModel) openDiff(it queueItem) tea.Cmd {
 	if noRepoTask(it.Key) {
 		q.say("A task with no repo has no diff", cOverlay)
 		return nil
+	}
+	if d := q.state.Dispatched[it.Key]; d.Host != "" {
+		return q.hostDiff(it.Key, d)
 	}
 	if !exists(it.Dir) {
 		q.say(tilde(it.Dir)+" is gone", cOverlay)
@@ -1542,4 +1578,32 @@ func (q *queueModel) feedbackInput(msg tea.KeyPressMsg) tea.Cmd {
 		}
 	}
 	return nil
+}
+
+// hostDiff shows the commits of key's agent on its host, fetched here first; what it hasn't
+// committed stays there.
+func (q *queueModel) hostDiff(key string, d Dispatched) tea.Cmd {
+	if unreachable(d.Host) {
+		q.say(d.Host+" doesn't answer", cOverlay)
+		return nil
+	}
+	q.say("Fetching "+key+"'s commits from "+d.Host+"…", cSubtext)
+	ref := hostWorkRef(key)
+	fetch := func() tea.Msg {
+		if _, _, err := fetchHostWork(key, d); err != nil {
+			return queueStatusMsg{text: "Fetching from " + d.Host + ": " + firstLine(err.Error()), color: cRed}
+		}
+		return nil
+	}
+	args := []string{"-C", d.Repo, "diff"}
+	if d.StartedFrom != "" {
+		args = append(args, d.StartedFrom)
+	}
+	show := tea.ExecProcess(exec.Command("git", append(args, ref)...), func(err error) tea.Msg {
+		if err != nil {
+			return queueStatusMsg{text: "git diff: " + err.Error(), color: cRed}
+		}
+		return queueStatusMsg{text: "Its commits only: what it hasn't committed is on " + d.Host, color: cOverlay}
+	})
+	return tea.Sequence(fetch, show)
 }

@@ -150,6 +150,8 @@ type Dispatch struct {
 	Context  string
 	// Ticket is the ticket's markdown when the board already has it; empty means fetch it.
 	Ticket string
+	// Host is the agent host asked for, thisMac for this Mac, "" for where dispatchHost puts it.
+	Host string
 }
 
 var defaultBranches = []string{"develop", "main", "master"}
@@ -435,6 +437,24 @@ func dispatch(ctx context.Context, jira *Jira, d Dispatch, progress func(string)
 		}
 	}
 
+	host, byRule, err := dispatchHost(d.Host, loadState(), issue.Key, repo)
+	if err != nil {
+		return "", err
+	}
+	if skill != "" && byRule {
+		// poteto-mode's skill is installed on this Mac.
+		host = ""
+	}
+	fellBack := ""
+	if host != "" {
+		text, err := dispatchTicketOnHost(ctx, jira, d, host, skill, progress)
+		if !byRule || !errors.Is(err, errHostDown) {
+			return text, err
+		}
+		progress(err.Error() + "; dispatching on this Mac")
+		fellBack = " (" + host + " didn't answer)"
+	}
+
 	cwd := repo
 	var branch string
 	if d.Worktree {
@@ -468,7 +488,29 @@ func dispatch(ctx context.Context, jira *Jira, d Dispatch, progress func(string)
 		return "", err
 	}
 	markDispatched(issue.Key, issue.Summary, cwd, session, d.Agent, from)
-	return fmt.Sprintf("✓ %s is working on %s in session %s · %s (%s)", d.Agent, issue.Key, name, tilde(cwd), branch), nil
+	return fmt.Sprintf("✓ %s is working on %s in session %s · %s (%s)%s", d.Agent, issue.Key, name, tilde(cwd), branch, fellBack), nil
+}
+
+// dispatchTicketOnHost is dispatch on an agent host.
+func dispatchTicketOnHost(ctx context.Context, jira *Jira, d Dispatch, host, skill string, progress func(string)) (string, error) {
+	if skill != "" {
+		return "", errors.New("poteto-mode's skill is on this Mac; dispatch with --host mac to use it")
+	}
+	ticket := d.Ticket
+	if ticket == "" {
+		progress("Reading the ticket…")
+		var err error
+		if ticket, err = jira.detail(ctx, d.Issue.Key); err != nil {
+			return "", err
+		}
+	}
+	origin, _ := sh("", "git", "-C", d.Repo, "remote", "get-url", "origin")
+	return dispatchOnHost(hostRun{
+		host: host, agent: d.Agent, title: d.Issue.Summary, label: sessionLabel(d.Issue.Key, d.Issue.Summary), repo: d.Repo,
+		spec: hostSpec{Kind: "ticket", Repo: homePath(d.Repo), Origin: strings.TrimSpace(origin), Key: d.Issue.Key,
+			Summary: d.Issue.Summary, Last: loadState().Branches[d.Issue.Key], Worktree: d.Worktree, BranchPrefix: branchPrefix},
+		prompt: func(p hostPrepared) string { return ticketPromptIn(d.Repo, d, p.Dir, p.Branch, ticket, "") },
+	}, progress)
 }
 
 // workBranch is the branch the checkout is on, for an agent that works in it without a worktree.
@@ -521,6 +563,8 @@ type TaskDispatch struct {
 	// Title names the task in its session, branch and the queue; empty takes the task's first line.
 	Title string
 	Task  string
+	// Host is as Dispatch's.
+	Host string
 }
 
 // taskTitle is the task's first line, short enough for the queue.
@@ -566,7 +610,26 @@ func dispatchTask(d TaskDispatch, progress func(string)) (string, error) {
 		}
 	}
 	if d.Repo == "" {
+		if d.Host != "" && d.Host != thisMac {
+			return "", errors.New("a task with no repo runs on this Mac")
+		}
 		return dispatchNoRepoTask(d, task, title, skill, progress)
+	}
+	host, byRule, err := dispatchHost(d.Host, State{}, "", d.Repo)
+	if err != nil {
+		return "", err
+	}
+	if skill != "" && byRule {
+		host = ""
+	}
+	fellBack := ""
+	if host != "" {
+		text, err := dispatchTaskOnHost(d, host, task, title, skill, progress)
+		if !byRule || !errors.Is(err, errHostDown) {
+			return text, err
+		}
+		progress(err.Error() + "; dispatching on this Mac")
+		fellBack = " (" + host + " didn't answer)"
 	}
 	cwd, branch := d.Repo, ""
 	if !d.Worktree {
@@ -595,7 +658,28 @@ func dispatchTask(d TaskDispatch, progress func(string)) (string, error) {
 		return "", err
 	}
 	markDispatched(key, title, cwd, session, d.Agent, from)
-	return fmt.Sprintf("✓ %s is working on %s in session %s · %s (%s)", d.Agent, key, name, tilde(cwd), branch), nil
+	return fmt.Sprintf("✓ %s is working on %s in session %s · %s (%s)%s", d.Agent, key, name, tilde(cwd), branch, fellBack), nil
+}
+
+// dispatchTaskOnHost is dispatchTask on an agent host. A host that doesn't answer still uses up
+// the task's number.
+func dispatchTaskOnHost(d TaskDispatch, host, task, title, skill string, progress func(string)) (string, error) {
+	if skill != "" {
+		return "", errors.New("poteto-mode's skill is on this Mac; dispatch with --host mac to use it")
+	}
+	key, n, err := newTaskKey(d.Repo)
+	if err != nil {
+		return "", err
+	}
+	origin, _ := sh("", "git", "-C", d.Repo, "remote", "get-url", "origin")
+	return dispatchOnHost(hostRun{
+		host: host, agent: d.Agent, title: title, label: sessionLabel(key, title), repo: d.Repo,
+		spec: hostSpec{Kind: "task", Repo: homePath(d.Repo), Origin: strings.TrimSpace(origin), Key: key,
+			Title: title, N: n, Worktree: d.Worktree, BranchPrefix: branchPrefix},
+		prompt: func(p hostPrepared) string {
+			return taskPromptIn(d.Repo, key, title, task, p.Dir, p.Branch, d.Worktree, "")
+		},
+	}, progress)
 }
 
 func dispatchNoRepoTask(d TaskDispatch, task, title, skill string, progress func(string)) (string, error) {
@@ -656,6 +740,12 @@ func noRepoTaskPrompt(key, title, task, cwd, skill string) string {
 // taskPrompt is what the agent on a task starts with. skill is the poteto-mode skill's path, or
 // empty to leave the skill out.
 func taskPrompt(key, title, task, cwd, branch string, worktree bool, skill string) string {
+	return taskPromptIn(cwd, key, title, task, cwd, branch, worktree, skill)
+}
+
+// taskPromptIn is taskPrompt with the repo's skills read from skillsIn: on a host, cwd is there,
+// and the repo's checkout here has the same skills.
+func taskPromptIn(skillsIn, key, title, task, cwd, branch string, worktree bool, skill string) string {
 	note := ""
 	if worktree {
 		note = " (a git worktree created for this task)"
@@ -671,7 +761,7 @@ func taskPrompt(key, title, task, cwd, branch string, worktree bool, skill strin
 		"",
 		task,
 	}
-	lines = append(lines, skillsSection(cwd)...)
+	lines = append(lines, skillsSection(skillsIn)...)
 	lines = append(lines, methodSection(skill, "task")...)
 	lines = append(lines,
 		"",
@@ -732,6 +822,11 @@ func sessionLabel(key, summary string) string {
 // ticketPrompt is what the agent starts with. skill is the poteto-mode skill's path, or empty to
 // leave the skill out.
 func ticketPrompt(d Dispatch, cwd, branch, ticket, skill string) string {
+	return ticketPromptIn(cwd, d, cwd, branch, ticket, skill)
+}
+
+// ticketPromptIn is ticketPrompt with the repo's skills read from skillsIn, as taskPromptIn.
+func ticketPromptIn(skillsIn string, d Dispatch, cwd, branch, ticket, skill string) string {
 	issue := d.Issue
 	note := ""
 	if d.Worktree {
@@ -751,7 +846,7 @@ func ticketPrompt(d Dispatch, cwd, branch, ticket, skill string) string {
 	if d.Context != "" {
 		lines = append(lines, "", "## Extra context from me", "", d.Context)
 	}
-	lines = append(lines, skillsSection(cwd)...)
+	lines = append(lines, skillsSection(skillsIn)...)
 	lines = append(lines, methodSection(skill, "ticket")...)
 	lines = append(lines,
 		"",
@@ -1098,7 +1193,7 @@ func start(agent, key, prompt, cwd, label string, progress func(string)) (id, na
 		return "", "", err
 	}
 	progress(fmt.Sprintf("Starting %s…", agent))
-	return newSession(label, cwd, agent, agentCommand(agent, file))
+	return newSession("", label, cwd, agent, agentCommand(agent, file))
 }
 
 // headCommit is the commit dir is on, "" when git can't tell (a repo with no commits yet).
@@ -1110,11 +1205,18 @@ func headCommit(dir string) string {
 	return strings.TrimSpace(out)
 }
 
-// markDispatched records the dispatch. from is the commit the agent starts from, "" for none.
+// markDispatched records a dispatch on this Mac. from is the commit the agent starts from, "" for
+// none.
 func markDispatched(key, title, cwd, session, agent, from string) {
+	recordDispatch(key, title, cwd, session, agent, from, hostPlace{})
+}
+
+// recordDispatch records a dispatch on this Mac, or on a host.
+func recordDispatch(key, title, cwd, session, agent, from string, on hostPlace) {
 	id := newDispatchID()
 	_, err := updateState(func(s *State) {
-		s.Dispatched[key] = Dispatched{Dir: cwd, Session: session, Agent: agent, Title: title, StartedFrom: from, ID: id}
+		s.Dispatched[key] = Dispatched{Dir: cwd, Session: session, Agent: agent, Title: title, StartedFrom: from, ID: id,
+			Host: on.host, Branch: on.branch, Repo: on.repo, HostEvidence: on.evidence}
 		delete(s.Dismissed, key)
 		delete(s.Branches, key)
 	})
@@ -1122,7 +1224,7 @@ func markDispatched(key, title, cwd, session, agent, from string) {
 		return
 	}
 	_ = writeEvents(logEntry{Key: key, Dispatch: id, By: byMe, Kind: kindDispatched,
-		Title: title, Agent: agent, Dir: cwd, Repo: mainCheckout(cwd), StartedFrom: from})
+		Title: title, Agent: agent, Dir: cwd, Repo: cmp.Or(on.repo, mainCheckout(cwd)), StartedFrom: from})
 }
 
 // evidenceDir is where the agent on a ticket or PR writes its report and evidence, e.g. …/evidence/fld-1671.

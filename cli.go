@@ -37,13 +37,16 @@ context. "-" reads TEXT from stdin. Options go before TEXT.
   --no-worktree   work in the checkout itself, which must be on a work branch
   --poteto        follow pstack's poteto-mode skill
   --title TITLE   the task's title (default: TEXT's first line), or a fix's (default: the PR's)
+  --host NAME     run a ticket's or a task's agent on that agent host, or on this Mac with mac
+                  (default: where the ticket ran before, else the host config.json gives the
+                  repo's owner, else this Mac)
   --again         start even though the ticket's or PR's agent session is still open
   --notify        show the result line, or the failure, as a notification too: for a dispatch
                   started where nobody reads its output, as from Rex's command palette`
 
 type dispatchArgs struct {
-	repo, ticket, pr, review, agent, title, text string
-	noWorktree, poteto, again, fix, notify       bool
+	repo, ticket, pr, review, agent, title, text, host string
+	noWorktree, poteto, again, fix, notify             bool
 }
 
 func parseDispatchArgs(argv []string, stdin io.Reader) (dispatchArgs, error) {
@@ -56,6 +59,7 @@ func parseDispatchArgs(argv []string, stdin io.Reader) (dispatchArgs, error) {
 	fs.StringVar(&a.review, "review", "", "")
 	fs.StringVar(&a.agent, "agent", "", "")
 	fs.StringVar(&a.title, "title", "", "")
+	fs.StringVar(&a.host, "host", "", "")
 	fs.BoolVar(&a.notify, "notify", false, "")
 	fs.BoolVar(&a.noWorktree, "no-worktree", false, "")
 	fs.BoolVar(&a.poteto, "poteto", false, "")
@@ -91,6 +95,8 @@ func parseDispatchArgs(argv []string, stdin io.Reader) (dispatchArgs, error) {
 		return a, errors.New("a review takes only --agent, --again and TEXT")
 	case a.ticket != "" && a.title != "":
 		return a, errors.New("--title is for a task; a ticket has its summary")
+	case a.host != "" && (a.review != "" || a.pr != ""):
+		return a, errors.New("--host is for a ticket or a task: reviews and fixes of a PR run on this Mac")
 	}
 	return a, nil
 }
@@ -245,6 +251,9 @@ func dispatchFrom(a dispatchArgs) (string, error) {
 		if reviewed, err = reviewedDispatch(state, a.review); err != nil {
 			return "", err
 		}
+		if h := state.Dispatched[reviewed].Host; h != "" {
+			return "", fmt.Errorf("%s's worktree is on %s; a review reads it on this Mac", reviewed, h)
+		}
 		repo = workRepo(state.Dispatched[reviewed].Dir)
 	case a.pr != "":
 		if pr, err = findPr(a.pr); err != nil {
@@ -292,9 +301,9 @@ func dispatchFrom(a dispatchArgs) (string, error) {
 	case a.pr != "":
 		text, err = dispatchPr(ctx, jira, PrDispatch{Pr: pr, Agent: agent, Context: a.text, Fix: a.fix, Title: a.title}, progress)
 	case a.ticket != "":
-		text, err = dispatch(ctx, jira, Dispatch{Issue: issue, Agent: agent, Worktree: !a.noWorktree, Poteto: a.poteto, Repo: repo, Context: a.text}, progress)
+		text, err = dispatch(ctx, jira, Dispatch{Issue: issue, Agent: agent, Worktree: !a.noWorktree, Poteto: a.poteto, Repo: repo, Context: a.text, Host: a.host}, progress)
 	default:
-		text, err = dispatchTask(TaskDispatch{Repo: repo, Agent: agent, Worktree: !a.noWorktree, Poteto: a.poteto, Title: a.title, Task: a.text}, progress)
+		text, err = dispatchTask(TaskDispatch{Repo: repo, Agent: agent, Worktree: !a.noWorktree, Poteto: a.poteto, Title: a.title, Task: a.text, Host: a.host}, progress)
 	}
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", cmp.Or(key, reviewed, "task"), err)

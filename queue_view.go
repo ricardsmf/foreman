@@ -105,8 +105,20 @@ func age(t time.Time) string {
 
 var groupNames = map[group]string{needsYou: "needs you", toReview: "review", working: "working", waiting: "waiting", idle: "idle", closed: "closed"}
 
-// itemLabel is the item's coloured mark and its state.
+// itemLabel is the item's coloured mark and its state, with the agent host it runs on.
 func itemLabel(it queueItem) (string, string) {
+	mark, what := itemState(it)
+	switch {
+	case it.Host == "":
+	case unreachable(it.Host):
+		what += fg(cRed, " · "+it.Host+" unreachable")
+	default:
+		what += fg(cOverlay, " · "+it.Host)
+	}
+	return mark, what
+}
+
+func itemState(it queueItem) (string, string) {
 	if it.Kind == prItem {
 		what := cmp.Or(it.News, it.Wait, it.Pr.Status)
 		switch it.Group {

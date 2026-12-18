@@ -26,6 +26,9 @@ func (q *queueModel) openReview(it queueItem) tea.Cmd {
 	case noRepoTask(it.Key):
 		q.say("A task with no repo has no diff", cOverlay)
 		return nil
+	case it.Host != "":
+		q.say("r runs codiff on this Mac, and "+it.Key+"'s worktree is on "+it.Host+": d shows its commits", cOverlay)
+		return nil
 	case !exists(it.Dir):
 		q.say(tilde(it.Dir)+" is gone", cOverlay)
 		return nil

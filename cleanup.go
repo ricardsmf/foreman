@@ -59,6 +59,10 @@ func cleanupCandidates(ctx context.Context, jira *Jira, state State, agents map[
 	slots := make(chan struct{}, cleanupWorkers)
 	for key, d := range state.Dispatched {
 		dir := d.Dir
+		if d.Host != "" {
+			// Its worktree is on the host: foreman cleanup --host removes it there.
+			continue
+		}
 		if !exists(dir) {
 			gone = append(gone, key)
 			continue

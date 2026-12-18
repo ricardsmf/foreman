@@ -37,6 +37,13 @@ type Dispatched struct {
 	// Kept is why its worktree stayed when its PR ended, which autoCleanup would have removed:
 	// "uncommitted changes", "agent working"…
 	Kept string `json:"kept,omitempty"`
+	// Host is the agent host it runs on, "" for this Mac. Dir is then a path there, and Branch
+	// the branch its worktree is on, Repo the repo's checkout here, which its commits are fetched
+	// into (hostWorkRef), and HostEvidence its evidence directory there.
+	Host         string `json:"host,omitempty"`
+	Branch       string `json:"branch,omitempty"`
+	Repo         string `json:"repo,omitempty"`
+	HostEvidence string `json:"hostEvidence,omitempty"`
 }
 
 type State struct {

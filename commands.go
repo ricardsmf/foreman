@@ -132,6 +132,7 @@ func agentInfoOf(it queueItem, s State) agentInfo {
 
 // liveItems is the queue's list without PRs, from the state file and the open sessions.
 func liveItems() (State, []queueItem, error) {
+	syncHosts(loadState())
 	sessions, err := agentSessions()
 	if err != nil {
 		return State{}, nil, fmt.Errorf("listing Rex sessions: %w", err)
@@ -166,6 +167,7 @@ func runAgents(argv []string, out io.Writer) error {
 	if _, err := parseFlags(fs, argv, 0); err != nil {
 		return err
 	}
+	syncHosts(loadState())
 	sessions, err := agentSessions()
 	if err != nil {
 		return fmt.Errorf("listing Rex sessions: %w", err)
@@ -578,6 +580,10 @@ func runCleanup(argv []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	keys, onlyHosts, err := cleanupOnHosts(keys, *dryRun, out)
+	if err != nil || onlyHosts {
+		return err
+	}
 	states, err := agentStates()
 	if err != nil {
 		return fmt.Errorf("listing Rex sessions: %w", err)
@@ -693,3 +699,40 @@ func parseFlags(fs *flag.FlagSet, argv []string, args int) ([]string, error) {
 }
 
 func usageError(err error) error { return fmt.Errorf("%w\n\n%s", err, commandsUsage) }
+
+// cleanupOnHosts removes the worktrees of the dispatches keys name on an agent host, which cleanup
+// never picks itself, and returns the other keys, and whether keys named only those.
+func cleanupOnHosts(keys []string, dryRun bool, out io.Writer) (rest []string, onlyHosts bool, err error) {
+	s := loadState()
+	done := map[string]string{}
+	var errs []string
+	for _, k := range keys {
+		key, d, ok := "", Dispatched{}, false
+		for have, dd := range s.Dispatched {
+			if strings.EqualFold(have, k) && dd.Host != "" {
+				key, d, ok = have, dd, true
+			}
+		}
+		if !ok {
+			rest = append(rest, k)
+			continue
+		}
+		fmt.Fprintf(out, "✓ %s  %s on %s\n", key, d.Dir, d.Host)
+		if dryRun {
+			continue
+		}
+		if err := removeOnHost(key, d); err != nil {
+			errs = append(errs, key+": "+firstLine(err.Error()))
+			continue
+		}
+		done[key] = "removed on " + d.Host
+	}
+	discard(done, byMe)
+	if len(done) > 0 {
+		fmt.Fprintf(out, "Removed %d worktrees on agent hosts; their work is in refs/foreman/ here\n", len(done))
+	}
+	if len(errs) > 0 {
+		return nil, true, errors.New(strings.Join(errs, "; "))
+	}
+	return rest, len(keys) > 0 && len(rest) == 0, nil
+}

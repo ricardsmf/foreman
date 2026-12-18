@@ -33,6 +33,8 @@ type config struct {
 	ReviewCheck *string `json:"reviewCheck"`
 	// IgnoreChecks replaces the checks left out of a PR's CI state.
 	IgnoreChecks *[]string `json:"ignoreChecks"`
+	// Hosts are the machines a dispatch's agent can run on instead of this one.
+	Hosts []agentHost `json:"hosts"`
 }
 
 // loadConfig applies the config file, if there is one, over the defaults.
@@ -64,6 +66,7 @@ func loadConfig() error {
 	if c.IgnoreChecks != nil {
 		ignoreChecks = *c.IgnoreChecks
 	}
+	agentHosts = c.Hosts
 	site = strings.TrimRight(site, "/")
 	return nil
 }

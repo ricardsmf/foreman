@@ -191,6 +191,10 @@ func runOracle(argv []string, out io.Writer) error {
 		return usageError(errors.New("--stays-green is for an oracle that is green"))
 	}
 	if *key == "" {
+		// An agent on a host knows its dispatch by FOREMAN_KEY: foreman there keeps no state.
+		*key = os.Getenv("FOREMAN_KEY")
+	}
+	if *key == "" {
 		cwd, _ := os.Getwd()
 		if *key, err = askerKey(loadState(), os.Getenv("REX_BLOCK"), cwd); err != nil {
 			return err

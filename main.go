@@ -819,6 +819,8 @@ func run() error {
 			return runPage(rest, os.Stdout)
 		case "stack":
 			return runStack(rest, os.Stdout)
+		case "host":
+			return runHost(rest, os.Stdout)
 		case "statusline":
 			// Run by hand, there is nothing to read: a terminal would be waited on.
 			var in io.Reader = os.Stdin

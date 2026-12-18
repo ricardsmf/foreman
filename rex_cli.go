@@ -5,11 +5,14 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -69,14 +72,48 @@ end
 return out
 `
 
-func (rexCLI) sessions() ([]rexSession, error) {
-	// --all: otherwise rex do hears only the session this pane is in, and listing another
-	// session's blocks fails.
-	out, err := sh("", "rex", "do", "--all", "-e", sessionsScript, "--json")
+// sessions lists this machine's sessions and every agent host's, a host's with their IDs
+// qualified (hostSession). A host that doesn't answer keeps the sessions it last listed and is
+// marked unreachable, so its agents don't read as closed.
+func (c rexCLI) sessions() ([]rexSession, error) {
+	var hosts []rexSession
+	var wg sync.WaitGroup
+	wg.Go(func() { hosts = listHosts(0) })
+	local, err := c.listOn("")
+	wg.Wait()
 	if err != nil {
 		return nil, err
 	}
-	return decodeSessions(out)
+	return append(local, hosts...), nil
+}
+
+// hostListTimeout bounds a host's listing: one that doesn't answer is unreachable, not a wait.
+const hostListTimeout = "5s"
+
+func (rexCLI) listOn(host string) ([]rexSession, error) {
+	args := []string{"do", "--all", "-e", sessionsScript, "--json"}
+	if host != "" {
+		args = append([]string{"--timeout", hostListTimeout}, args...)
+	}
+	// --all: otherwise rex do hears only the session this pane is in, and listing another
+	// session's blocks fails.
+	out, err := sh("", "rex", rexOn(host, args...)...)
+	if err != nil {
+		return nil, err
+	}
+	sessions, err := decodeSessions(out)
+	for n := range sessions {
+		sessions[n].ID = hostSession(host, sessions[n].ID)
+	}
+	return sessions, err
+}
+
+// rexOn is rex's arguments for host's server; "" is this machine's.
+func rexOn(host string, args ...string) []string {
+	if host == "" {
+		return args
+	}
+	return append([]string{"-S", host}, args...)
 }
 
 // decodeSessions reads what sessionsScript returns.
@@ -131,10 +168,10 @@ func inSession(cmd []string) []string {
 	return append([]string{"/bin/sh", "-c", sessionEnv, "sh"}, cmd...)
 }
 
-func (rexCLI) newSession(label, cwd, window string, cmd []string) (id, block string, err error) {
+func (rexCLI) newSession(host, label, cwd, window string, cmd []string) (id, block string, err error) {
 	// `rex new` starts the session in the background; the app stays where it is.
 	args := append([]string{"new", label, "--json", "--cwd", cwd, "--window", window, "--"}, inSession(cmd)...)
-	out, err := sh("", "rex", args...)
+	out, err := sh("", "rex", rexOn(host, args...)...)
 	if err != nil {
 		return "", "", err
 	}
@@ -146,12 +183,12 @@ func (rexCLI) newSession(label, cwd, window string, cmd []string) (id, block str
 		} `json:"initial_windows"`
 	}
 	if json.Unmarshal([]byte(out), &made) != nil || made.ID == "" {
-		return label, "", nil
+		return hostSession(host, label), "", nil
 	}
 	if len(made.Windows) > 0 && len(made.Windows[0].Blocks) > 0 {
 		block = made.Windows[0].Blocks[0]
 	}
-	return made.ID, block, nil
+	return hostSession(host, made.ID), block, nil
 }
 
 // call runs a method of Rex's API with args as its JSON object, and decodes the result into out
@@ -183,12 +220,19 @@ func (c rexCLI) createSession(label, window string, layout rexLayout) (string, e
 }
 
 func (rexCLI) kill(session string) error {
-	_, err := sh("", "rex", "kill", session)
+	host, id := splitSession(session)
+	_, err := sh("", "rex", rexOn(host, "kill", id)...)
 	return err
 }
 
 func (rexCLI) move(session, after string) error {
-	_, err := sh("", "rex", "session", "move", session, "--after", after)
+	host, id := splitSession(session)
+	afterHost, afterID := splitSession(after)
+	if host != afterHost {
+		// The sidebar orders each server's sessions apart.
+		return nil
+	}
+	_, err := sh("", "rex", rexOn(host, "session", "move", id, "--after", afterID)...)
 	return err
 }
 
@@ -196,7 +240,8 @@ func (rexCLI) move(session, after string) error {
 type rexClient struct {
 	ID   string `json:"client_id"`
 	Info struct {
-		Kind string `json:"kind"`
+		Kind  string `json:"kind"`
+		Label string `json:"label"`
 	} `json:"info"`
 	Principal struct {
 		Transport string `json:"transport"`
@@ -235,18 +280,51 @@ func pickApp(clients []rexClient) (string, error) {
 	return best.ID, nil
 }
 
-func (rexCLI) show(session string) error {
-	out, err := sh("", "rex", "client", "ls", "--json")
+// clientsOn lists the clients connected to host's server.
+func clientsOn(host string) ([]rexClient, error) {
+	out, err := sh("", "rex", rexOn(host, "client", "ls", "--json")...)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var data struct {
 		Clients []rexClient `json:"clients"`
 	}
-	if err := json.Unmarshal([]byte(out), &data); err != nil {
-		return err
+	err = json.Unmarshal([]byte(out), &data)
+	return data.Clients, err
+}
+
+// appOn is the client on host's server that is the app pickApp picks here: the one with its label,
+// since on another server no app connects over a unix socket.
+func appOn(host string) (string, error) {
+	here, err := clientsOn("")
+	if err != nil {
+		return "", err
 	}
-	client, err := pickApp(data.Clients)
+	app, err := pickApp(here)
+	if err != nil || host == "" {
+		return app, err
+	}
+	label := ""
+	for _, c := range here {
+		if c.ID == app {
+			label = c.Info.Label
+		}
+	}
+	there, err := clientsOn(host)
+	if err != nil {
+		return "", err
+	}
+	for _, c := range there {
+		if c.Info.Kind == "app" && label != "" && c.Info.Label == label {
+			return c.ID, nil
+		}
+	}
+	return "", fmt.Errorf("the Rex app here isn't connected to %s", host)
+}
+
+func (rexCLI) show(target string) error {
+	host, session := splitSession(target)
+	client, err := appOn(host)
 	if err != nil {
 		return err
 	}
@@ -259,11 +337,12 @@ for _, s in ipairs(rex.call("session.list").sessions or {}) do
 end
 error("no session " .. %[1]s, 0)
 `, strconv.Quote(session))
-	_, err = sh("", "rex", "-C", client, "do", "-e", script)
+	_, err = sh("", "rex", rexOn(host, "-C", client, "do", "-e", script)...)
 	return err
 }
 
-func (rexCLI) capture(session, block string, unwrap bool) (string, error) {
+func (rexCLI) capture(target, block string, unwrap bool) (string, error) {
+	host, session := splitSession(target)
 	args := []string{"capture", "-s", session}
 	if block != "" {
 		args = append(args, "-b", block)
@@ -272,19 +351,21 @@ func (rexCLI) capture(session, block string, unwrap bool) (string, error) {
 	if unwrap {
 		args = append(args, "--unwrap")
 	}
-	return sh("", "rex", args...)
+	return sh("", "rex", rexOn(host, args...)...)
 }
 
-func (rexCLI) submit(session, block, text string) error {
+func (rexCLI) submit(target, block, text string) error {
+	host, session := splitSession(target)
 	// --submit pastes and presses enter in one write, outside the paste, so the agent's editor
 	// takes the enter as a key and nothing typed meanwhile lands between them. After --: a reply
 	// that starts with a dash isn't a flag.
-	_, err := sh("", "rex", "send", "--submit", "-s", session, "-b", block, "--", text)
+	_, err := sh("", "rex", rexOn(host, "send", "--submit", "-s", session, "-b", block, "--", text)...)
 	return err
 }
 
-func (rexCLI) press(session, block, key string) error {
-	_, err := sh("", "rex", "send-key", "-s", session, "-b", block, key)
+func (rexCLI) press(target, block, key string) error {
+	host, session := splitSession(target)
+	_, err := sh("", "rex", rexOn(host, "send-key", "-s", session, "-b", block, key)...)
 	return err
 }
 
@@ -337,4 +418,151 @@ func (rexCLI) events(ctx context.Context, each func(rexEvent)) error {
 		}
 	}
 	return cmd.Wait()
+}
+
+// hostHelper is the label of the session foreman keeps on each agent host: rex.exec.session and
+// rex cp each need a session on the host to work in.
+const hostHelper = "foreman-host"
+
+// helpers caches each host's helper session by its ID.
+var helpers sync.Map
+
+// helper is host's helper session, started when it has none.
+func (rexCLI) helper(host string) (string, error) {
+	if id, ok := helpers.Load(host); ok {
+		return id.(string), nil
+	}
+	out, err := sh("", "rex", "-S", host, "ls", "--json")
+	if err != nil {
+		return "", err
+	}
+	var listed struct {
+		Sessions []struct {
+			ID    string `json:"session_id"`
+			Label string `json:"label"`
+		} `json:"sessions"`
+	}
+	if err := json.Unmarshal([]byte(out), &listed); err != nil {
+		return "", err
+	}
+	id := ""
+	for _, s := range listed.Sessions {
+		if s.Label == hostHelper {
+			id = s.ID
+		}
+	}
+	if id == "" {
+		// sleep for good: the session only holds the terminals Rex makes for exec and cp.
+		out, err := sh("", "rex", "-S", host, "new", hostHelper, "--json", "--", "sleep", "2147483647")
+		if err != nil {
+			return "", err
+		}
+		var made struct {
+			ID string `json:"session_id"`
+		}
+		if err := json.Unmarshal([]byte(out), &made); err != nil || made.ID == "" {
+			return "", fmt.Errorf("%s made no session to run in", host)
+		}
+		id = made.ID
+	}
+	helpers.Store(host, id)
+	return id, nil
+}
+
+// hostRunLua runs rex.args.argv in the helper session's host. Rex gives back what the terminal
+// shows, with tabs as spaces, so the command's output comes back in base64, whole.
+const hostRunLua = `
+local wrap = 'f=$(mktemp) || exit 125; "$@" >"$f" 2>&1; c=$?; base64 <"$f" | tr -d "\\n"; rm -f "$f"; exit $c'
+local argv = {"sh", "-c", wrap, "sh"}
+for _, v in ipairs(rex.args.argv) do argv[#argv + 1] = v end
+local r, err = rex.exec.session(argv, {timeout = rex.args.timeout})
+if not r then error(err, 0) end
+return {code = r.code, out = r.output, timed_out = r.timed_out or false}
+`
+
+func (c rexCLI) hostRun(host string, argv []string, timeout time.Duration) (string, error) {
+	out, err := c.inHelper(host, func(helper string) (string, error) {
+		args, _ := json.Marshal(map[string]any{"argv": argv, "timeout": int(timeout.Seconds())})
+		wait := timeout + 30*time.Second
+		return shInput(wait, string(args), "rex", "-S", host, "--timeout", wait.String(),
+			"do", "-s", helper, "-e", hostRunLua, "--args", "-", "--json")
+	})
+	if err != nil {
+		return "", err
+	}
+	var r struct {
+		Code     int    `json:"code"`
+		Out      string `json:"out"`
+		TimedOut bool   `json:"timed_out"`
+	}
+	if err := json.Unmarshal([]byte(out), &r); err != nil {
+		return "", fmt.Errorf("%s: %w", host, err)
+	}
+	b, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(r.Out), ""))
+	if err != nil {
+		return "", fmt.Errorf("%s: unreadable output: %w", host, err)
+	}
+	switch {
+	case r.TimedOut:
+		return string(b), fmt.Errorf("%s: %s timed out after %s", host, strings.Join(argv, " "), timeout)
+	case r.Code != 0:
+		if msg := strings.TrimSpace(string(b)); msg != "" {
+			return string(b), fmt.Errorf("%s: %s", host, errorLines(msg))
+		}
+		return string(b), fmt.Errorf("%s: %s exited %d", host, strings.Join(argv, " "), r.Code)
+	}
+	return string(b), nil
+}
+
+func (c rexCLI) hostCopy(host string, up bool, src, dst string) error {
+	_, err := c.inHelper(host, func(helper string) (string, error) {
+		args := []string{"cp", "-r", "-s", helper, src, host + ":" + dst}
+		if !up {
+			args = []string{"cp", "-r", "-s", helper, host + ":" + src, dst}
+		}
+		return shFor(hostCopyTimeout, "", "rex", args...)
+	})
+	return err
+}
+
+// hostCopyTimeout bounds a copy: a binary or a video over the tailnet.
+const hostCopyTimeout = 5 * time.Minute
+
+// inHelper runs call with host's helper session, starting a new one when the one it had is gone.
+func (c rexCLI) inHelper(host string, call func(helper string) (string, error)) (string, error) {
+	helper, err := c.helper(host)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", host, err)
+	}
+	out, err := call(helper)
+	if err != nil && strings.Contains(err.Error(), "not found") {
+		helpers.Delete(host)
+		if helper, err = c.helper(host); err != nil {
+			return "", fmt.Errorf("%s: %w", host, err)
+		}
+		out, err = call(helper)
+	}
+	return out, err
+}
+
+// shInput is sh with input on the command's stdin.
+func shInput(timeout time.Duration, input, name string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Stdin = strings.NewReader(input)
+	cmd.WaitDelay = 5 * time.Second
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if ctx.Err() == context.DeadlineExceeded {
+		return string(out), fmt.Errorf("%s: timed out after %s", name, timeout)
+	}
+	if err != nil {
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return string(out), errors.New(errorLines(msg))
+		}
+		return string(out), fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), err)
+	}
+	return string(out), nil
 }
