@@ -821,6 +821,8 @@ func run() error {
 			return runStack(rest, os.Stdout)
 		case "host":
 			return runHost(rest, os.Stdout)
+		case "rex-plugin":
+			return runRexPlugin()
 		case "statusline":
 			// Run by hand, there is nothing to read: a terminal would be waited on.
 			var in io.Reader = os.Stdin

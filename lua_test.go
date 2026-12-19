@@ -27,7 +27,8 @@ type rexHost struct {
 	// remoteOrigin answers rex.exec.session's git remote get-url origin, on the pane's host; ""
 	// is a directory outside git.
 	remoteOrigin string
-	remoteRan    []string // what rex.exec.session ran, and in which pane's directory
+	remoteRan    []string   // what rex.exec.session ran, and in which pane's directory
+	plugins      [][]string // the command of each rex.plugin it declared, its name first
 
 }
 
@@ -166,6 +167,11 @@ func newRexHost(t *testing.T) *rexHost {
 			return 1
 		})}),
 		"block": block,
+		"plugin": fn(func(L *lua.LState) int {
+			spec := L.CheckTable(1)
+			h.plugins = append(h.plugins, append([]string{spec.RawGetString("name").String()}, stringsOf(spec.RawGetString("command").(*lua.LTable))...))
+			return 0
+		}),
 	}))
 	if err := L.DoFile(filepath.Join("rex", "foreman.lua")); err != nil {
 		t.Fatal(err)
@@ -412,5 +418,30 @@ func TestPalettePage(t *testing.T) {
 		if err := h.do("foreman_page", ctx); err == nil || !strings.Contains(err.Error(), "Show Foreman Page: ") || ran != nil {
 			t.Errorf("ctx %v: err %v, ran %q", ctx, err, ran)
 		}
+	}
+}
+
+// The plugin is declared where ~/.local/bin/foreman has the command, and nowhere else: an older
+// foreman would exit at every start, and an older Rex has no rex.plugin.
+func TestPluginDeclaration(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	bin := filepath.Join(home, ".local", "bin", "foreman")
+	if h := newRexHost(t); len(h.plugins) != 0 {
+		t.Fatalf("declared %v with no foreman installed", h.plugins)
+	}
+	os.MkdirAll(filepath.Dir(bin), 0o755)
+	os.WriteFile(bin, []byte("an older foreman"), 0o755)
+	if h := newRexHost(t); len(h.plugins) != 0 {
+		t.Fatalf("declared %v for a foreman without rex-plugin", h.plugins)
+	}
+	os.WriteFile(bin, []byte("...rex-plugin..."), 0o755)
+	h := newRexHost(t)
+	if got := strings.Join(h.plugins[0], " "); len(h.plugins) != 1 || got != "foreman "+bin+" rex-plugin" {
+		t.Fatalf("declared %v", h.plugins)
+	}
+	h.L.GetGlobal("rex").(*lua.LTable).RawSetString("plugin", lua.LNil)
+	if err := h.L.DoFile(filepath.Join("rex", "foreman.lua")); err != nil {
+		t.Fatalf("a Rex without rex.plugin: %v", err)
 	}
 }

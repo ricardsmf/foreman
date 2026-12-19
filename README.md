@@ -877,6 +877,46 @@ reports, evidence and the agent's Rex session go.
 - A ticket or PR that couldn't be read (Jira or `gh` failed) is reported in the status line, not
   taken as still open.
 
+## Rex block plugin
+
+`foreman rex-plugin` is a Rex block plugin, run by the Rex server rather than by hand. It offers
+two block types, **Foreman** (`com.ricardsmf.foreman.board`, the board beside the queue) and
+**Foreman Queue** (`com.ricardsmf.foreman.queue`, `foreman queue`). Each block runs foreman in a
+pty, through the login shell, as the rest of Rex does: the server's own PATH has neither foreman
+nor what it runs. Rex draws the block as a terminal, so foreman looks and takes keys as it does
+in a shell pane. The command palette gains **Foreman: Refresh** (`^r`), **Show One Side / Both**
+(`^z`), **Switch Board / Queue** (`^l`) and **Restart**, which starts foreman again in the same
+pane. When foreman exits, the pane says so, and a key starts it again. A block survives a restart
+of the plugin or of the server, and foreman starts again in it at its next key.
+
+`rex/foreman.lua` declares the plugin with `rex.plugin` when the server has block plugins (Rex
+1.1) and `~/.local/bin/foreman` has the command, so an older foreman isn't started over and over.
+After an install, `rex config reload` restarts the plugin on the new build; the blocks stay.
+Settings, given as `settings = { … }` in the `rex.plugin` entry: `command` runs another program
+in foreman's place, and `cwd` is the directory it starts in (default `~`).
+
+Rex doesn't document the plugin protocol yet. This is what Rex 1.1.0-snapshot.3518 does:
+
+- Rex starts the program with `REX_PLUGIN_PIPES=3,4`: JSON lines come in on fd 3 and go out on
+  fd 4. Its stdout and stderr go to the server's log.
+- `hello` {api_revision, data_endpoint, state_dir, scratch_dir, settings} is answered by
+  `welcome` {api_revision, version, creators}, each creator as `block_creator.list` lists one,
+  with `ui: ["terminal"]` on its flavors.
+- A message with an `id` is a request, answered by `reply` {id, result} or {id, error}:
+  `block.create` and `block.restore` {block_id, flavor}, `block.call` {block_id, method, args},
+  `block.snapshot`, `terminal.open` and `ping`.
+- Each `block.event` {block_id, seq} is acked with `ack` {block_id, seq}. Without acks, Rex
+  takes the block for stuck after 5 seconds and restarts the plugin.
+- `shutdown` {grace_ms} is answered by `bye`, then the program exits.
+- A `ui: ["terminal"]` block gets Rex's own terminal and its methods (`format`, `write`,
+  `resize`…) beside the creator's; a block keeps the methods it was created with. Its first size
+  sends `terminal.open` {block_id, token, size, env}. The plugin connects to `data_endpoint`, a
+  Unix socket, sends `0x01` and the token's 16 bytes, and from then on writes the program's
+  output as it is. Rex sends frames of a type byte, a big-endian 32-bit length and the payload:
+  1 is input to type, 2 a resize (columns, rows, cell width and height in pixels, each a
+  big-endian 32-bit integer). Closing the socket ends the run, and Rex offers a key to start
+  again, which sends `terminal.open` once more.
+
 ## Config
 
 `~/.config/foreman/config.json` overrides the defaults, all optional; an unknown key is an error:

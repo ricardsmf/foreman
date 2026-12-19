@@ -7,6 +7,9 @@
 -- Show Foreman Page opens the PR of the agent in the focused pane, else its ticket, in a browser
 -- split beside that pane.
 --
+-- On a Rex server with block plugins it also declares foreman rex-plugin, which offers Foreman and
+-- Foreman Queue as block types.
+--
 -- In ~/.config/rex/init.lua:
 --
 --     package.path = os.getenv("HOME") .. "/projects/foreman/rex/?.lua;" .. package.path
@@ -147,6 +150,20 @@ local function page(ctx)
     local why = r.stderr:gsub("%s+$", "")
     error(why ~= "" and why or "foreman page failed", 0)
   end
+end
+
+-- foreman's board and queue as block types of their own (foreman rex-plugin), on a server that
+-- has block plugins and a foreman that has the command. An older foreman would exit at every start.
+local foreman_bin = (os.getenv("HOME") or "") .. "/.local/bin/foreman"
+local function has_plugin_command()
+  local f = io.open(foreman_bin, "rb")
+  if not f then return false end
+  local found = f:read("*a"):find("rex-plugin", 1, true) ~= nil
+  f:close()
+  return found
+end
+if rex.plugin and has_plugin_command() then
+  rex.plugin{ name = "foreman", command = { foreman_bin, "rex-plugin" } }
 end
 
 rex.action{
