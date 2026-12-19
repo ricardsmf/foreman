@@ -11,7 +11,9 @@ import (
 	"html"
 	"net"
 	"net/http"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -24,7 +26,7 @@ import (
 )
 
 // Atlassian's remote MCP, signed in with this app's own OAuth client (dynamic registration),
-// kept in the macOS Keychain apart from Claude Code's.
+// kept in the macOS Keychain apart from Claude Code's, or in a file where there is no keyring.
 
 const (
 	serverURL       = "https://mcp.atlassian.com/v2/mcp"
@@ -72,10 +74,17 @@ type keychainManifest struct {
 
 func partAccount(n int) string { return fmt.Sprintf("%s.%d", keychainAccount, n) }
 
+// signInFile keeps the sign-in where there is no keyring to keep it in, such as a Linux machine
+// with no Secret Service. Only its owner can read it.
+func signInFile() string { return filepath.Join(filepath.Dir(stateFile), "atlassian.json") }
+
 func loadStored() stored {
 	var s stored
 	raw, err := keyring.Get(keychainService, keychainAccount)
 	if err != nil {
+		if b, err := os.ReadFile(signInFile()); err == nil {
+			_ = json.Unmarshal(b, &s)
+		}
 		return s
 	}
 	var m keychainManifest
@@ -99,6 +108,34 @@ func saveStored(s stored) error {
 	if err != nil {
 		return err
 	}
+	if err := saveToKeyring(b); err != nil {
+		if ferr := saveToFile(b); ferr != nil {
+			return errors.Join(err, ferr)
+		}
+		return nil
+	}
+	// A sign-in saved to the file while the keyring was away would shadow nothing, but it would
+	// linger with a stale token.
+	_ = os.Remove(signInFile())
+	return nil
+}
+
+func saveToFile(b []byte) error {
+	path := signInFile()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return fmt.Errorf("saving the Atlassian sign-in: %w", err)
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return fmt.Errorf("saving the Atlassian sign-in: %w", err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return fmt.Errorf("saving the Atlassian sign-in: %w", err)
+	}
+	return nil
+}
+
+func saveToKeyring(b []byte) error {
 	old := storedParts()
 	n := 0
 	for rest := string(b); rest != ""; {
@@ -137,6 +174,7 @@ func signOut() {
 		_ = keyring.Delete(keychainService, partAccount(n))
 	}
 	_ = keyring.Delete(keychainService, keychainAccount)
+	_ = os.Remove(signInFile())
 }
 
 // oauthHandler implements auth.OAuthHandler: it serves the stored token, refreshes it when the

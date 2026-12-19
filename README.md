@@ -58,7 +58,10 @@ opens Script Editor.
 It talks to Atlassian's remote MCP (`mcp.atlassian.com/v2/mcp`) with its own OAuth client. The
 first run opens the browser to sign in; tokens live in the macOS Keychain under `foreman`,
 separate from Claude Code's, split across `atlassian-mcp.1`, `.2`… since one Keychain
-write takes at most 4 KB. The OAuth callback listens on `localhost:3127`.
+write takes at most 4 KB. Where there is no keyring, as on a Linux machine with no Secret
+Service, they live in `~/.local/state/foreman/atlassian.json`, which only its owner can read; a
+keyring that comes back takes them over at the next save. The OAuth callback listens on
+`localhost:3127`.
 
 ## Keys
 

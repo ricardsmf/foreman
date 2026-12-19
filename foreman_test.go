@@ -1357,6 +1357,7 @@ func TestAgentArgsPermissionMode(t *testing.T) {
 
 // Atlassian's tokens are about 9 KB, over what one Keychain write takes, so the sign-in is split.
 func TestStoredSplitsAcrossKeychainItems(t *testing.T) {
+	tempState(t)
 	keyring.MockInit()
 	big := stored{Tokens: &storedTokens{AccessToken: strings.Repeat("a", 4300), RefreshToken: strings.Repeat("r", 3600)}}
 	if err := saveStored(big); err != nil {
@@ -1388,6 +1389,43 @@ func TestStoredSplitsAcrossKeychainItems(t *testing.T) {
 	_ = keyring.Set(keychainService, keychainAccount, `{"tokens":{"access_token":"old"}}`)
 	if got := loadStored(); got.Tokens == nil || got.Tokens.AccessToken != "old" {
 		t.Errorf("legacy entry loaded %+v", got.Tokens)
+	}
+}
+
+// Without a keyring, as on a Linux machine with no Secret Service, the sign-in goes to a file only
+// its owner can read, and a keyring that comes back takes it over.
+func TestStoredFallsBackToAFile(t *testing.T) {
+	tempState(t)
+	keyring.MockInitWithError(errors.New("no secret service"))
+	t.Cleanup(keyring.MockInit)
+	if err := saveStored(stored{Tokens: &storedTokens{AccessToken: "file"}}); err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Stat(signInFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Mode().Perm() != 0o600 {
+		t.Errorf("sign-in file mode = %v", st.Mode().Perm())
+	}
+	if got := loadStored(); got.Tokens == nil || got.Tokens.AccessToken != "file" {
+		t.Fatalf("loaded %+v", got.Tokens)
+	}
+	keyring.MockInit()
+	if err := saveStored(stored{Tokens: &storedTokens{AccessToken: "keyring"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(signInFile()); !os.IsNotExist(err) {
+		t.Errorf("the file outlived a save to the keyring: %v", err)
+	}
+	if got := loadStored(); got.Tokens == nil || got.Tokens.AccessToken != "keyring" {
+		t.Fatalf("loaded %+v", got.Tokens)
+	}
+	keyring.MockInitWithError(errors.New("no secret service"))
+	saveStored(stored{Tokens: &storedTokens{AccessToken: "file"}})
+	signOut()
+	if _, err := os.Stat(signInFile()); !os.IsNotExist(err) {
+		t.Errorf("sign out left the file: %v", err)
 	}
 }
 
