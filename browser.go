@@ -1,7 +1,7 @@
 package main
 
 // Where a page opens: in terminal-browser beside the board when the board runs in Rex, else in
-// the system browser.
+// my browser (openURL, platform.go).
 
 import (
 	"encoding/json"
@@ -9,9 +9,6 @@ import (
 	"os"
 	"os/exec"
 )
-
-// openURL opens the URL in the system browser; tests put a fake here.
-var openURL = func(url string) { _ = exec.Command("open", url).Start() }
 
 // terminalBrowser runs terminal-browser and returns its stdout; tests put a fake here.
 var terminalBrowser = func(args ...string) (string, error) { return sh("", "terminal-browser", args...) }

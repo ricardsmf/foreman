@@ -15,7 +15,8 @@ import (
 )
 
 func textWidth(s string) int { return ansi.StringWidth(s) }
-func spaces(n int) string    { return strings.Repeat(" ", max(0, n)) }
+
+func spaces(n int) string { return strings.Repeat(" ", max(0, n)) }
 
 // cut shortens s to width columns, with an ellipsis where it cuts.
 func cut(s string, width int) string {
@@ -230,4 +231,93 @@ func titleTags(s string) []string {
 		t = t[len(m[0]):]
 	}
 	return out
+}
+
+func fit(text string, width int) string {
+	if width <= 0 {
+		return ""
+	}
+	cut := ansi.Truncate(text, width, "…")
+	return cut + strings.Repeat(" ", max(0, width-ansi.StringWidth(cut)))
+}
+
+// selected is a list's row under the cursor, on a background across the whole width.
+func selected(line string, width int) string {
+	return paint(bgSelected, line, width)
+}
+
+// hints lays out a footer's keys, "key what · key what", on as many lines as width needs, breaking
+// between keys so none is cut off.
+func hints(text string, width int) []string {
+	var lines []string
+	line, used := "", 0
+	for _, h := range strings.Split(text, " · ") {
+		key, what, _ := strings.Cut(h, " ")
+		w := ansi.StringWidth(h)
+		switch {
+		case used == 0:
+		case used+3+w > width:
+			lines = append(lines, line)
+			line, used = "", 0
+		default:
+			line += "   "
+			used += 3
+		}
+		line += fg(cSubtext, key)
+		if what != "" {
+			line += " " + fg(cOverlay, what)
+		}
+		used += w
+	}
+	return append(lines, line)
+}
+
+// divider is the rule over a pane of rows lines scrolled to scroll, naming the lines shown when
+// the text has more.
+func divider(width, scroll, rows, total int) string {
+	if total <= rows || rows <= 0 {
+		return fg(cSurface, strings.Repeat("─", width))
+	}
+	pos := fmt.Sprintf(" %d–%d of %d ", scroll+1, min(total, scroll+rows), total)
+	return fg(cSurface, strings.Repeat("─", max(0, width-ansi.StringWidth(pos)-2))) + fg(cOverlay, pos) + fg(cSurface, "──")
+}
+
+// scrollTo is the list's first row, moved just far enough to show the cursor.
+func scrollTo(top, cursor, rows, total int) int {
+	if cursor < top {
+		top = cursor
+	}
+	if cursor >= top+rows {
+		top = cursor - rows + 1
+	}
+	return max(0, min(top, max(0, total-rows)))
+}
+
+// window is the rows lines from *scroll on, padded with empty ones. It keeps *scroll within the text.
+func window(lines []string, scroll *int, rows int) []string {
+	*scroll = max(0, min(*scroll, len(lines)-rows))
+	var out []string
+	for n := 0; n < rows; n++ {
+		if at := *scroll + n; at < len(lines) {
+			out = append(out, lines[at])
+		} else {
+			out = append(out, "")
+		}
+	}
+	return out
+}
+
+// frame is the screen: rows lines of the body, then the footer's keys and the status line.
+func frame(body, footer []string, status string, statusColor color.Color, width, rows int) string {
+	lines := make([]string, 0, rows+len(footer)+1)
+	for _, l := range tall(body, rows) {
+		lines = append(lines, fit(l, width))
+	}
+	for _, l := range footer {
+		lines = append(lines, " "+fit(l, width-1))
+	}
+	if status != "" {
+		status = fg(statusColor, status)
+	}
+	return strings.Join(append(lines, " "+fit(status, width-1)), "\n")
 }

@@ -1,5 +1,7 @@
 package main
 
+// Jira through Atlassian's MCP (mcp.go): the tickets the board lists, and a ticket's detail.
+
 import (
 	"context"
 	"errors"

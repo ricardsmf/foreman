@@ -1,5 +1,8 @@
 package main
 
+// GitHub through gh: the open PRs the board and the queue list, with their checks, their reviews
+// and their threads.
+
 import (
 	"cmp"
 	"encoding/json"
@@ -13,8 +16,9 @@ import (
 	"time"
 )
 
-// Only work checkouts: ~/projects holds third-party clones whose PRs are noise here.
-var prRoot = filepath.Join(home, "work", "code")
+// prRoots are the roots whose checkouts' PRs the board lists; config.json's prRoots replaces them.
+// Only work checkouts by default: ~/projects holds third-party clones whose PRs are noise here.
+var prRoots = []string{filepath.Join(home, "work", "code")}
 
 // Pr is a PR in the board's row shape: key `repo#n`, status, author as assignee.
 type Pr struct {
@@ -81,13 +85,13 @@ type PrView struct {
 
 var githubRemote = regexp.MustCompile(`(?i)github\.com[:/]([^/]+/[^/]+?)(?:\.git)?/?$`)
 
-// checkouts maps owner/name to the local checkout, for checkouts under prRoot whose origin is on GitHub.
+// checkouts maps owner/name to the local checkout, for checkouts under prRoots whose origin is on GitHub.
 func checkouts() map[string]string {
 	out := map[string]string{}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	for _, dir := range listRepos() {
-		if !strings.HasPrefix(dir, prRoot+"/") {
+		if !slices.ContainsFunc(prRoots, func(root string) bool { return strings.HasPrefix(dir, root+"/") }) {
 			continue
 		}
 		wg.Go(func() {

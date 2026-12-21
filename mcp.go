@@ -12,7 +12,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -352,7 +351,7 @@ func (h *oauthHandler) login(ctx context.Context, challenges []oauthex.Challenge
 		return err
 	}
 	h.log("Opening the browser to sign in to Atlassian…\n" + authURL)
-	_ = exec.Command("open", authURL).Start()
+	openURL(authURL)
 	var code string
 	select {
 	case r := <-codes:

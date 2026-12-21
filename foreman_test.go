@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -1302,22 +1303,30 @@ func TestLoadConfig(t *testing.T) {
 }
 
 // The prompt reaches the agent as one argument, whatever it holds, from a file larger than the
-// 64 KB an older Rex server takes in a request.
+// 64 KB an older Rex server takes in a request. One larger than an argument can be on this system,
+// which is 128 KB on Linux, stays in its file, and the agent is told to read it.
 func TestAgentCommandPassesThePrompt(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "prompt.md")
-	prompt := "# FLD-1: \"x\" $HOME `y`\n\n" + strings.Repeat("a", 200_000)
-	if err := os.WriteFile(file, []byte(prompt), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cmd := agentCommand(agentClaude, file)
-	// Stand in for the agent: print the last argument. The shell, its script and the file come first.
-	cmd = append(cmd[:4:4], "/usr/bin/printf", "%s")
-	out, err := exec.Command(cmd[0], cmd[1:]...).Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(out) != prompt {
-		t.Errorf("got %d bytes, want the %d-byte prompt", len(out), len(prompt))
+	head := "# FLD-1: \"x\" $HOME `y`\n\n"
+	for _, size := range []int{100_000, 200_000, 1_000_000} {
+		file := filepath.Join(t.TempDir(), "prompt.md")
+		prompt := head + strings.Repeat("a", size)
+		if err := os.WriteFile(file, []byte(prompt), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cmd := agentCommand(agentClaude, file)
+		// Stand in for the agent: print the last argument. The shell, its script and the file come first.
+		cmd = append(cmd[:4:4], "/usr/bin/printf", "%s")
+		out, err := exec.Command(cmd[0], cmd[1:]...).Output()
+		if err != nil {
+			t.Fatalf("%d bytes: %v", size, err)
+		}
+		whole := size < 120_000 || (runtime.GOOS != "linux" && size < 900_000)
+		switch got := string(out); {
+		case whole && got != prompt:
+			t.Errorf("got %d bytes, want the %d-byte prompt", len(got), len(prompt))
+		case !whole && (len(got) > 1000 || !strings.Contains(got, file)):
+			t.Errorf("a %d-byte prompt: got %d bytes, want the agent told to read %s", size, len(got), file)
+		}
 	}
 }
 

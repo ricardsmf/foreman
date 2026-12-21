@@ -146,7 +146,7 @@ func syncStack(steps []syncStep, dryRun bool, progress func(string)) ([]synced, 
 	}
 	repo := steps[0].Pr.Checkout
 	if repo == "" {
-		return nil, fmt.Errorf("no checkout of %s under %s", steps[0].Pr.Repo, tilde(prRoot))
+		return nil, fmt.Errorf("no checkout of %s under %s", steps[0].Pr.Repo, strings.Join(mapTilde(prRoots), " or "))
 	}
 	s := &stackSync{repo: repo, dryRun: dryRun, progress: progress, changed: map[string]bool{}}
 	progress("Fetching origin…")

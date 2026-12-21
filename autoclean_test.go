@@ -167,6 +167,14 @@ func TestAutoCleanup(t *testing.T) {
 	dispatch("fix:app#10", byHand, "", "")
 	ended("10", "MERGED", head, "rf/fld-10-a")
 
+	// On an agent host: its directory is one there, whatever this machine has at that path.
+	head = pushed("rf/fld-11-a", wt("fld-11"))
+	dispatch("FLD-11", wt("fld-11"), "app#11", "")
+	if _, err := updateState(func(s *State) { s.change("FLD-11", func(d *Dispatched) { d.Host = "vps" }) }); err != nil {
+		t.Fatal(err)
+	}
+	ended("11", "MERGED", head, "rf/fld-11-a")
+
 	asked := []string{}
 	old := prFinal
 	prFinal = func(dir, num string) (prOutcome, error) {
@@ -178,6 +186,9 @@ func TestAutoCleanup(t *testing.T) {
 	said := autoCleanup([]Pr{{Key: "app#6"}})
 	if slices.Contains(asked, "6") {
 		t.Error("asked GitHub about an open PR")
+	}
+	if _, ok := loadState().Dispatched["FLD-11"]; !ok || !exists(wt("fld-11")) || slices.Contains(asked, "11") {
+		t.Error("removed what is at the path of a dispatch on an agent host")
 	}
 	for _, name := range []string{"fld-1", "fld-7", "pr-8", "fld-9"} {
 		if exists(wt(name)) {

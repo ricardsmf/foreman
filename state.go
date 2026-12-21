@@ -1,5 +1,8 @@
 package main
 
+// The state file: every dispatch and what the board remembers between runs, shared by each foreman
+// that runs, under a lock.
+
 import (
 	"encoding/json"
 	"os"
@@ -37,7 +40,7 @@ type Dispatched struct {
 	// Kept is why its worktree stayed when its PR ended, which autoCleanup would have removed:
 	// "uncommitted changes", "agent working"…
 	Kept string `json:"kept,omitempty"`
-	// Host is the agent host it runs on, "" for this Mac. Dir is then a path there, and Branch
+	// Host is the agent host it runs on, "" for this machine. Dir is then a path there, and Branch
 	// the branch its worktree is on, Repo the repo's checkout here, which its commits are fetched
 	// into (hostWorkRef), and HostEvidence its evidence directory there.
 	Host         string `json:"host,omitempty"`

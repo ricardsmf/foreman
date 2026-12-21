@@ -39,12 +39,13 @@ func TestWaitSettleFor(t *testing.T) {
 	}
 }
 
-// config.json's roots replace where the repos are looked for.
+// config.json's roots replace where the repos are looked for, and its prRoots which of them have
+// their PRs listed.
 func TestRootsFromConfig(t *testing.T) {
-	oldConfig, oldRoots, oldHosts := configFile, repoRoots, agentHosts
-	t.Cleanup(func() { configFile, repoRoots, agentHosts = oldConfig, oldRoots, oldHosts })
+	oldConfig, oldRoots, oldPrRoots, oldHosts := configFile, repoRoots, prRoots, agentHosts
+	t.Cleanup(func() { configFile, repoRoots, prRoots, agentHosts = oldConfig, oldRoots, oldPrRoots, oldHosts })
 	configFile = filepath.Join(t.TempDir(), "config.json")
-	if err := os.WriteFile(configFile, []byte(`{"roots": ["~/code", "/srv/repos"]}`), 0o644); err != nil {
+	if err := os.WriteFile(configFile, []byte(`{"roots": ["~/code", "/srv/repos"], "prRoots": ["~/code"]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := loadConfig(); err != nil {
@@ -52,6 +53,9 @@ func TestRootsFromConfig(t *testing.T) {
 	}
 	if want := []string{filepath.Join(home, "code"), "/srv/repos"}; !slices.Equal(repoRoots, want) {
 		t.Errorf("roots %q, want %q", repoRoots, want)
+	}
+	if want := []string{filepath.Join(home, "code")}; !slices.Equal(prRoots, want) {
+		t.Errorf("prRoots %q, want %q", prRoots, want)
 	}
 }
 

@@ -6,7 +6,6 @@ package main
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -23,7 +22,7 @@ const dispatchUsage = `usage: foreman dispatch [options] [TEXT | -]
 With none of --ticket, --pr and --review, TEXT is the task. With one, TEXT is optional extra
 context. "-" reads TEXT from stdin. Options go before TEXT.
 
-  --repo NAME     a repo under ~/work/code or ~/projects, by directory name or path
+  --repo NAME     a repo foreman repos lists, by directory name or path
                   (a ticket defaults to its project's last repo; a task without one has no repo,
                   and runs in a scratch directory of its own)
   --ticket KEY    work on a Jira ticket
@@ -39,9 +38,9 @@ context. "-" reads TEXT from stdin. Options go before TEXT.
   --title TITLE   the task's title (default: TEXT's first line), or a fix's (default: the PR's)
   --base BRANCH   a task's worktree starts from BRANCH, origin's else the local one, for work
                   stacked on another (default: origin/develop, else origin's default branch)
-  --host NAME     run a ticket's or a task's agent on that agent host, or on this Mac with mac
-                  (default: where the ticket ran before, else the host config.json gives the
-                  repo's owner, else this Mac)
+  --host NAME     run a ticket's or a task's agent on that agent host, or on this machine with
+                  here (default: where the ticket ran before, else the host config.json gives
+                  the repo's owner, else this machine)
   --again         start even though the ticket's or PR's agent session is still open
   --notify        show the result line, or the failure, as a notification too: for a dispatch
                   started where nobody reads its output, as from Rex's command palette`
@@ -101,18 +100,14 @@ func parseDispatchArgs(argv []string, stdin io.Reader) (dispatchArgs, error) {
 	case a.base != "" && (a.ticket != "" || a.pr != "" || a.review != "" || a.repo == "" || a.noWorktree):
 		return a, errors.New("--base is for a task in a repo, in a worktree of its own")
 	case a.host != "" && (a.review != "" || a.pr != ""):
-		return a, errors.New("--host is for a ticket or a task: reviews and fixes of a PR run on this Mac")
+		return a, errors.New("--host is for a ticket or a task: reviews and fixes of a PR run on this machine")
 	}
 	return a, nil
 }
 
 // resolveRepo finds a repo among repos by path or by directory name.
 func resolveRepo(arg string, repos []string) (string, error) {
-	path := arg
-	if rest, ok := strings.CutPrefix(path, "~/"); ok {
-		path = filepath.Join(home, rest)
-	}
-	if abs, err := filepath.Abs(path); err == nil && slices.Contains(repos, filepath.Clean(abs)) {
+	if abs, err := filepath.Abs(expandHome(arg)); err == nil && slices.Contains(repos, filepath.Clean(abs)) {
 		return filepath.Clean(abs), nil
 	}
 	var found []string
@@ -128,14 +123,6 @@ func resolveRepo(arg string, repos []string) (string, error) {
 		return "", fmt.Errorf("no repo %q under %s", arg, strings.Join(mapTilde(repoRoots), " or "))
 	}
 	return "", fmt.Errorf("%q names %s; give its path", arg, strings.Join(mapTilde(found), " and "))
-}
-
-func mapTilde(paths []string) []string {
-	out := make([]string, len(paths))
-	for n, p := range paths {
-		out[n] = tilde(p)
-	}
-	return out
 }
 
 // resolveAgent takes claude, auto or yolo, or an agent's label.
@@ -173,7 +160,7 @@ func findPr(key string) (Pr, error) {
 		pr.Summary, pr.URL, pr.Branch = v.Title, v.URL, v.HeadRefName
 		return pr, nil
 	}
-	return Pr{}, fmt.Errorf("no GitHub checkout of %s under %s", name, tilde(prRoot))
+	return Pr{}, fmt.Errorf("no GitHub checkout of %s under %s", name, strings.Join(mapTilde(prRoots), " or "))
 }
 
 // githubName is the repo's name in a PR's URL, github.com/<owner>/<name>/pull/<n>, else fallback.
@@ -257,7 +244,7 @@ func dispatchFrom(a dispatchArgs) (string, error) {
 			return "", err
 		}
 		if h := state.Dispatched[reviewed].Host; h != "" {
-			return "", fmt.Errorf("%s's worktree is on %s; a review reads it on this Mac", reviewed, h)
+			return "", fmt.Errorf("%s's worktree is on %s; a review reads it on this machine", reviewed, h)
 		}
 		repo = workRepo(state.Dispatched[reviewed].Dir)
 	case a.pr != "":
@@ -314,94 +301,4 @@ func dispatchFrom(a dispatchArgs) (string, error) {
 		return "", fmt.Errorf("%s: %w", cmp.Or(key, reviewed, "task"), err)
 	}
 	return text, nil
-}
-
-// A repoInfo is a repo a dispatch can go to, as the repos command reports it.
-type repoInfo struct {
-	Name string `json:"name"`
-	Path string `json:"path"`
-	// Agent is the agent a dispatch there starts on.
-	Agent string `json:"agent"`
-	// Here is whether the directory asked about is inside the repo or one of its worktrees.
-	Here bool `json:"here,omitempty"`
-}
-
-// runRepos lists the repos a dispatch takes, each with the agent it would start on, and the
-// agents there are: what a picker outside foreman shows, such as the one in Rex's palette.
-func runRepos(argv []string, out io.Writer) error {
-	fs := newFlags("repos")
-	asJSON := fs.Bool("json", false, "")
-	dir := fs.String("in", "", "")
-	origin := fs.String("origin", "", "")
-	if _, err := parseFlags(fs, argv, 0); err != nil {
-		return err
-	}
-	if *dir == "" {
-		*dir, _ = os.Getwd()
-	}
-	here, s, clone := repoAt(*dir), loadState(), remoteRepo(*origin)
-	infos := []repoInfo{}
-	nameW, pathW := 0, 0
-	for _, r := range listRepos() {
-		info := repoInfo{Name: filepath.Base(r), Path: r, Agent: defaultAgent(s, r), Here: samePath(r, here)}
-		if clone != "" && !info.Here {
-			url, _ := sh("", "git", "-C", r, "remote", "get-url", "origin")
-			info.Here = remoteRepo(url) == clone
-		}
-		infos = append(infos, info)
-		nameW, pathW = max(nameW, len(info.Name)), max(pathW, len(tilde(r)))
-	}
-	if *asJSON {
-		enc := json.NewEncoder(out)
-		enc.SetIndent("", "  ")
-		return enc.Encode(struct {
-			Repos  []repoInfo `json:"repos"`
-			Agents []Agent    `json:"agents"`
-			// NoRepoAgent is the agent a task with no repo starts on.
-			NoRepoAgent string `json:"noRepoAgent"`
-		}{infos, agents, defaultAgent(s, "")})
-	}
-	for _, r := range infos {
-		note := ""
-		if r.Here {
-			note = "  here"
-		}
-		if _, err := fmt.Fprintf(out, "%-*s  %-*s  %s%s\n", nameW, r.Name, pathW, tilde(r.Path), r.Agent, note); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// remoteRepo is the owner/name a remote URL ends in, lowercased, in any of git's URL forms
-// (scheme://user@host:port/o/r.git, user@host:o/r): a clone on another host may reach the same repo
-// by another URL. "" when the URL has no owner and name.
-func remoteRepo(url string) string {
-	url = strings.ToLower(strings.TrimSpace(url))
-	url = strings.TrimSuffix(strings.TrimSuffix(url, "/"), ".git")
-	parts := strings.FieldsFunc(url, func(r rune) bool { return r == '/' || r == ':' })
-	if len(parts) < 2 {
-		return ""
-	}
-	return parts[len(parts)-2] + "/" + parts[len(parts)-1]
-}
-
-// repoAt is the main checkout of the repo dir is in, from anywhere inside it or inside one of its
-// worktrees; "" outside git.
-func repoAt(dir string) string {
-	for d := filepath.Clean(dir); ; d = filepath.Dir(d) {
-		if main := mainCheckout(d); main != "" {
-			return main
-		}
-		if d == filepath.Dir(d) {
-			return ""
-		}
-	}
-}
-
-// samePath is whether a and b are one directory, by whatever symlink each was reached.
-func samePath(a, b string) bool {
-	ra, errA := filepath.EvalSymlinks(a)
-	rb, errB := filepath.EvalSymlinks(b)
-	return errA == nil && errB == nil && ra == rb
 }

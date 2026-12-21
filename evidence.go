@@ -1,12 +1,12 @@
 package main
 
-// The evidence page: what an agent saved, in one page that `v` opens beside the board.
+// Evidence: the directory an agent writes its report and evidence to, what it holds, and the page
+// of it that `v` opens beside the board.
 
 import (
 	"html/template"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -14,12 +14,43 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
+// evidenceDir is where the agent on a ticket or PR writes its report and evidence, e.g. …/evidence/fld-1671.
+func evidenceDir(key string) string { return filepath.Join(evidenceRoot, keySlug(key)) }
+
+// resetEvidence empties the key's evidence directory, so the queue never shows a previous run's
+// report.
+func resetEvidence(key string) error {
+	dir := evidenceDir(key)
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	return os.MkdirAll(dir, 0o755)
+}
+
+var (
+	imageExt = []string{".png", ".jpg", ".jpeg", ".gif", ".webp"}
+	videoExt = []string{".webm", ".mp4", ".mov"}
+)
+
+// evidence lists the media in dir, images and videos first, then terminal captures.
+func evidence(dir string) (media, captures []string) {
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		ext := strings.ToLower(filepath.Ext(e.Name()))
+		p := filepath.Join(dir, e.Name())
+		switch {
+		case slices.Contains(imageExt, ext), slices.Contains(videoExt, ext):
+			media = append(media, p)
+		case ext == ".txt":
+			captures = append(captures, p)
+		}
+	}
+	return media, captures
+}
+
 // evidencePageName is the page in the evidence directory: hidden, so evidence() doesn't count it
 // and no agent writes it.
 const evidencePageName = ".evidence.html"
-
-// openFiles opens files in their default apps; tests put a fake here.
-var openFiles = func(paths ...string) error { return exec.Command("open", paths...).Start() }
 
 type evidenceFile struct{ Name, Href, Text string }
 

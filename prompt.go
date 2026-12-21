@@ -1,0 +1,299 @@
+package main
+
+// What a dispatched agent is told: the prompt of a ticket, a task and a fix, and the sections they
+// share.
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// ticketPrompt is what the agent starts with. skill is the poteto-mode skill's path, or empty to
+// leave the skill out.
+func ticketPrompt(d Dispatch, cwd, branch, ticket, skill string) string {
+	return ticketPromptIn(cwd, d, cwd, branch, ticket, skill)
+}
+
+// ticketPromptIn is ticketPrompt with the repo's skills read from skillsIn, as taskPromptIn.
+func ticketPromptIn(skillsIn string, d Dispatch, cwd, branch, ticket, skill string) string {
+	issue := d.Issue
+	note := ""
+	if d.Worktree {
+		note = " (a git worktree created for this ticket)"
+	}
+	lines := []string{
+		fmt.Sprintf("# %s: %q", issue.Key, issue.Summary),
+		"",
+		fmt.Sprintf("You are implementing Jira ticket %s.", issue.Key),
+		"Working directory: " + cwd,
+		"Branch: " + branch + note,
+		"",
+		"## Ticket",
+		"",
+		ticket,
+	}
+	if d.Context != "" {
+		lines = append(lines, "", "## Extra context from me", "", d.Context)
+	}
+	lines = append(lines, skillsSection(skillsIn)...)
+	lines = append(lines, methodSection(skill, "ticket")...)
+	lines = append(lines,
+		"",
+		"## Workflow",
+		"",
+		"1. **Understand.** Read the relevant code and the repo's AGENTS.md / CLAUDE.md before changing anything. If the ticket is ambiguous, ask instead of guessing, as below.",
+		"2. **Name the oracle.** For each acceptance criterion, name the check that shows it met: a test, a command's output, or a comparison against a reference that is already right. "+oracleRule,
+		"3. **Implement** to the ticket's acceptance criteria. Keep scope to the ticket; respect its constraints and out-of-scope notes.",
+		"4. **Verify.** Build, run the tests and linters that cover what you touched, and run every oracle until it is green.",
+		"5. **Show it working.** Capture evidence that the change does what the ticket asks, as described below.",
+		"6. **Commit** on this branch. Do not push, open a PR, or change the Jira ticket.",
+		"7. **Report**: write the report below, with each oracle's result before and after the change, then finish with the same summary in your final message.",
+	)
+	lines = append(lines, oracleSection()...)
+	lines = append(lines, askSection...)
+	lines = append(lines, reportSection(issue.Key, true)...)
+	return strings.Join(lines, "\n")
+}
+
+// taskPrompt is what the agent on a task starts with. skill is the poteto-mode skill's path, or
+// empty to leave the skill out.
+func taskPrompt(key, title, task, cwd, branch string, worktree bool, skill string) string {
+	return taskPromptIn(cwd, key, title, task, cwd, branch, worktree, skill)
+}
+
+// taskPromptIn is taskPrompt with the repo's skills read from skillsIn: cwd may be on another
+// machine, and the repo's checkout here has the same skills.
+func taskPromptIn(skillsIn, key, title, task, cwd, branch string, worktree bool, skill string) string {
+	note := ""
+	if worktree {
+		note = " (a git worktree created for this task)"
+	}
+	lines := []string{
+		fmt.Sprintf("# %s: %q", key, title),
+		"",
+		"You are working on a task I'm giving you directly; there is no Jira ticket behind it.",
+		"Working directory: " + cwd,
+		"Branch: " + branch + note,
+		"",
+		"## Task",
+		"",
+		task,
+	}
+	lines = append(lines, skillsSection(skillsIn)...)
+	lines = append(lines, methodSection(skill, "task")...)
+	lines = append(lines,
+		"",
+		"## Workflow",
+		"",
+		"1. **Understand.** Read the relevant code and the repo's AGENTS.md / CLAUDE.md before changing anything. If the task is ambiguous, ask instead of guessing, as below.",
+		"2. **Set the target and its oracle**, for a change. State the result that means done as something you can observe (a behaviour, an output, a number), and name the oracle that checks it: a test, a command, or a comparison against a reference that is already right. "+oracleRule,
+		"3. **Do the task**, and only it. If it asks a question or an investigation rather than a change, answer it in the report and leave the code as it is.",
+		"4. **Verify** a change: build, run the tests and linters that cover what you touched, and run the oracle until it is green.",
+		"5. **Show it working.** Capture evidence that the change does what the task asks, as described below.",
+		"6. **Commit** a change on this branch. Do not push, open a PR, or post to GitHub or Jira.",
+		"7. **Report**: write the report below (for a change, with the oracle's result before and after), then finish with the same summary in your final message.",
+	)
+	lines = append(lines, oracleSection()...)
+	lines = append(lines, askSection...)
+	lines = append(lines, reportSection(key, true)...)
+	return strings.Join(lines, "\n")
+}
+
+// noRepoTaskPrompt is what the agent on a task with no repo starts with: most are questions, so
+// the report is where the work lands, and there is no branch to commit on.
+func noRepoTaskPrompt(key, title, task, cwd, skill string) string {
+	lines := []string{
+		fmt.Sprintf("# %s: %q", key, title),
+		"",
+		"You are working on a task I'm giving you directly; there is no Jira ticket behind it, and no repo.",
+		"Working directory: " + cwd + " (an empty scratch directory for this task; cleaning the task up removes it)",
+		"",
+		"## Task",
+		"",
+		task,
+	}
+	lines = append(lines, methodSection(skill, "task")...)
+	lines = append(lines,
+		"",
+		"## Workflow",
+		"",
+		"1. **Understand** what I'm asking. If it is ambiguous, ask instead of guessing, as below.",
+		"2. **Do the task**, and only it: find the answer from the sources that hold it (files on this machine, the tools you have, the web), and say where a fact came from. Change nothing outside the working directory unless the task asks for it.",
+		"3. **Report**: write the report below, then finish with the same summary in your final message.",
+	)
+	lines = append(lines, askSection...)
+	dir := evidenceDir(key)
+	return strings.Join(append(lines,
+		"",
+		"## Report",
+		"",
+		"My review queue reads your report from `"+dir+"/report.md`. Write it when you finish, and also before you stop to ask me something, so the question is in it. Start it with a `# ` line that gives the answer, or the outcome, in one sentence.",
+		"The report gives the answer and what it rests on: the files, pages and commands you read, with the output that matters. Save anything worth keeping beside it (screenshots, captures, files): the working directory goes when the task is cleaned up.",
+		"That directory is for me only. Never attach, upload or link these files anywhere.",
+	), "\n")
+}
+
+// fixPrompt is what the agent fixing a PR starts with. discussion is the PR's reviews and comments
+// as markdown; ticket is the ticket named by ticketKey, empty when it couldn't be read. me is my
+// GitHub login: on a PR of mine, on a branch of its own, the agent publishes the fix once it is
+// green (see publishesFix).
+func fixPrompt(d PrDispatch, v PrView, discussion, ticketKey, ticket, cwd, me string, reused bool) string {
+	pr := d.Pr
+	head, base := v.HeadRefName, v.BaseRefName
+	publish := publishesFix(me != "" && strings.EqualFold(v.Author.Login, me), head)
+	where := "a git worktree created for this fix"
+	if reused {
+		where = "a worktree that already had it checked out, so it may hold work of its own: check `git status`, and `git log` against `origin/" + head + "`, before you start"
+	}
+	lines := []string{
+		fmt.Sprintf("# Fix %s#%d: %q", pr.Repo, pr.Number, v.Title),
+		"",
+		fmt.Sprintf("You are fixing a pull request by %s on its own branch.", v.Author.Login),
+		"Working directory: " + cwd,
+		fmt.Sprintf("Branch: %s, tracking origin/%s (%s).", head, head, where),
+		fmt.Sprintf("The PR's changes: `git diff origin/%s...HEAD` (`%s` → `%s`).", base, head, base),
+	}
+	if d.Context != "" {
+		lines = append(lines, "", "## What to fix", "", d.Context)
+	}
+	lines = append(lines, "", "## Pull request", "", prMarkdown(pr, v), "", discussion)
+	if ticket != "" {
+		lines = append(lines, "", "## Jira ticket", "", ticket)
+	} else if ticketKey != "" {
+		lines = append(lines, "", fmt.Sprintf("The PR mentions %s, but the ticket could not be read.", ticketKey))
+	}
+	skills := skillsSection(cwd)
+	if publish && len(skills) > 0 {
+		// The workflow's publish step is what the usual limit leaves out.
+		skills[len(skills)-1] = "The workflow's limits win over a skill's: leave out any part of a skill that opens a PR or posts to Jira or Slack. Pushing this branch and answering this PR's threads go as the workflow says."
+	}
+	lines = append(lines, skills...)
+	scope := "Address each unresolved review thread and each review comment that asks for a change."
+	if d.Context != "" {
+		scope = "Do what the What to fix section asks; the review comments are its context."
+	}
+	acceptance := ""
+	if ticket != "" {
+		acceptance = ", the ticket's acceptance criteria"
+	}
+	understand := "1. **Understand.** Read the repo's AGENTS.md / CLAUDE.md, the PR description" + acceptance + ", the review comments and the code they point at. If a comment is ambiguous, ask instead of guessing, as below."
+	verify := []string{
+		"3. **Verify.** Build, and run the tests and linters that cover what you touched.",
+		"4. **Show it working.** Capture evidence that the fix does what the comments ask, as described below.",
+		"5. **Commit** on this branch, on top of the PR's commits, leaving them as they are.",
+	}
+	lines = append(lines, "", "## Workflow", "", understand)
+	if publish {
+		lines = append(lines, "2. **Fix.** "+scope+" Keep to the PR's scope. A comment you think is wrong or already handled: leave the code as it is and say why, on its thread and in the report.")
+		lines = append(lines, verify...)
+		lines = append(lines,
+			"6. **Publish**, once the build, tests and linters that cover the change are green: push the branch with a plain `git push`, never with force; reply on each review thread you addressed with what changed, or why you left the code as it is; resolve the threads you fixed; and update the PR description where your change makes it wrong. `gh api graphql` has `addPullRequestReviewThreadReply` and `resolveReviewThread`, and `gh pr edit --body-file` sets the description. With a check still red, don't push, reply or resolve: say in the report which one and why.",
+			"7. **Report**: for each comment, what you changed or why you didn't, then how you verified it and what you pushed and posted. Write it as described below and end your final message with it.",
+			"",
+			"Ask me first, in your report, before you change the Jira ticket, post to Slack, or touch production data.",
+		)
+	} else {
+		lines = append(lines, "2. **Fix.** "+scope+" Keep to the PR's scope. A comment you think is wrong or already handled: leave the code as it is and say why in the report, so I can answer the reviewer.")
+		lines = append(lines, verify...)
+		lines = append(lines,
+			"6. **Report**: for each comment, what you changed or why you didn't, then how you verified it. Write it as described below and end your final message with it.",
+			"",
+			"Leave pushing and answering the reviewers to me: do not push, reply to or resolve comments, or change the PR or the Jira ticket.",
+		)
+	}
+	lines = append(lines, askSection...)
+	lines = append(lines, reportSection(fixKey(pr.Key), true)...)
+	return strings.Join(lines, "\n")
+}
+
+// methodSkill is the poteto-mode skill's path for a dispatch that follows it, else "".
+func methodSkill(poteto bool) (string, error) {
+	if !poteto {
+		return "", nil
+	}
+	return potetoSkill()
+}
+
+// methodSection points the agent at the poteto-mode skill, under the workflow that follows it.
+func methodSection(skill, what string) []string {
+	if skill == "" {
+		return nil
+	}
+	return []string{
+		"",
+		"## Method",
+		"",
+		"Work in poteto-mode: read `" + skill + "` first and follow it, with the playbook that fits this " + what + ".",
+		"Where it differs from the workflow below, the workflow wins: ask me when the " + what + " is ambiguous, and end with the commit and the report in place of the Opening a PR playbook.",
+	}
+}
+
+// potetoSkill is the installed pstack's poteto-mode skill. Its path holds the plugin's version,
+// so each dispatch looks it up.
+func potetoSkill() (string, error) {
+	b, err := os.ReadFile(installedPlugins)
+	if err != nil {
+		return "", fmt.Errorf("poteto-mode: %w", err)
+	}
+	var v struct {
+		Plugins map[string][]struct {
+			InstallPath string `json:"installPath"`
+		} `json:"plugins"`
+	}
+	if err := json.Unmarshal(b, &v); err != nil {
+		return "", fmt.Errorf("poteto-mode: %s: %w", tilde(installedPlugins), err)
+	}
+	for _, p := range v.Plugins["pstack@cursor-plugins"] {
+		if skill := filepath.Join(p.InstallPath, "skills", "poteto-mode", "SKILL.md"); exists(skill) {
+			return skill, nil
+		}
+	}
+	return "", fmt.Errorf("poteto-mode: %s lists no pstack plugin with the skill", tilde(installedPlugins))
+}
+
+// oracleRule is what a task's and a ticket's oracle step share: the check runs before the change,
+// so it can't be written to fit it.
+const oracleRule = "Run it before you change code and see it red: an oracle that is already green checks nothing. Where nothing can be red first (a refactor, a copy change), the oracle is the check that must stay green."
+
+// askSection tells an implementing agent how to ask me: in its report, which it stops on.
+var askSection = []string{
+	"",
+	"## Asking",
+	"",
+	"When you need an answer from me to go on, put the question in your report, with the choices you see and the one you would take, and stop to ask me. My answer comes as a message.",
+}
+
+// reportSection tells the agent where its report and evidence go and that they are for me alone.
+func reportSection(key string, implementing bool) []string {
+	dir := evidenceDir(key)
+	out := []string{
+		"",
+		"## Report and evidence",
+		"",
+		"My review queue reads your report from `" + dir + "/report.md`. Write it when you finish, and also before you stop to ask me something, so the question is in it. Start it with a `# ` line that states the outcome in one sentence.",
+	}
+	if implementing {
+		out = append(out,
+			"The report says what changed, how you verified it, and anything left open.",
+			"",
+			"Save evidence in the same directory, so I can check the change without running it:",
+			"",
+			"- **Web UI**: a screenshot per acceptance criterion, `agent-browser screenshot "+dir+"/01-<what>.png`. For a flow or an interaction, also a short video: `agent-browser record start "+dir+"/demo.webm <url>`, go through it, then `agent-browser record stop`.",
+			"- **Terminal UI**: the rendered screen, `rex capture -b <block> --trim > "+dir+"/<what>.txt`.",
+			"- **No UI** (API, jobs, libraries): no media; put the commands you ran and their output in the report.",
+		)
+	} else {
+		out = append(out, "If you ran the change to check it, save screenshots or terminal captures in the same directory as well.")
+	}
+	return append(out,
+		"",
+		"That directory is outside the repo and is for me only. Never commit, attach, upload or link these files in a PR, the Jira ticket or a comment.",
+	)
+}
+
+// promptFile is where a dispatch leaves the agent's prompt, beside its report: a new dispatch and
+// a cleanup remove it with the rest.
+func promptFile(key string) string { return filepath.Join(evidenceDir(key), "prompt.md") }

@@ -20,9 +20,9 @@ func stackPrs(t *testing.T) []Pr {
 		git(t, root, "init", "-q", dir)
 		git(t, dir, "remote", "add", "origin", "git@github.com:bloqit/"+name+".git")
 	}
-	oldRoots, oldPrRoot, oldLogin := repoRoots, prRoot, login
-	repoRoots, prRoot, login = []string{root}, root, ""
-	t.Cleanup(func() { repoRoots, prRoot, login = oldRoots, oldPrRoot, oldLogin })
+	oldRoots, oldPrRoots, oldLogin := repoRoots, prRoots, login
+	repoRoots, prRoots, login = []string{root}, []string{root}, ""
+	t.Cleanup(func() { repoRoots, prRoots, login = oldRoots, oldPrRoots, oldLogin })
 	fixture, err := filepath.Abs(filepath.Join("testdata", "stack-prs.json"))
 	if err != nil {
 		t.Fatal(err)

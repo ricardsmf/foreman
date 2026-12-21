@@ -1,5 +1,7 @@
 package main
 
+// config.json: the settings that are mine by default and another machine's or person's by this file.
+
 import (
 	"encoding/json"
 	"errors"
@@ -33,10 +35,12 @@ type config struct {
 	ReviewCheck *string `json:"reviewCheck"`
 	// IgnoreChecks replaces the checks left out of a PR's CI state.
 	IgnoreChecks *[]string `json:"ignoreChecks"`
-	// Hosts are the machines a dispatch's agent can run on instead of this one.
+	// Hosts are the machines a dispatch's agent can run on instead of this one: none unless named.
 	Hosts []agentHost `json:"hosts"`
 	// Roots replaces the directories whose checkouts are the repos; ~/ is the home directory.
 	Roots *[]string `json:"roots"`
+	// PrRoots replaces those of them whose checkouts' PRs the board lists.
+	PrRoots *[]string `json:"prRoots"`
 }
 
 // loadConfig applies the config file, if there is one, over the defaults.
@@ -69,12 +73,17 @@ func loadConfig() error {
 		ignoreChecks = *c.IgnoreChecks
 	}
 	agentHosts = c.Hosts
-	if c.Roots != nil {
-		repoRoots = nil
-		for _, r := range *c.Roots {
-			repoRoots = append(repoRoots, hostPath(r))
+	roots := func(dst *[]string, v *[]string) {
+		if v == nil {
+			return
+		}
+		*dst = nil
+		for _, r := range *v {
+			*dst = append(*dst, expandHome(r))
 		}
 	}
+	roots(&repoRoots, c.Roots)
+	roots(&prRoots, c.PrRoots)
 	site = strings.TrimRight(site, "/")
 	return nil
 }

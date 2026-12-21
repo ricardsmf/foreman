@@ -11,10 +11,10 @@ import (
 	"time"
 )
 
-// onHost puts the agent host label in the config, with owner's repos, and makes f answer for it as
+// fakeHost puts the agent host label in the config, with owner's repos, and makes f answer for it as
 // a host with this build of foreman would: its foreman host commands run in this process, on this
 // machine's paths but with evidence of its own. A host that is down answers nothing.
-func onHost(t *testing.T, f *fakeRex, label, owner string, down *bool) {
+func fakeHost(t *testing.T, f *fakeRex, label, owner string, down *bool) {
 	t.Helper()
 	old := agentHosts
 	agentHosts = []agentHost{{Label: label, Owners: []string{owner}}}
@@ -23,7 +23,7 @@ func onHost(t *testing.T, f *fakeRex, label, owner string, down *bool) {
 	oldBins := hostBinaries
 	hostBinaries = t.TempDir()
 	t.Cleanup(func() { hostBinaries = oldBins })
-	bin := hostBinary("aarch64")
+	bin := hostBinary("Linux", "aarch64")
 	if err := os.WriteFile(bin, []byte("foreman for linux/arm64"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +33,7 @@ func onHost(t *testing.T, f *fakeRex, label, owner string, down *bool) {
 		case host != label || (down != nil && *down):
 			return "", errors.New(host + ": no server")
 		case argv[0] == "sh":
-			return "aarch64 " + fileSum(bin) + "\n", nil
+			return "Linux aarch64 " + fileSum(bin) + "\n", nil
 		case argv[0] == hostForemanBin:
 			mu.Lock()
 			defer mu.Unlock()
@@ -68,7 +68,7 @@ func hostSetup(t *testing.T, down *bool) (*fakeRex, string) {
 	oldRoots := repoRoots
 	repoRoots = []string{root}
 	t.Cleanup(func() { repoRoots = oldRoots })
-	onHost(t, f, "vps", "me", down)
+	fakeHost(t, f, "vps", "me", down)
 	return f, hostRepo(t, root, "me")
 }
 
@@ -104,20 +104,20 @@ func TestDispatchRunsOnTheRepoOwnersHost(t *testing.T) {
 		t.Errorf("prompt on the host: %v\n%s", err, prompt)
 	}
 
-	// --host mac keeps it here; a host config.json doesn't name is an error.
-	if err := runDispatch([]string{"--repo", "tool", "--host", "mac", "--agent", "claude", "--", "Another"}); err != nil {
+	// --host here keeps it on this machine; a host config.json doesn't name is an error.
+	if err := runDispatch([]string{"--repo", "tool", "--host", "here", "--agent", "claude", "--", "Another"}); err != nil {
 		t.Fatal(err)
 	}
 	if d := loadState().Dispatched["task:tool-2"]; d.Host != "" || !strings.HasPrefix(d.Session, "session:") {
-		t.Errorf("--host mac recorded %+v", d)
+		t.Errorf("--host here recorded %+v", d)
 	}
 	if err := runDispatch([]string{"--repo", "tool", "--host", "nas", "--", "x"}); err == nil || !strings.Contains(err.Error(), "no host") {
 		t.Errorf("--host nas: %v", err)
 	}
 }
 
-// A host that doesn't answer leaves a new dispatch on this Mac, saying so, unless it was asked for
-// by name.
+// A host that doesn't answer leaves a new dispatch on this machine, saying so, unless it was asked
+// for by name.
 func TestDispatchFallsBackWhenTheHostIsDown(t *testing.T) {
 	down := true
 	_, _ = hostSetup(t, &down)
@@ -131,6 +131,41 @@ func TestDispatchFallsBackWhenTheHostIsDown(t *testing.T) {
 		if d.Host != "" {
 			t.Errorf("%s recorded on %s", key, d.Host)
 		}
+	}
+	// The dispatch that fell back is the one that was tried there: it keeps its number.
+	if _, ok := loadState().Dispatched["task:tool-2"]; !ok || len(loadState().Dispatched) != 1 {
+		t.Errorf("dispatched %v, want task:tool-2 alone", loadState().Dispatched)
+	}
+}
+
+// What the queue and the commands do differently for an agent on a host, they ask of its place.
+func TestPlaceOfADispatch(t *testing.T) {
+	tempState(t)
+	dir := t.TempDir()
+	local, away := Dispatched{Dir: dir}, Dispatched{Host: "vps", Dir: "/home/u/tool-task-1", Repo: "/r/tool", Branch: "rf/x", HostEvidence: "/home/u/evidence/task-tool-1"}
+	if at := placeOf(local); at.label() != "" || at.settle() != waitSettle {
+		t.Errorf("a dispatch with no host is at %q", at.label())
+	}
+	if at := placeOf(away); at.label() != "vps" || at.settle() != hostWaitSettle {
+		t.Errorf("a dispatch on vps is at %q", at.label())
+	}
+	// Here, a file is where the agent reads it already, and a worktree that is gone resumes nothing.
+	if got, err := placeOf(local).hand(local, "/e/threads.md"); err != nil || got != "/e/threads.md" {
+		t.Errorf("handed %q, %v", got, err)
+	}
+	if _, err := placeOf(Dispatched{Dir: filepath.Join(dir, "gone")}).resume("FLD-1", Dispatched{Dir: filepath.Join(dir, "gone")}, agentClaude, ""); err == nil {
+		t.Error("resumed in a directory that is gone")
+	}
+	if _, err := placeOf(local).diff("FLD-1", Dispatched{Dir: filepath.Join(dir, "gone")}, false); err == nil {
+		t.Error("a diff of a directory that is gone")
+	}
+	// On a host, its work is the branch it was given, in the repo here.
+	if repo, branch, head := placeOf(away).work("task:tool-1", away); repo != "/r/tool" || branch != "rf/x" || head != "" {
+		t.Errorf("work in %q on %q at %q", repo, branch, head)
+	}
+	cmd, err := placeOf(away).resume("task:tool-1", away, agentClaude, "go on")
+	if got := strings.Join(cmd, " "); err != nil || !strings.Contains(got, "FOREMAN_KEY=task:tool-1") || !strings.Contains(got, "--continue") || !strings.HasSuffix(got, "-- go on") {
+		t.Errorf("resumes with %q, %v", got, err)
 	}
 }
 
@@ -163,7 +198,7 @@ func TestHostWorkComesBack(t *testing.T) {
 	}
 }
 
-// Cleanup leaves a dispatch on a host alone, though its worktree isn't on this Mac; named, it is
+// Cleanup leaves a dispatch on a host alone, though its worktree isn't on this machine; named, it is
 // removed there, after its work is fetched here.
 func TestCleanupOfAHostDispatch(t *testing.T) {
 	f, repo := hostSetup(t, nil)
@@ -265,13 +300,20 @@ func forgetHostListings() {
 	hostListings.sessions = map[string][]rexSession{}
 	hostListings.asked = map[string]time.Time{}
 	hostListings.down = map[string]time.Time{}
+	hostListings.used = map[string]bool{}
 }
 
-// The board's picture of the sessions, from this Mac's Rex events, has each host's added, listed
-// at most every hostListEvery.
+// The board's picture of the sessions, from this machine's Rex events, has those of each host an
+// agent is on added, listed at most every hostListEvery. A host nothing runs on is asked nothing.
 func TestHostsSessionsJoinTheLivePicture(t *testing.T) {
 	f, _ := hostSetup(t, nil)
 	f.open = []rexSession{{ID: "s1", Label: "here"}, {ID: "vps/s2", Label: "there"}}
+	if got := listHosts(0); len(got) != 0 || len(f.hostLists) != 0 {
+		t.Fatalf("with no dispatch on it, vps was asked %d times and listed %v", len(f.hostLists), got)
+	}
+	if _, err := updateState(func(s *State) { s.Dispatched["task:tool-1"] = Dispatched{Host: "vps", Session: "vps/s2"} }); err != nil {
+		t.Fatal(err)
+	}
 	if got := hostsSessions(); len(got) != 1 || got[0].ID != "vps/s2" {
 		t.Fatalf("host sessions %v", got)
 	}

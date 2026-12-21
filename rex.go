@@ -215,6 +215,36 @@ type rexAPI interface {
 	listOn(host string) ([]rexSession, error)
 }
 
+// A session of another machine's Rex server, an agent host's, has its ID qualified with the host:
+// HOST/ID. Every call about a session goes to the server its ID names.
+
+// hostSession is a session's ID as foreman keeps it: a host's is qualified with the host.
+func hostSession(host, id string) string {
+	if host == "" || id == "" {
+		return id
+	}
+	return host + "/" + id
+}
+
+// splitSession is the host a session is on, "" for this machine, and its ID there.
+func splitSession(id string) (host, session string) {
+	if h, s, ok := strings.Cut(id, "/"); ok && h != "" {
+		return h, s
+	}
+	return "", id
+}
+
+// sessionsOn is the sessions on host, "" for this machine.
+func sessionsOn(sessions []rexSession, host string) []rexSession {
+	var out []rexSession
+	for _, s := range sessions {
+		if h, _ := splitSession(s.ID); h == host {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 // rex is the Rex foreman talks to; tests put a fake here.
 var rex rexAPI = rexCLI{}
 
@@ -436,7 +466,7 @@ func followRex(ctx context.Context, changed func()) {
 func openSessions() ([]rexSession, error) {
 	if p := following.Load(); p != nil {
 		if sessions, live := p.snapshot(); live {
-			// Rex's events are this Mac's server's: the agent hosts' sessions are listed.
+			// Rex's events are this machine's server's: the agent hosts' sessions are listed.
 			return append(sessions, hostsSessions()...), nil
 		}
 	}
@@ -503,7 +533,7 @@ func freeLabel(base string, sessions []rexSession) string {
 	return label
 }
 
-// newSession starts cmd in a background Rex session on host ("" for this Mac) named label, or
+// newSession starts cmd in a background Rex session on host ("" for this machine) named label, or
 // label-2… when that is taken there, and records its pane as the agent's. It returns the session's
 // ID, to track it by, and its label.
 func newSession(host, label, cwd, window string, cmd []string) (id, name string, err error) {

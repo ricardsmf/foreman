@@ -1,11 +1,15 @@
 package main
 
+// Cleaning up: the dispatches whose work is over, which ^x lists and foreman cleanup removes, each
+// with its worktree, its session, its report and its evidence.
+
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -60,7 +64,7 @@ func cleanupCandidates(ctx context.Context, jira *Jira, state State, agents map[
 	for key, d := range state.Dispatched {
 		dir := d.Dir
 		if d.Host != "" {
-			// Its worktree is on the host: foreman cleanup --host removes it there.
+			// Its worktree is on the host: foreman cleanup KEY removes it there.
 			continue
 		}
 		if !exists(dir) {
@@ -269,21 +273,6 @@ func (m *model) dropFinished() tea.Cmd {
 	}
 }
 
-// owner is the main checkout that owns dir, and whether dir is that checkout itself rather than a
-// worktree of it.
-func owner(dir string) (repo string, main bool, err error) {
-	out, err := sh("", "git", "-C", dir, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")
-	if err != nil {
-		return "", false, err
-	}
-	dirs := strings.Split(strings.TrimSpace(out), "\n")
-	if len(dirs) != 2 {
-		return "", false, fmt.Errorf("git rev-parse in %s: %q", tilde(dir), out)
-	}
-	// A worktree's git directory is its own, under the main checkout's; the main checkout's is the common one.
-	return filepath.Dir(dirs[1]), dirs[0] == dirs[1], nil
-}
-
 func (m *model) openCleanup(msg cleanupMsg) {
 	m.state = loadState()
 	if msg.err != nil {
@@ -451,4 +440,104 @@ func (m *model) renderCleanup(width, h int) []string {
 		out = append(out, line)
 	}
 	return tall(out, h)
+}
+
+func runCleanup(argv []string, out io.Writer) error {
+	fs := newFlags("cleanup")
+	dryRun := fs.Bool("dry-run", false, "")
+	keys, err := parseFlags(fs, argv, -1)
+	if err != nil {
+		return err
+	}
+	keys, onlyHosts, err := cleanupOnHosts(keys, *dryRun, out)
+	if err != nil || onlyHosts {
+		return err
+	}
+	states, err := agentStates()
+	if err != nil {
+		return fmt.Errorf("listing Rex sessions: %w", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), jiraTimeout)
+	defer cancel()
+	jira := &Jira{log: func(l string) { fmt.Fprintln(os.Stderr, l) }}
+	defer jira.close()
+	found := cleanupCandidates(ctx, jira, loadState(), states)
+	if found.err != nil {
+		return found.err
+	}
+	for _, f := range found.failed {
+		fmt.Fprintln(os.Stderr, "couldn't check "+f)
+	}
+	picked, err := pickCandidates(found.candidates, keys)
+	if err != nil {
+		return err
+	}
+	for _, c := range found.candidates {
+		mark := "  "
+		if containsKey(picked, c.Key) {
+			mark = "✓ "
+		}
+		fmt.Fprintf(out, "%s%s  %s  %s\n", mark, c.Key, tilde(c.Dir), strings.Join(candidateNotes(c), " · "))
+	}
+	if len(found.candidates) == 0 {
+		fmt.Fprintln(out, "Nothing to clean up: every dispatched ticket, PR and task is still open")
+	}
+	if *dryRun || len(picked) == 0 {
+		return nil
+	}
+	done := removeCandidates(picked)
+	fmt.Fprintf(out, "Removed %d worktrees, forgot %d dispatches without one\n", done.removed, done.forgotten)
+	if len(done.errs) > 0 {
+		return errors.New(strings.Join(done.errs, "; "))
+	}
+	return nil
+}
+
+// pickCandidates is the candidates named by keys, or with none named, those ^x ticks unasked.
+func pickCandidates(all []cleanupCandidate, keys []string) ([]cleanupCandidate, error) {
+	var picked []cleanupCandidate
+	if len(keys) == 0 {
+		for _, c := range all {
+			if defaultPicked(c) {
+				picked = append(picked, c)
+			}
+		}
+		return picked, nil
+	}
+	for _, k := range keys {
+		n := indexKey(all, k)
+		if n < 0 {
+			return nil, fmt.Errorf("%s isn't ready to clean up: its ticket is open, its PR open or its session running", k)
+		}
+		picked = append(picked, all[n])
+	}
+	return picked, nil
+}
+
+func indexKey(cs []cleanupCandidate, key string) int {
+	for n, c := range cs {
+		if strings.EqualFold(c.Key, key) {
+			return n
+		}
+	}
+	return -1
+}
+
+func containsKey(cs []cleanupCandidate, key string) bool { return indexKey(cs, key) >= 0 }
+
+func candidateNotes(c cleanupCandidate) []string {
+	notes := []string{c.Reason}
+	if c.Main {
+		notes = append(notes, "checkout stays")
+	}
+	if c.Dirty {
+		notes = append(notes, "uncommitted changes")
+	}
+	if c.Kept != "" {
+		notes = append(notes, "kept: "+c.Kept)
+	}
+	if c.Agent != "" {
+		notes = append(notes, "agent "+c.Agent)
+	}
+	return notes
 }

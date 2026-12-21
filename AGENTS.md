@@ -3,8 +3,9 @@
 One Go `package main`, and `rex/foreman.lua`, which runs inside Rex. `README.md` is the spec: a
 change in behaviour updates its section in the same commit.
 
-- Checks: `gofmt -l .`, `go vet ./...` and `go test -race ./...`, all clean. `.githooks/pre-push`
-  runs them before every push.
+- Checks: `gofmt -l .`, `go vet ./...` and `go test -race ./...`, all clean, on macOS and on
+  Linux. `.githooks/pre-push` runs them before every push, on the machine it runs on; README's
+  Development section has the container run for Linux from a Mac.
 - Tests stay off the machine. `useFakeRex(t, …)` puts a fake in `rex` and `tempState(t)` moves
   `stateFile` and the evidence to a temp dir; a test that loads or updates the state calls one of
   them first, or it writes the real `~/.local/state/foreman/state.json`.
@@ -13,7 +14,9 @@ change in behaviour updates its section in the same commit.
   against a stand-in `rex` table.
 - `go build -o /dev/null .` checks a build. Installing to `~/.local/bin` replaces the foreman in
   use, so it waits for the user to ask.
-- README's Development section says how Rex is reached (`rexAPI`) and what to restart after an
-  install: read it before adding a call to Rex or going live.
+- README's Development section says how Rex is reached (`rexAPI`), where what differs by the
+  machine an agent runs on (`place`) and by operating system (`platform.go`) goes, and what to
+  restart after an install: read it before adding a call to Rex, a branch on a dispatch's host or
+  on the system, or going live.
 - History is `main` alone, on the Forgejo `origin`: in the main checkout, commit there, with no
   branch or PR.

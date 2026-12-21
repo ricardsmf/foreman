@@ -165,7 +165,8 @@ func autoCleanup(prs []Pr) string {
 	ended := func(s State) (map[string]string, map[string][]string) {
 		byDir := map[string][]string{}
 		for key, d := range s.Dispatched {
-			if !noRepoTask(key) && exists(d.Dir) {
+			// A dispatch on an agent host names a directory there, whatever is at that path here.
+			if !noRepoTask(key) && d.Host == "" && exists(d.Dir) {
 				byDir[d.Dir] = append(byDir[d.Dir], key)
 			}
 		}
@@ -303,22 +304,4 @@ func keep(keys []string, why string) (news bool) {
 		}
 	})
 	return news
-}
-
-// removeWorktree runs git worktree remove on dir, without --force, and deletes branch, the one it
-// had checked out, only when its tip is head, the PR's last on GitHub: then nothing is lost.
-func removeWorktree(repo, dir, branch, head string) (deleted bool, err error) {
-	if _, err := sh("", "git", "-C", repo, "worktree", "remove", dir); err != nil {
-		return false, err
-	}
-	if branch == "" || head == "" {
-		return false, nil
-	}
-	tip, err := sh("", "git", "-C", repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
-	if err != nil || strings.TrimSpace(tip) != head {
-		return false, nil
-	}
-	// -D: a squash-merged branch isn't merged as git sees it, but its tip is the PR's head.
-	_, err = sh("", "git", "-C", repo, "branch", "-D", branch)
-	return err == nil, nil
 }

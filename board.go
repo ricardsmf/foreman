@@ -1,0 +1,498 @@
+package main
+
+// The board: my Jira tickets, or the open PRs, a row each over a detail pane. Its keys are in
+// board_input.go, its screen in board_view.go, and the form a dispatch from it takes in form.go.
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"image/color"
+	"slices"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+)
+
+// Row is a ticket or a PR in the board's common shape.
+type Row struct {
+	Key, Summary, Status, Category, Assignee string
+	Pr                                       *Pr
+	Issue                                    *Issue
+}
+
+// isMine is whether the row is my ticket or my PR.
+func (r Row) isMine() bool {
+	if r.Pr != nil {
+		return r.Pr.Mine
+	}
+	return r.Issue != nil && r.Issue.Mine
+}
+
+func issueRow(i Issue) Row {
+	return Row{i.Key, i.Summary, i.Status, i.Category, i.Assignee, nil, &i}
+}
+
+func prRow(p Pr) Row {
+	return Row{p.Key, p.Summary, p.Status, p.Category, p.Assignee, &p, nil}
+}
+
+type viewKind int
+
+const (
+	tickets viewKind = iota
+	prs
+)
+
+// How long a background call may take before the board gives up on it. Jira searches page
+// through up to 500 tickets; a PR load runs a git command per repo and up to five GraphQL pages.
+const (
+	jiraTimeout     = 90 * time.Second
+	refreshInterval = 5 * time.Minute
+	agentsInterval  = 5 * time.Second
+	// A dispatch fetches, creates a worktree and starts an agent; the browser sign-in alone may take minutes.
+	dispatchTimeout = 10 * time.Minute
+)
+
+// Messages from background work.
+type (
+	loadedMsg struct {
+		which     viewKind
+		rows      []Row
+		truncated bool // Jira or GitHub had more than the board loads
+		err       error
+	}
+	detailTickMsg struct{ seq int }
+	detailMsg     struct {
+		key   string
+		lines []string
+		ok    bool
+	}
+	statusMsg struct {
+		text  string
+		color color.Color
+		// progress lines come from a running dispatch; a load finishing doesn't clear other text.
+		sticky bool
+	}
+	dispatchedMsg struct {
+		text string
+		err  error
+	}
+	refreshTickMsg struct{}
+	agentsTickMsg  struct{}
+	agentsMsg      struct {
+		states map[string]string // nil when listing the sessions failed
+		state  State
+	}
+	// formRowMsg carries a requested ticket the board hadn't loaded.
+	formRowMsg struct {
+		row Row
+		err error
+	}
+	editedMsg struct {
+		text string
+		err  error
+	}
+	cleanupMsg struct {
+		candidates []cleanupCandidate
+		failed     []string // "KEY: why" for each worktree whose ticket or PR couldn't be checked
+		err        error
+	}
+	cleanedMsg struct {
+		removed, forgotten int // worktrees removed, dispatches without one forgotten
+		errs               []string
+	}
+)
+
+type model struct {
+	jira  *Jira
+	jql   string
+	title string
+
+	width, height int
+	view          viewKind
+	issues        []Row
+	truncated     bool // the search matched more than maxIssues tickets
+	prs           []Row
+	prsLoaded     bool
+	prsTruncated  bool   // the repos have more than maxPrs open PRs
+	prFilter      string // "all" | "requested" | "mine"
+	cursor, top   int
+	query         string
+	queryBack     int // the filter's cursor, in runes from its end
+	mine          bool
+	assignee      *string // nil = everyone, "" = unassigned
+	// Views with a load in flight. PRs load in the background from the start, so each view tracks its own.
+	inFlight     map[viewKind]bool
+	lastLoad     map[viewKind]time.Time
+	status       string
+	statusColor  color.Color
+	statusSticky bool
+	statusAt     time.Time // when the status line was set: it clears after statusTTL
+	help         bool      // the list of keys is showing
+	helpScroll   int
+	theme        theme
+	// reading is how far the reading pane is open on the row under the cursor: 0, the brief,
+	// or the whole text, which detailScroll scrolls.
+	reading      int
+	unfocused    bool // the queue has the keys: the board draws no cursor
+	detailScroll int
+	details      map[string][]string // nil value = loading
+	detailOK     map[string]bool     // the cached detail is the real thing, not an error
+	detailSeq    int
+	state        State
+	agents       map[string]string // Rex session ID or label → reported agent state
+	repos        []string
+	form         *form
+	cleanup      *cleanupView
+	picker       *picker   // the selected ticket's status or assignee being changed
+	me           *JiraUser // the signed-in user, once the assignee picker has asked Jira
+}
+
+func (m *model) loading() bool { return m.inFlight[m.view] }
+
+func (m *model) say(text string, c color.Color) {
+	m.status, m.statusColor, m.statusSticky, m.statusAt = text, c, false, time.Now()
+}
+
+// statusTTL is how long a status line stays: an error long enough to be seen on coming back to
+// the pane, a warning long enough to act on, anything else a glance.
+func statusTTL(c color.Color) time.Duration {
+	switch c {
+	case cRed:
+		return time.Minute
+	case cYellow:
+		return 20 * time.Second
+	}
+	return 10 * time.Second
+}
+
+// expireStatus clears a status line past its time. One that says something is under way ("…")
+// stays until its result replaces it, as does any line while a load or a dispatch runs.
+func (m *model) expireStatus() {
+	busy := len(m.inFlight) > 0 || (m.form != nil && m.form.busy) || (m.picker != nil && m.picker.busy) ||
+		(m.cleanup != nil && m.cleanup.busy) || strings.HasSuffix(m.status, "…")
+	if m.status != "" && !busy && time.Since(m.statusAt) > statusTTL(m.statusColor) {
+		m.say("", cOverlay)
+	}
+}
+
+func (m *model) rows() []Row {
+	if m.view == prs {
+		return m.prs
+	}
+	return m.issues
+}
+
+func (m *model) reload(which viewKind) tea.Cmd {
+	if m.inFlight[which] {
+		return nil
+	}
+	m.inFlight[which] = true
+	jira, jql := m.jira, m.jql
+	return func() tea.Msg {
+		if which == prs {
+			list, truncated, err := openPrs()
+			rows := make([]Row, len(list))
+			for n, p := range list {
+				rows[n] = prRow(p)
+			}
+			return loadedMsg{which, rows, truncated, err}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), jiraTimeout)
+		defer cancel()
+		list, truncated, err := jira.issues(ctx, jql)
+		rows := make([]Row, len(list))
+		for n, i := range list {
+			rows[n] = issueRow(i)
+		}
+		return loadedMsg{which, rows, truncated, err}
+	}
+}
+
+func (m *model) assignees() []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, r := range m.rows() {
+		if !seen[r.Assignee] {
+			seen[r.Assignee] = true
+			out = append(out, r.Assignee)
+		}
+	}
+	slices.SortFunc(out, func(a, b string) int {
+		if a == "" {
+			return -1
+		}
+		if b == "" {
+			return 1
+		}
+		return localeCompare(a, b)
+	})
+	return out
+}
+
+func (m *model) visible() []Row {
+	return filterRows(m.rows(), m.query, m.prFilter, m.mine, m.assignee)
+}
+
+// filterRows keeps the rows that pass the view's filters and contain every word of the query.
+func filterRows(rows []Row, query, prFilter string, mine bool, assignee *string) []Row {
+	words := strings.Fields(strings.ToLower(query))
+	var out []Row
+	for _, r := range rows {
+		if r.Pr != nil {
+			if (prFilter == "requested" && !r.Pr.Requested) || (prFilter == "mine" && !r.Pr.Mine) {
+				continue
+			}
+		} else if mine && !r.isMine() {
+			continue
+		}
+		if assignee != nil && r.Assignee != *assignee {
+			continue
+		}
+		hay := strings.ToLower(fmt.Sprintf("%s %s %s %s", r.Key, r.Status, cmp.Or(r.Assignee, "unassigned"), r.Summary))
+		if !slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(hay, w) }) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func (m *model) current() (Row, bool) {
+	items := m.visible()
+	m.cursor = max(0, min(m.cursor, len(items)-1))
+	if len(items) == 0 {
+		return Row{}, false
+	}
+	return items[m.cursor], true
+}
+
+// scheduleDetail debounces loading the selected row's detail, so scrolling through the list doesn't fetch every row.
+func (m *model) scheduleDetail() tea.Cmd {
+	row, ok := m.current()
+	if !ok || m.form != nil || m.cleanup != nil {
+		return nil
+	}
+	if _, cached := m.details[row.Key]; cached {
+		return nil
+	}
+	m.detailSeq++
+	seq := m.detailSeq
+	return tea.Tick(120*time.Millisecond, func(time.Time) tea.Msg { return detailTickMsg{seq} })
+}
+
+func (m *model) fetchDetail(row Row) tea.Cmd {
+	m.details[row.Key] = nil
+	jira := m.jira
+	return func() tea.Msg {
+		var md string
+		var err error
+		if row.Pr != nil {
+			var v PrView
+			if v, err = viewPr(*row.Pr); err == nil {
+				md = prMarkdown(*row.Pr, v)
+			}
+		} else {
+			ctx, cancel := context.WithTimeout(context.Background(), jiraTimeout)
+			defer cancel()
+			md, err = jira.detail(ctx, row.Key)
+		}
+		if err != nil {
+			return detailMsg{row.Key, []string{fg(cRed, fmt.Sprintf("Failed to load %s: %v", row.Key, err))}, false}
+		}
+		return detailMsg{row.Key, strings.Split(md, "\n"), true}
+	}
+}
+
+func project(key string) string { return strings.SplitN(key, "-", 2)[0] }
+
+var prog *tea.Program
+
+// pollAgents reads the agents' states and the state file: the queue and any other board write it
+// too. The states come from Rex's events while they arrive, which costs no call.
+func pollAgents() tea.Msg {
+	states, err := agentStates()
+	if err != nil {
+		states = nil
+	}
+	return agentsMsg{states, loadState()}
+}
+
+func (m *model) Init() tea.Cmd {
+	return tea.Batch(m.reload(tickets), m.reload(prs), pollAgents, agentsTick(), requestTheme(),
+		tea.Tick(refreshInterval, func(time.Time) tea.Msg { return refreshTickMsg{} }))
+}
+
+// agentsTick schedules the next poll. Only agentsTickMsg reschedules it: extra polls (focus, a
+// dispatch) must not each start another loop.
+func agentsTick() tea.Cmd {
+	return tea.Tick(agentsInterval, func(time.Time) tea.Msg { return agentsTickMsg{} })
+}
+
+// refreshStale reloads the views whose data is older than the refresh interval.
+func (m *model) refreshStale() tea.Cmd {
+	var cmds []tea.Cmd
+	for _, v := range []viewKind{tickets, prs} {
+		if time.Since(m.lastLoad[v]) >= refreshInterval {
+			cmds = append(cmds, m.reload(v))
+		}
+	}
+	return tea.Batch(cmds...)
+}
+
+func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if m.theme.take(msg) {
+		return m, nil
+	}
+	if cmd, ok := m.pickerUpdate(msg); ok {
+		return m, cmd
+	}
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width, m.height = msg.Width, msg.Height
+	case loadedMsg:
+		delete(m.inFlight, msg.which)
+		if msg.err != nil {
+			name := "Tickets"
+			if msg.which == prs {
+				name = "PRs"
+			}
+			m.say(fmt.Sprintf("%s: %v", name, msg.err), cRed)
+			break
+		}
+		m.lastLoad[msg.which] = time.Now()
+		prev, had := m.current()
+		if msg.which == prs {
+			m.prs, m.prsLoaded, m.prsTruncated = msg.rows, true, msg.truncated
+		} else {
+			m.issues, m.truncated = msg.rows, msg.truncated
+		}
+		// A reload reorders the rows; without this the cursor ends up on another ticket.
+		if had && msg.which == m.view {
+			if n := slices.IndexFunc(m.visible(), func(r Row) bool { return r.Key == prev.Key }); n >= 0 {
+				m.cursor = n
+			} else {
+				m.detailScroll = 0
+			}
+		}
+		// PR keys hold a `#`, ticket keys don't: keep the other view's cached details.
+		for key := range m.details {
+			if strings.Contains(key, "#") == (msg.which == prs) {
+				delete(m.details, key)
+				delete(m.detailOK, key)
+			}
+		}
+		// Clear the previous error or "loading" note, but not a dispatch's result or progress.
+		if msg.which == m.view && !m.statusSticky {
+			m.say("", cOverlay)
+			switch {
+			case msg.truncated && msg.which == prs:
+				m.say(fmt.Sprintf("Showing the first %d open PRs; the rest aren't loaded", maxPrs), cYellow)
+			case msg.truncated:
+				m.say(fmt.Sprintf("Showing the first %d tickets; narrow the JQL to see the rest", maxIssues), cYellow)
+			}
+		}
+		if msg.which == tickets {
+			return m, tea.Batch(m.scheduleDetail(), m.dropFinished())
+		}
+	case detailTickMsg:
+		if msg.seq != m.detailSeq || m.form != nil {
+			return m, nil
+		}
+		if row, ok := m.current(); ok {
+			if _, cached := m.details[row.Key]; !cached {
+				return m, m.fetchDetail(row)
+			}
+		}
+		return m, nil
+	case detailMsg:
+		m.details[msg.key] = msg.lines
+		if msg.ok {
+			m.detailOK[msg.key] = true
+		} else {
+			delete(m.detailOK, msg.key)
+		}
+	case statusMsg:
+		m.say(msg.text, msg.color)
+		m.statusSticky = msg.sticky
+	case dispatchedMsg:
+		if msg.err != nil {
+			if m.form != nil {
+				m.form.busy = false
+			}
+			m.say(msg.err.Error(), cRed)
+		} else {
+			m.state = loadState()
+			m.form = nil
+			m.say(msg.text, cGreen)
+		}
+		m.statusSticky = true
+		return m, tea.Batch(pollAgents, m.scheduleDetail())
+	case refreshTickMsg:
+		next := tea.Tick(refreshInterval, func(time.Time) tea.Msg { return refreshTickMsg{} })
+		return m, tea.Batch(next, m.refreshStale())
+	case tea.FocusMsg:
+		// Coming back to the board after a while: show what changed since.
+		return m, tea.Batch(m.refreshStale(), pollAgents)
+	case agentsTickMsg:
+		m.expireStatus()
+		return m, tea.Batch(pollAgents, agentsTick())
+	case rexEventMsg:
+		return m, pollAgents
+	case agentsMsg:
+		m.state = msg.state
+		if msg.states != nil {
+			m.agents = msg.states
+		}
+		return m, nil
+	case formRowMsg:
+		if msg.err != nil {
+			m.say(msg.err.Error(), cRed)
+			break
+		}
+		m.openRequested(msg.row)
+	case editedMsg:
+		if msg.err != nil {
+			m.say("Editor: "+msg.err.Error(), cRed)
+		} else if m.form != nil {
+			m.form.context = msg.text
+		}
+	case cleanupMsg:
+		m.openCleanup(msg)
+	case cleanedMsg:
+		m.state = loadState()
+		m.cleanup = nil
+		done := fmt.Sprintf("Removed %d worktrees", msg.removed)
+		if msg.forgotten > 0 {
+			done += fmt.Sprintf(", forgot %d dispatches without one", msg.forgotten)
+		}
+		if len(msg.errs) > 0 {
+			m.say(done+"; "+strings.Join(msg.errs, "; "), cRed)
+		} else {
+			m.say("✓ "+done, cGreen)
+		}
+		m.statusSticky = true
+	case tea.PasteMsg:
+		m.paste(msg.Content)
+		return m, m.scheduleDetail()
+	case tea.KeyPressMsg:
+		if m.help {
+			m.help = helpInput(msg, &m.helpScroll)
+			return m, nil
+		}
+		var cmd tea.Cmd
+		switch {
+		case m.cleanup != nil:
+			cmd = m.cleanupInput(msg)
+		case m.form != nil:
+			cmd = m.formInput(msg)
+		case m.picker != nil:
+			cmd = m.pickerInput(msg)
+		default:
+			cmd = m.boardInput(msg)
+		}
+		return m, tea.Batch(cmd, m.scheduleDetail())
+	}
+	return m, m.scheduleDetail()
+}

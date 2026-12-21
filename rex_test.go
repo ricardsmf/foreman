@@ -21,9 +21,11 @@ type fakeRex struct {
 	mu    sync.Mutex
 	open  []rexSession
 	lists int
-	calls []string
-	cmds  map[string][]string // the command each new session was started with, by label
-	down  int                 // how many more listings fail, as while Rex isn't running
+	// hostLists has the agent hosts asked for their sessions, in order.
+	hostLists []string
+	calls     []string
+	cmds      map[string][]string // the command each new session was started with, by label
+	down      int                 // how many more listings fail, as while Rex isn't running
 	// showFails is a session show fails on, as on one that closed.
 	showFails string
 	stream    chan rexEvent
@@ -72,6 +74,9 @@ func (f *fakeRex) newSession(host, label, cwd, window string, cmd []string) (str
 func (f *fakeRex) listOn(host string) ([]rexSession, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if host != "" {
+		f.hostLists = append(f.hostLists, host)
+	}
 	var out []rexSession
 	for _, s := range f.open {
 		if h, _ := splitSession(s.ID); h == host {

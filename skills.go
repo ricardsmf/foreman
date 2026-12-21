@@ -1,20 +1,14 @@
 package main
 
+// A repo's own Claude Code skills live in .claude/skills/<name>/SKILL.md: the agent's prompt names
+// the ones it may invoke.
+
 import (
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
-)
-
-// A repo's own Claude Code skills live in .claude/skills/<name>/SKILL.md: the agent's prompt names
-// the ones it may invoke.
-
-const (
-	agentClaude = "Claude"
-	// agentAuto is Claude in auto mode: a classifier reviews what it runs, where yolo checks nothing.
-	agentAuto = "Claude (auto)"
 )
 
 var manualSkill = regexp.MustCompile(`(?m)^disable-model-invocation:\s*true\s*$`)
