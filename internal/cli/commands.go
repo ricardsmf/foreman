@@ -1,0 +1,319 @@
+package cli
+
+// The queue's reads and replies as commands, for scripts and for an agent that keeps track of the
+// others: foreman agents, report, screen, reply, wait and cleanup.
+
+import (
+	"cmp"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"foreman/internal/config"
+	"foreman/internal/core"
+	"foreman/internal/github"
+	"foreman/internal/rex"
+	"foreman/internal/state"
+)
+
+const CommandsUsage = `usage: foreman agents [--json] [--prs]   every dispatched agent, by queue group
+       foreman repos [--json] [--in DIR] [--origin URL]
+                                          the repos a dispatch takes, each with the agent it starts
+                                          on; the one DIR is in (default: this directory) reads here,
+                                          as does one whose origin is URL's owner/name
+       foreman report KEY                the agent's report and its evidence files
+       foreman screen [--lines N] KEY     the end of the agent's pane (0: all of it), then its seen token
+       foreman reply [--now] [--seen TOKEN] KEY TEXT|-
+                                          paste TEXT in the agent's pane and press enter (options before KEY).
+                                          --seen TOKEN: refuse unless the pane still shows what screen or
+                                          agents --json printed TOKEN for; answer what you read with it
+       foreman oracle [--stays-green] NAME red|green [NOTE]
+                                          from an agent: record the result of running the oracle NAME, which
+                                          my queue counts (3/5 green). --stays-green: nothing can make it
+                                          red first, as for a refactor
+       foreman wait [--timeout D] KEY     block until the agent stops working (default 30m); print
+                                          KEY and its state, then why it stopped, by exit code:
+                                          0 done (idle, done, closed): the report's first line
+                                          2 blocked (blocked, error): what its pane asks, and the seen
+                                            token reply --seen takes, as screen prints it
+                                          4 timeout: still working after D, on stderr
+                                          1 wait failed, as for an unknown KEY
+       foreman cleanup [--dry-run] [KEY…] remove finished worktrees, as ^x on the board
+       foreman page [--in DIR]            open the PR of the dispatch that runs in this pane (else its ticket;
+                                          with no dispatch, the PR of DIR's branch) in a browser beside the pane
+       foreman today [--json]             the dispatches in progress, my tickets no agent is on yet, and
+                                          what got done since yesterday: tickets done, PRs of mine merged
+       foreman stats [--days N] [--by ticket|repo] [--json]
+                                          what the agents used today (--days 7: the last seven days): cost
+                                          at API prices, tokens and time worked, a dispatch or a repo a row
+       foreman stack sync [--repo NAME] [--dry-run] PR
+                                          carry PR (1635 or reports-app#1635) up its stack of my open PRs:
+                                          from PR up, each branch merges origin/<its base> with a merge
+                                          commit and is pushed without force, in the worktree that has it
+                                          when that is clean, else in a temporary one. Stops at a conflict
+                                          (merge aborted), an unclean worktree or a failed push.
+                                          --dry-run: say what each would do, changing nothing
+
+KEY is a dispatch's key (FLD-1700, reports-app#1185, fix:reports-app#1185, task:foreman-3), in
+any case.`
+
+// An agentInfo is a queue item as the agents command reports it.
+type agentInfo struct {
+	Key   string `json:"key"`
+	Kind  string `json:"kind"`  // ticket, review, fix, task, pr
+	Group string `json:"group"` // needs you, review, working, waiting, idle, closed
+	// State is what the agent reports to Rex (working, blocked, error, done, idle, open), or
+	// closed when its session is.
+	State   string `json:"state"`
+	Title   string `json:"title"`
+	Agent   string `json:"agent,omitempty"` // Claude, Claude (auto), Claude (yolo)
+	Session string `json:"session,omitempty"`
+	// Pane is the agent's pane in its session.
+	Pane string `json:"pane,omitempty"`
+	// WaitsFor is what a blocked agent says it waits for: permission, question or auth. A PR's is
+	// what it waits on, as its row in the queue says it.
+	WaitsFor string `json:"waitsFor,omitempty"`
+	// Ports are what the programs in the agent's session listen on, such as its dev server.
+	Ports       []agentPort `json:"ports,omitempty"`
+	Dir         string      `json:"dir,omitempty"`
+	Report      string      `json:"report,omitempty"`
+	ReportAt    *time.Time  `json:"reportAt,omitempty"`
+	Screenshots int         `json:"screenshots,omitempty"`
+	Videos      int         `json:"videos,omitempty"`
+	// Seen is the token reply --seen takes, for what the pane shows now.
+	Seen string `json:"seen,omitempty"`
+	// Oracles are the checks it recorded with foreman oracle: each one's last result, and whether
+	// it was ever red.
+	Oracles []core.Oracle `json:"oracles,omitempty"`
+	URL     string        `json:"url,omitempty"`    // a PR's
+	Status  string        `json:"status,omitempty"` // a PR's: approved, changes, conflict…
+}
+
+// An agentPort is a TCP port the agent's session listens on, the program that holds it and where
+// a browser opens it.
+type agentPort struct {
+	Port    int    `json:"port"`
+	Process string `json:"process,omitempty"`
+	URL     string `json:"url"`
+}
+
+func KindName(it core.QueueItem) string {
+	if it.Kind == core.PrItem {
+		return "pr"
+	}
+	return core.KeyKind(it.Key)
+}
+
+func AgentInfoOf(it core.QueueItem, s state.State) agentInfo {
+	a := agentInfo{
+		Key: it.Key, Kind: KindName(it), Group: GroupNames[it.Group], State: cmp.Or(it.Agent, "closed"),
+		Title: it.Title, Session: it.Session, Pane: it.Block, WaitsFor: it.Waits, Dir: it.Dir, Report: it.Report,
+		Screenshots: it.Shots, Videos: it.Videos, Oracles: it.Oracles, Agent: s.Dispatched[it.Key].Agent,
+	}
+	if it.Kind == core.PrItem {
+		a.State, a.Session, a.Pane, a.URL, a.Status, a.WaitsFor, a.Agent = "", "", "", it.Pr.URL, it.Pr.Status, it.Wait, ""
+		return a
+	}
+	for _, p := range it.Ports {
+		a.Ports = append(a.Ports, agentPort{Port: p.Port, Process: p.Proc, URL: p.Url()})
+	}
+	if it.Report != "" {
+		at := it.When
+		a.ReportAt = &at
+	}
+	return a
+}
+
+// liveItems is the queue's list without PRs, from the state file and the open sessions.
+func liveItems() (state.State, []core.QueueItem, error) {
+	core.SyncHosts(state.Load())
+	sessions, err := rex.AgentSessions()
+	if err != nil {
+		return state.State{}, nil, fmt.Errorf("listing Rex sessions: %w", err)
+	}
+	s := state.Load()
+	return s, core.QueueItems(s, sessions, nil), nil
+}
+
+// findItem is the agent with the key, in any case.
+func findItem(items []core.QueueItem, key string) (core.QueueItem, error) {
+	for _, it := range items {
+		if it.Kind == core.AgentItem && strings.EqualFold(it.Key, key) {
+			return it, nil
+		}
+	}
+	return core.QueueItem{}, fmt.Errorf("no dispatched agent %q; foreman agents lists them", key)
+}
+
+func lookup(key string) (state.State, core.QueueItem, error) {
+	s, items, err := liveItems()
+	if err != nil {
+		return s, core.QueueItem{}, err
+	}
+	it, err := findItem(items, key)
+	return s, it, err
+}
+
+func RunAgents(argv []string, out io.Writer) error {
+	fs := newFlags("agents")
+	asJSON := fs.Bool("json", false, "")
+	withPrs := fs.Bool("prs", false, "")
+	if _, err := parseFlags(fs, argv, 0); err != nil {
+		return err
+	}
+	core.SyncHosts(state.Load())
+	sessions, err := rex.AgentSessions()
+	if err != nil {
+		return fmt.Errorf("listing Rex sessions: %w", err)
+	}
+	var prs []github.Pr
+	if *withPrs {
+		if prs, _, err = github.OpenPrs(); err != nil {
+			return fmt.Errorf("PRs: %w", err)
+		}
+	}
+	s := state.Load()
+	infos := []agentInfo{}
+	items := core.QueueItems(s, sessions, prs)
+	for _, it := range items {
+		infos = append(infos, AgentInfoOf(it, s))
+	}
+	if *asJSON {
+		addSeen(infos, items, core.CapturePane)
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		return enc.Encode(infos)
+	}
+	return writeAgents(out, infos)
+}
+
+// writeAgents prints one agent a line: group, key, state, title.
+func writeAgents(out io.Writer, infos []agentInfo) error {
+	keyW := 4
+	for _, a := range infos {
+		keyW = max(keyW, len(a.Key))
+	}
+	for _, a := range infos {
+		state := a.State
+		switch {
+		case a.Kind == "pr":
+			state = a.Status
+		}
+		note := ""
+		if a.Report != "" {
+			note = "  report"
+		}
+		if count := core.OracleCount(a.Oracles); count != "" {
+			note += "  " + count
+		}
+		for _, p := range a.Ports {
+			note += "  " + p.URL
+		}
+		if _, err := fmt.Fprintf(out, "%-9s  %-*s  %-8s  %s%s\n", a.Group, keyW, a.Key, state, a.Title, note); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func RunReport(argv []string, out io.Writer) error {
+	fs := newFlags("report")
+	args, err := parseFlags(fs, argv, 1)
+	if err != nil {
+		return err
+	}
+	_, it, err := lookup(args[0])
+	if err != nil {
+		return err
+	}
+	if it.Report == "" {
+		return fmt.Errorf("%s has written no report yet (%s)", it.Key, cmp.Or(it.Agent, "closed"))
+	}
+	b, err := os.ReadFile(it.Report)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(out, strings.TrimRight(string(b), "\n"))
+	media, captures := core.Evidence(filepath.Dir(it.Report))
+	if files := append(media, captures...); len(files) > 0 {
+		fmt.Fprint(out, "\n## Evidence\n\n")
+		for _, f := range files {
+			fmt.Fprintln(out, "- "+f)
+		}
+	}
+	return nil
+}
+
+// An ExitError ends foreman with its code, printing its message when it has one.
+type ExitError struct {
+	Code int
+	msg  string
+}
+
+func (e ExitError) Error() string { return e.msg }
+
+func newFlags(name string) *flag.FlagSet {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	return fs
+}
+
+// parseFlags parses argv, options before or after the keys, and returns the keys: exactly args
+// of them, or any number when args is -1.
+func parseFlags(fs *flag.FlagSet, argv []string, args int) ([]string, error) {
+	var keys []string
+	for {
+		if err := fs.Parse(argv); err != nil {
+			return nil, usageError(err)
+		}
+		if fs.NArg() == 0 {
+			break
+		}
+		keys, argv = append(keys, fs.Arg(0)), fs.Args()[1:]
+	}
+	if args >= 0 && len(keys) != args {
+		return nil, usageError(fmt.Errorf("%s takes %d argument(s), got %d", fs.Name(), args, len(keys)))
+	}
+	return keys, nil
+}
+
+func usageError(err error) error { return fmt.Errorf("%w\n\n%s", err, CommandsUsage) }
+
+var projectRe = regexp.MustCompile(`(?i)^[A-Z][A-Z0-9]+$`)
+
+func ParseArgs(argv []string) (jql, title string) {
+	arg := strings.TrimSpace(strings.Join(argv, " "))
+	if arg != "" && !projectRe.MatchString(arg) {
+		return arg, "custom JQL"
+	}
+	project := strings.ToUpper(cmp.Or(arg, config.DefaultProject))
+	return fmt.Sprintf("project = %s AND statusCategory != Done ORDER BY updated DESC", project), project + " open tickets"
+}
+
+var GroupNames = map[core.Group]string{core.NeedsYou: "needs you", core.ToReview: "review", core.Working: "working", core.Waiting: "waiting", core.Idle: "idle", core.Closed: "closed"}
+
+// addSeen gives each agent with an open session its seen token, reading the panes side by side.
+// An agent whose pane can't be read gets none.
+func addSeen(infos []agentInfo, items []core.QueueItem, capture func(core.QueueItem) (string, error)) {
+	var wg sync.WaitGroup
+	for n, it := range items {
+		if it.Kind != core.AgentItem || it.Agent == "" {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if screen, err := capture(it); err == nil {
+				infos[n].Seen = core.SeenToken(it.Agent, screen)
+			}
+		}()
+	}
+	wg.Wait()
+}

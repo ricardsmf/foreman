@@ -730,7 +730,7 @@ those days, by the event log. A row's detail splits its tokens by kind.
   many conversations hold it. Nothing is recorded as it happens, so once a conversation's file is
   gone what it used is no longer counted.
 - **Cost** is at Anthropic's API prices, whatever a subscription charges. Messages are priced by
-  model, from the table in `stats.go`: a cache write
+  model, from the table in `internal/core/stats.go`: a cache write
   costs 1.25 times the input price when it is kept five minutes and twice when kept an hour, and
   fast mode twice the lot. Tokens of a model the table lacks are counted and left out of the
   cost, which the row's detail says.
@@ -1022,23 +1022,40 @@ A running board keeps the code it started with, and reads the config once: after
 After a change to what `state.json` holds, restart it before anything writes it: a foreman still
 running the old code saves the state without the fields it doesn't know.
 
-Every call to Rex goes through `rexAPI` (`rex.go`); `rexCLI` (`rex_cli.go`, and `hosts_rex.go`
-for an agent host) is the only code that
-runs `rex`, and the tests put a fake in its place. The fake runs an [agent host](#agent-hosts)'s
-`foreman host` commands in the test's own process, on its own paths.
+The code is `main.go`, which reads the command line, over the packages in `internal/`, one a
+folder. Each package's `doc.go` says what it holds, and each file's first comment what the file
+holds. A package imports only packages below it here:
+
+- `ui`: the board (`board*.go`), the queue (`queue*.go`), and the app that shows them side by side.
+- `cli`: every command but the board.
+- `core`: dispatching (`dispatch*.go`), a dispatch's place and the agent hosts (`place.go`,
+  `hosts*.go`), the queue's items, the event log, reports, evidence, oracles, cleaning up, stats
+  and today.
+- `browser`, `rex`, `github`, `git`, `jira`, `state`, `config`: terminal-browser, Rex, gh, the
+  repos and worktrees, Jira, `state.json` and `config.json`.
+- `tui`, `platform`, `paths`, `shell`: the look, the operating system, where things are kept, and
+  running a command.
+
+Tests sit beside their package. What several packages' tests share is in `testkit`, and each fake
+is in a `*test` package under the one it fakes (`rex/rextest`, `jira/jiratest`, …). Every test
+package's `TestMain` calls `testkit.Main`, which gives the run a state file of its own.
+
+Every call to Rex goes through `rex.Client`; `rexCLI` (`internal/rex/cli.go`, and `hosts_cli.go`
+for an agent host) is the only code that runs `rex`, and the tests put `rextest`'s fake in its
+place. The fake runs an [agent host](#agent-hosts)'s `foreman host` commands in the test's own
+process, on its own paths, in the packages whose `TestMain` hands it `cli.RunHostCmd`: `cli`
+and `ui`.
 
 Two seams keep the rest of the code from knowing where it runs:
 
-- `place` (`place.go`) is the machine a dispatch's agent runs on: `here`, this one, or `onHost`
-  (`hosts_place.go`), an agent host. Dispatching, the queue and the commands ask a dispatch's
-  place (`placeOf`) for whatever another machine does differently: making the worktree, starting
-  and resuming the agent, where its commits are, its diff, handing it a file. Another kind of
-  place is another implementation of `place`. All there is about agent hosts is in `hosts*.go`.
-- `platform.go` has what differs by operating system: opening a page or a file, and a
+- `place` (`internal/core/place.go`) is the machine a dispatch's agent runs on: `Here`, this one,
+  or `onHost` (`hosts_place.go`), an agent host. Dispatching, the queue and the commands ask a
+  dispatch's place (`core.PlaceOf`) for whatever another machine does differently: making the
+  worktree, starting and resuming the agent, where its commits are, its diff, handing it a file.
+  Another kind of place is another implementation of `place`. All there is about agent hosts is
+  in core's and rex's `hosts*.go` and cli's `host.go`.
+- `internal/platform` has what differs by operating system: opening a page or a file, and a
   notification.
-
-Each file's first comment says what it holds. The board's are `board*.go`, the queue's
-`queue*.go`, a dispatch's `dispatch*.go`, and the agent hosts' `hosts*.go`.
 
 The suite passes on Linux as on macOS. From a Mac, a container runs it on a copy of the tree:
 
@@ -1060,8 +1077,8 @@ Every session foreman starts asks `rex whoami` for its session and sets `REX_SES
 runs its command: Rex gives a pane `REX_BLOCK` alone, and with both a program in the pane can name
 it, to show its Rex status or go to it.
 
-`rex/foreman.lua` runs inside Rex, not in foreman. `go test` covers it as well: `lua_test.go`
-runs it in gopher-lua, the Lua Rex embeds, against a stand-in for the `rex` table, with
+`rex/foreman.lua` runs inside Rex, not in foreman. `go test` covers it as well:
+`internal/cli/lua_test.go` runs it in gopher-lua, the Lua Rex embeds, against a stand-in for the `rex` table, with
 `foreman repos` answered by the command itself. To try a change in Rex before reloading the
 config, `rex do rex/foreman.lua --action foreman_task`: the prompts show in the app, and a task
 that is answered is really dispatched. `rex config reload` loads the file for the key.
