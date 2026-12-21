@@ -11,12 +11,14 @@ import (
 	"testing"
 	"time"
 
+	"foreman/internal/agents"
+	"foreman/internal/cleanup"
 	"foreman/internal/config"
-	"foreman/internal/core"
 	"foreman/internal/git"
 	"foreman/internal/github"
 	"foreman/internal/paths"
 	"foreman/internal/platform"
+	"foreman/internal/queue"
 	"foreman/internal/rex"
 	"foreman/internal/rex/rextest"
 	"foreman/internal/state"
@@ -77,27 +79,27 @@ func TestMyPrWaitsOn(t *testing.T) {
 		draft         bool
 		node          github.PrNode
 		status, categ string
-		group         core.Group
+		group         queue.Group
 		wait          string
 	}{
-		{"approved, CI passed", false, ownPr(t, `"reviewDecision":"APPROVED",`, pass), "approved ✓", "Done", core.ToReview, "ready to merge"},
-		{"approved, CI running", false, ownPr(t, `"reviewDecision":"APPROVED",`, pass, run), "approved ●", "In Progress", core.Waiting, "approved, CI running"},
-		{"CI failed", false, ownPr(t, asked, pass, fail, fail, github.PrCheck{Context: "deploy", State: "ERROR"}), "in review ✗", "Blocked", core.NeedsYou, "✗ lint +1"},
-		{"conflict", false, ownPr(t, `"mergeable":"CONFLICTING","baseRefName":"develop",`, pass), "conflict ✓", "Blocked", core.NeedsYou, "conflicts with develop"},
-		{"changes, no CI", false, ownPr(t, `"reviewDecision":"CHANGES_REQUESTED",`), "changes", "Blocked", core.NeedsYou, "changes requested"},
-		{"draft", true, ownPr(t, ""), "draft", "To Do", core.Waiting, "draft"},
-		{"a draft whose CI failed", true, ownPr(t, "", fail), "draft ✗", "Blocked", core.NeedsYou, "✗ lint"},
-		{"its reviews aren't in", false, ownPr(t, asked, pass, short, poster), "in review ✓", "To Do", core.Waiting, "needs 2 approvals, has 0"},
-		{"its reviews are in", false, ownPr(t, asked, pass, met, poster), "approved ✓", "Done", core.ToReview, "ready to merge"},
-		{"approved, the review check still short", false, ownPr(t, `"reviewDecision":"APPROVED",`, pass, short), "in review ✓", "To Do", core.Waiting, "needs 2 approvals, has 0"},
-		{"a thread to answer", false, ownPr(t, threads+asked, pass), "threads ✓", "Blocked", core.NeedsYou, "1 thread to answer"},
-		{"reviewers asked", false, ownPr(t, asked, pass), "in review ✓", "To Do", core.Waiting, "with ana +1"},
-		{"nobody asked", false, ownPr(t, "", pass), "in review ✓", "To Do", core.Waiting, "no reviewer asked"},
+		{"approved, CI passed", false, ownPr(t, `"reviewDecision":"APPROVED",`, pass), "approved ✓", "Done", queue.ToReview, "ready to merge"},
+		{"approved, CI running", false, ownPr(t, `"reviewDecision":"APPROVED",`, pass, run), "approved ●", "In Progress", queue.Waiting, "approved, CI running"},
+		{"CI failed", false, ownPr(t, asked, pass, fail, fail, github.PrCheck{Context: "deploy", State: "ERROR"}), "in review ✗", "Blocked", queue.NeedsYou, "✗ lint +1"},
+		{"conflict", false, ownPr(t, `"mergeable":"CONFLICTING","baseRefName":"develop",`, pass), "conflict ✓", "Blocked", queue.NeedsYou, "conflicts with develop"},
+		{"changes, no CI", false, ownPr(t, `"reviewDecision":"CHANGES_REQUESTED",`), "changes", "Blocked", queue.NeedsYou, "changes requested"},
+		{"draft", true, ownPr(t, ""), "draft", "To Do", queue.Waiting, "draft"},
+		{"a draft whose CI failed", true, ownPr(t, "", fail), "draft ✗", "Blocked", queue.NeedsYou, "✗ lint"},
+		{"its reviews aren't in", false, ownPr(t, asked, pass, short, poster), "in review ✓", "To Do", queue.Waiting, "needs 2 approvals, has 0"},
+		{"its reviews are in", false, ownPr(t, asked, pass, met, poster), "approved ✓", "Done", queue.ToReview, "ready to merge"},
+		{"approved, the review check still short", false, ownPr(t, `"reviewDecision":"APPROVED",`, pass, short), "in review ✓", "To Do", queue.Waiting, "needs 2 approvals, has 0"},
+		{"a thread to answer", false, ownPr(t, threads+asked, pass), "threads ✓", "Blocked", queue.NeedsYou, "1 thread to answer"},
+		{"reviewers asked", false, ownPr(t, asked, pass), "in review ✓", "To Do", queue.Waiting, "with ana +1"},
+		{"nobody asked", false, ownPr(t, "", pass), "in review ✓", "To Do", queue.Waiting, "no reviewer asked"},
 	} {
 		var p github.Pr
 		p.WaitsOn(tc.draft, tc.node, "me")
 		st, cat := github.MyStatus(p)
-		g, wait := core.PrWait(p, nil)
+		g, wait := queue.PrWait(p, nil)
 		if st != tc.status || cat != tc.categ || g != tc.group || wait != tc.wait {
 			t.Errorf("%s: %q, %q, %s, %q; want %q, %q, %s, %q", tc.name, st, cat, GroupNames[g], wait, tc.status, tc.categ, GroupNames[tc.group], tc.wait)
 		}
@@ -135,7 +137,7 @@ func TestMyPrWaitsOn(t *testing.T) {
 		t.Errorf("news I pushed after: %q", what)
 	}
 	// Approved on top of another open PR of mine, it isn't mine to merge yet.
-	if g, wait := core.PrWait(github.Pr{Review: "approved", CI: "passed"}, &github.Pr{Number: 11}); g != core.Waiting || wait != "approved, after #11" {
+	if g, wait := queue.PrWait(github.Pr{Review: "approved", CI: "passed"}, &github.Pr{Number: 11}); g != queue.Waiting || wait != "approved, after #11" {
 		t.Errorf("stacked and approved: %s, %q", GroupNames[g], wait)
 	}
 }
@@ -164,27 +166,27 @@ func TestReportInAPr(t *testing.T) {
 		t.Fatalf("worktreeHead = %q, %q", branch, commit)
 	}
 	testkit.MarkDispatched(t, "FLD-1", wt)
-	agent := func(prs ...github.Pr) core.QueueItem {
-		items := core.QueueItems(state.Load(), nil, prs)
-		return items[slices.IndexFunc(items, func(it core.QueueItem) bool { return it.Kind == core.AgentItem && it.Key == "FLD-1" })]
+	agent := func(prs ...github.Pr) queue.Item {
+		items := queue.Items(state.Load(), nil, prs)
+		return items[slices.IndexFunc(items, func(it queue.Item) bool { return it.Kind == queue.AgentItem && it.Key == "FLD-1" })]
 	}
 	pr := github.Pr{Key: "app#5", Number: 5, Mine: true, Checkout: main, Branch: "rf/fld-1-x", Head: "c0ffee"}
-	if it := agent(); it.Group != core.ToReview || it.InPr != "" {
+	if it := agent(); it.Group != queue.ToReview || it.InPr != "" {
 		t.Errorf("no PR: under %s, in %q", GroupNames[it.Group], it.InPr)
 	}
 	it := agent(pr)
-	if _, what := core.ItemLabel(it); it.Group != core.Closed || it.InPr != "app#5" || !strings.Contains(what, "in #5") {
+	if _, what := queue.ItemLabel(it); it.Group != queue.Closed || it.InPr != "app#5" || !strings.Contains(what, "in #5") {
 		t.Errorf("in a PR: under %s, in %q, %q", GroupNames[it.Group], it.InPr, what)
 	}
 	// Someone else's PR on that branch, or mine in another checkout, doesn't hold it.
 	other, elsewhere := pr, pr
 	other.Mine, elsewhere.Checkout = false, t.TempDir()
-	if it := agent(other, elsewhere); it.Group != core.ToReview {
+	if it := agent(other, elsewhere); it.Group != queue.ToReview {
 		t.Errorf("not my PR here: under %s", GroupNames[it.Group])
 	}
 	// A commit the PR doesn't have yet: the report is to read again.
 	put(filepath.Join(main, ".git", "refs", "heads", "rf", "fld-1-x"), "beef\n")
-	if it := agent(pr); it.Group != core.ToReview || it.InPr != "" {
+	if it := agent(pr); it.Group != queue.ToReview || it.InPr != "" {
 		t.Errorf("a commit not pushed: under %s, in %q", GroupNames[it.Group], it.InPr)
 	}
 }
@@ -192,7 +194,7 @@ func TestReportInAPr(t *testing.T) {
 // Auto mode has a classifier review what the agent runs; only yolo skips every check.
 func TestAgentArgsPermissionMode(t *testing.T) {
 	mode := func(agent string) string {
-		cmd := core.AgentArgs(agent)
+		cmd := agents.Args(agent)
 		if n := slices.Index(cmd, "--permission-mode"); n >= 0 {
 			return cmd[n+1]
 		}
@@ -201,12 +203,12 @@ func TestAgentArgsPermissionMode(t *testing.T) {
 		}
 		return ""
 	}
-	for agent, want := range map[string]string{core.AgentClaude: "", core.AgentAuto: "auto", "Claude (yolo)": "skip"} {
+	for agent, want := range map[string]string{agents.Claude: "", agents.Auto: "auto", "Claude (yolo)": "skip"} {
 		if got := mode(agent); got != want {
 			t.Errorf("%s: permission mode %q, want %q", agent, got, want)
 		}
 	}
-	for name, want := range map[string]string{"auto": core.AgentAuto, "Claude (auto)": core.AgentAuto, "yolo": "Claude (yolo)", "claude": core.AgentClaude} {
+	for name, want := range map[string]string{"auto": agents.Auto, "Claude (auto)": agents.Auto, "yolo": "Claude (yolo)", "claude": agents.Claude} {
 		if got, err := resolveAgent(name); got != want || err != nil {
 			t.Errorf("resolveAgent(%q) = %q, %v", name, got, err)
 		}
@@ -282,7 +284,7 @@ func TestRepos(t *testing.T) {
 		testkit.Git(t, r, "commit", "-q", "--allow-empty", "-m", "base")
 	}
 	testkit.Git(t, tool, "worktree", "add", "-q", worktree)
-	if _, err := state.Update(func(s *state.State) { s.AgentByRepo[tool] = core.AgentAuto }); err != nil {
+	if _, err := state.Update(func(s *state.State) { s.AgentByRepo[tool] = agents.Auto }); err != nil {
 		t.Fatal(err)
 	}
 	sub := filepath.Join(worktree, "a", "b")
@@ -296,13 +298,13 @@ func TestRepos(t *testing.T) {
 	}
 	var got struct {
 		Repos  []repoInfo
-		Agents []core.Agent
+		Agents []agents.Agent
 	}
 	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	want := []repoInfo{{Name: "app", Path: app, Agent: core.AgentClaude}, {Name: "tool", Path: tool, Agent: core.AgentAuto, Here: true}}
-	if !slices.Equal(got.Repos, want) || !slices.Equal(got.Agents, core.Agents) {
+	want := []repoInfo{{Name: "app", Path: app, Agent: agents.Claude}, {Name: "tool", Path: tool, Agent: agents.Auto, Here: true}}
+	if !slices.Equal(got.Repos, want) || !slices.Equal(got.Agents, agents.All) {
 		t.Errorf("repos --json = %+v, agents %+v; want %+v", got.Repos, got.Agents, want)
 	}
 
@@ -310,7 +312,7 @@ func TestRepos(t *testing.T) {
 	if err := RunRepos([]string{"--in", root}, &out); err != nil {
 		t.Fatal(err)
 	}
-	if lines := strings.Split(strings.TrimSpace(out.String()), "\n"); len(lines) != 2 || !strings.HasSuffix(lines[1], core.AgentAuto) || strings.Contains(out.String(), "here") {
+	if lines := strings.Split(strings.TrimSpace(out.String()), "\n"); len(lines) != 2 || !strings.HasSuffix(lines[1], agents.Auto) || strings.Contains(out.String(), "here") {
 		t.Errorf("repos outside every repo:\n%s", out.String())
 	}
 
@@ -391,10 +393,10 @@ func TestDispatchNotifies(t *testing.T) {
 // wait returns once a working agent stops; one that isn't working gets the settle time to start,
 // so a reply sent just before isn't missed.
 func TestWaitIdle(t *testing.T) {
-	run := func(states ...string) (core.QueueItem, time.Duration, error) {
+	run := func(states ...string) (queue.Item, time.Duration, error) {
 		n := 0
-		look := func() (core.QueueItem, error) {
-			it := core.QueueItem{Key: "FLD-1", Agent: states[min(n, len(states)-1)]}
+		look := func() (queue.Item, error) {
+			it := queue.Item{Key: "FLD-1", Agent: states[min(n, len(states)-1)]}
 			n++
 			return it, nil
 		}
@@ -420,8 +422,8 @@ func TestWaitIdle(t *testing.T) {
 
 // wait says why the agent stopped, after the line it always printed, with an exit code for each.
 func TestWaitSaysWhy(t *testing.T) {
-	noPane := func(core.QueueItem) (string, error) { t.Error("read the pane"); return "", nil }
-	stopped := func(it core.QueueItem, capture func(core.QueueItem) (string, error)) (string, int) {
+	noPane := func(queue.Item) (string, error) { t.Error("read the pane"); return "", nil }
+	stopped := func(it queue.Item, capture func(queue.Item) (string, error)) (string, int) {
 		var out strings.Builder
 		code := writeStopped(&out, it, capture)
 		return out.String(), code
@@ -432,27 +434,27 @@ func TestWaitSaysWhy(t *testing.T) {
 		if err := os.WriteFile(report, []byte("\n# Wait says why the agent stopped.\n\nDetails.\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		out, code := stopped(core.QueueItem{Key: "task:foreman-14", Agent: "done", Report: report}, noPane)
+		out, code := stopped(queue.Item{Key: "task:foreman-14", Agent: "done", Report: report}, noPane)
 		if code != waitDone || out != "task:foreman-14 done\ndone: Wait says why the agent stopped.\n" {
 			t.Errorf("exit %d:\n%s", code, out)
 		}
-		out, code = stopped(core.QueueItem{Key: "FLD-1"}, noPane)
+		out, code = stopped(queue.Item{Key: "FLD-1"}, noPane)
 		if code != waitDone || out != "FLD-1 closed\ndone: no report\n" {
 			t.Errorf("closed without a report, exit %d:\n%s", code, out)
 		}
 	})
 
 	t.Run("blocked", func(t *testing.T) {
-		it := core.QueueItem{Key: "FLD-2", Agent: "blocked", Session: "s1"}
+		it := queue.Item{Key: "FLD-2", Agent: "blocked", Session: "s1"}
 		screen := "⏺ Reading files\n" + strings.Repeat("output\n", 20) +
 			"╭─────────────────╮\n│ Bash command    │\n│                 │\n│   rm -rf dist   │\n│ Do you want to proceed? │\n│ ❯ 1. Yes        │\n│   2. No         │\n╰─────────────────╯\n  Esc to cancel\n"
-		out, code := stopped(it, func(got core.QueueItem) (string, error) {
+		out, code := stopped(it, func(got queue.Item) (string, error) {
 			if got.Session != "s1" {
 				t.Errorf("captured %q", got.Session)
 			}
 			return screen, nil
 		})
-		token := core.SeenToken("blocked", screen)
+		token := queue.SeenToken("blocked", screen)
 		want := "FLD-2 blocked\nblocked: its pane asks\n  output\n  output\n  output\n" +
 			"   Bash command\n     rm -rf dist\n   Do you want to proceed?\n   ❯ 1. Yes\n     2. No\n    Esc to cancel\n" +
 			"seen " + token + ": foreman reply --seen " + token + " FLD-2 TEXT answers what this shows\n"
@@ -460,7 +462,7 @@ func TestWaitSaysWhy(t *testing.T) {
 			t.Errorf("exit %d:\n%s\nwant:\n%s", code, out, want)
 		}
 
-		out, code = stopped(core.QueueItem{Key: "FLD-2", Agent: "error"}, func(core.QueueItem) (string, error) { return "", errors.New("no block") })
+		out, code = stopped(queue.Item{Key: "FLD-2", Agent: "error"}, func(queue.Item) (string, error) { return "", errors.New("no block") })
 		if code != waitBlocked || out != "FLD-2 error\nblocked: its pane can't be read: no block\n" {
 			t.Errorf("unreadable pane, exit %d:\n%s", code, out)
 		}
@@ -479,7 +481,7 @@ func TestReplyAllowed(t *testing.T) {
 		{"working", true, true},
 		{"", true, false},
 	} {
-		if err := ReplyAllowed(core.QueueItem{Key: "FLD-1", Agent: tc.agent}, tc.now); (err == nil) != tc.ok {
+		if err := ReplyAllowed(queue.Item{Key: "FLD-1", Agent: tc.agent}, tc.now); (err == nil) != tc.ok {
 			t.Errorf("reply to %q, now %t: %v", tc.agent, tc.now, err)
 		}
 	}
@@ -488,38 +490,38 @@ func TestReplyAllowed(t *testing.T) {
 // reply --seen types only while the pane shows what the token was made from: a permission prompt
 // answered in the meantime refuses the reply, rather than typing "1" as a message.
 func TestReplyRefusesAfterTheScreenChanged(t *testing.T) {
-	it := core.QueueItem{Kind: core.AgentItem, Key: "reports-app#1260", Agent: "blocked", Session: "s1"}
+	it := queue.Item{Kind: queue.AgentItem, Key: "reports-app#1260", Agent: "blocked", Session: "s1"}
 	prompt := "Do you want to proceed?\n❯ 1. Yes\n  2. No\n"
 	screen := prompt
-	capture := func(got core.QueueItem) (string, error) {
+	capture := func(got queue.Item) (string, error) {
 		if got.Session != "s1" {
 			t.Errorf("captured session %q", got.Session)
 		}
 		return screen, nil
 	}
 	infos := []agentInfo{{Key: it.Key}, {Key: "closed"}}
-	addSeen(infos, []core.QueueItem{it, {Kind: core.AgentItem, Key: "closed"}}, capture)
+	addSeen(infos, []queue.Item{it, {Kind: queue.AgentItem, Key: "closed"}}, capture)
 	seen := infos[0].Seen
-	if seen != core.SeenToken("blocked", prompt) || infos[1].Seen != "" {
+	if seen != queue.SeenToken("blocked", prompt) || infos[1].Seen != "" {
 		t.Fatalf("agents --json tokens: %+v", infos)
 	}
-	if err := core.StillSeen(it, seen, capture); err != nil {
+	if err := queue.StillSeen(it, seen, capture); err != nil {
 		t.Errorf("unchanged pane: %v", err)
 	}
 
 	screen = "⏺ Bash(npm test)\n✻ Working…\n❯ \n"
-	err := core.StillSeen(it, seen, capture)
+	err := queue.StillSeen(it, seen, capture)
 	if err == nil || !strings.Contains(err.Error(), "foreman screen reports-app#1260 again") || !strings.Contains(err.Error(), "its pane changed") {
 		t.Errorf("answered prompt: %v", err)
 	}
 
 	screen, it.Agent = prompt, "idle"
-	if err := core.StillSeen(it, seen, capture); err == nil || !strings.Contains(err.Error(), "it was blocked and is idle now") {
+	if err := queue.StillSeen(it, seen, capture); err == nil || !strings.Contains(err.Error(), "it was blocked and is idle now") {
 		t.Errorf("state changed: %v", err)
 	}
 
-	failing := func(core.QueueItem) (string, error) { return "", errors.New("no session s1") }
-	if err := core.StillSeen(it, seen, failing); err == nil {
+	failing := func(queue.Item) (string, error) { return "", errors.New("no session s1") }
+	if err := queue.StillSeen(it, seen, failing); err == nil {
 		t.Error("sent without reading the pane")
 	}
 }
@@ -530,10 +532,10 @@ func TestAgentsCommand(t *testing.T) {
 	testkit.MarkDispatched(t, "task:foreman-1", "/w/foreman-task-1")
 	testkit.MarkDispatched(t, "FLD-2", "/w/app-fld-2")
 	_, _ = state.Update(func(s *state.State) {
-		s.Change("task:foreman-1", func(d *state.Dispatched) { d.Session, d.Agent, d.Title = "s1", core.AgentClaude, "Add a flag" })
+		s.Change("task:foreman-1", func(d *state.Dispatched) { d.Session, d.Agent, d.Title = "s1", agents.Claude, "Add a flag" })
 	})
 	s := state.Load()
-	items := core.QueueItems(s, []rex.Session{{ID: "s1", Label: "task-foreman-1-add-a-flag", State: "blocked"}}, nil)
+	items := queue.Items(s, []rex.Session{{ID: "s1", Label: "task-foreman-1-add-a-flag", State: "blocked"}}, nil)
 
 	it, err := findItem(items, "TASK:Foreman-1")
 	if err != nil || it.Agent != "blocked" {
@@ -544,7 +546,7 @@ func TestAgentsCommand(t *testing.T) {
 	}
 
 	a := AgentInfoOf(it, s)
-	if a.Kind != "task" || a.Group != "needs you" || a.State != "blocked" || a.Agent != core.AgentClaude || a.ReportAt == nil || a.Title != "Add a flag" {
+	if a.Kind != "task" || a.Group != "needs you" || a.State != "blocked" || a.Agent != agents.Claude || a.ReportAt == nil || a.Title != "Add a flag" {
 		t.Errorf("agentInfo = %+v", a)
 	}
 	var infos []agentInfo
@@ -564,7 +566,7 @@ func TestAgentsCommand(t *testing.T) {
 
 // cleanup with no keys takes what ^x ticks; with keys, only those, and only when they're ready.
 func TestPickCandidates(t *testing.T) {
-	all := []core.CleanupCandidate{
+	all := []cleanup.Candidate{
 		{Key: "FLD-1"},
 		{Key: "FLD-2", Dirty: true},
 		{Key: "task:app-1", Agent: "working"},

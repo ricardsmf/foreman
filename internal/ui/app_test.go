@@ -12,9 +12,9 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 
-	"foreman/internal/core"
 	"foreman/internal/github"
 	"foreman/internal/jira"
+	"foreman/internal/queue"
 	"foreman/internal/rex/rextest"
 	"foreman/internal/shell"
 	"foreman/internal/testkit"
@@ -151,7 +151,7 @@ func TestAppSharesPrs(t *testing.T) {
 	if len(a.board.prs) != 2 || len(a.queue.prs) != 2 {
 		t.Fatalf("after the board's load: board %d PRs, queue %d; want 2 and 2", len(a.board.prs), len(a.queue.prs))
 	}
-	if n := a.queue.count(core.NeedsYou); n != 1 {
+	if n := a.queue.count(queue.NeedsYou); n != 1 {
 		t.Errorf("the queue lists %d PRs that need me; want mine", n)
 	}
 	if cmd := a.queue.loadPrs(); cmd == nil || !a.board.InFlight[Prs] || a.queue.prsLoading {

@@ -9,8 +9,11 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"foreman/internal/core"
+	"foreman/internal/agents"
+	"foreman/internal/dispatch"
+	"foreman/internal/eventlog"
 	"foreman/internal/github"
+	"foreman/internal/queue"
 	"foreman/internal/rex"
 	"foreman/internal/rex/rextest"
 	"foreman/internal/state"
@@ -45,7 +48,7 @@ func pressT(t *testing.T, q *Queue, sessions ...rex.Session) tea.Cmd {
 	t.Helper()
 	q.State, q.sessions = state.Load(), sessions
 	q.rebuild()
-	q.cursor = slices.IndexFunc(q.items, func(it core.QueueItem) bool { return it.Kind == core.PrItem })
+	q.cursor = slices.IndexFunc(q.items, func(it queue.Item) bool { return it.Kind == queue.PrItem })
 	if q.cursor < 0 {
 		t.Fatal("the queue lists no PR")
 	}
@@ -59,13 +62,13 @@ func TestThreadsGoToTheAgentOnTheBranch(t *testing.T) {
 	q, fake, dir, p := threadsQueue(t)
 	testkit.MarkDispatched(t, "FLD-1", dir)
 	_, _ = state.Update(func(s *state.State) {
-		s.Change("FLD-1", func(d *state.Dispatched) { d.Session, d.Agent = "s1", core.AgentClaude })
+		s.Change("FLD-1", func(d *state.Dispatched) { d.Session, d.Agent = "s1", agents.Claude })
 	})
 	file := threadsFile("FLD-1")
 	ask := threadsAsk(p, file)
 	for _, want := range []string{"PR #7, on this branch, has review threads to answer", file, "Address each unresolved thread",
 		"Once they are green, push the branch with a plain `git push`, never with force", "reply on each thread you addressed", "resolve the threads you fixed",
-		"update the PR description where your change makes it wrong", "With one still red, don't push, reply or resolve", core.AskFirst} {
+		"update the PR description where your change makes it wrong", "With one still red, don't push, reply or resolve", dispatch.AskFirst} {
 		if !strings.Contains(ask, want) {
 			t.Errorf("the ask lacks %q: %s", want, ask)
 		}
@@ -102,7 +105,7 @@ func TestThreadsGoToTheAgentOnTheBranch(t *testing.T) {
 	if strings.Contains(string(written), "Done already.") {
 		t.Errorf("%s shows a resolved thread:\n%s", file, written)
 	}
-	if log := core.MessageLines(core.ReadMessages("FLD-1")); len(log) != 3 || !strings.HasSuffix(log[2], "**me sends**: address #7's review threads") {
+	if log := eventlog.MessageLines(eventlog.ReadMessages("FLD-1")); len(log) != 3 || !strings.HasSuffix(log[2], "**me sends**: address #7's review threads") {
 		t.Errorf("the log: %q", log)
 	}
 	if keys := q.rowKeys(q.items[q.cursor]); keys[0] != "t fix the threads" {
@@ -183,7 +186,7 @@ func TestThreadsKeyElsewhere(t *testing.T) {
 	if cmd := pressT(t, q); cmd != nil || len(rex.Calls) != 0 || !strings.Contains(q.status, "app#7 isn't one") {
 		t.Errorf("a PR without threads: typed %q, status %q", rex.Calls, q.status)
 	}
-	q.cursor = slices.IndexFunc(q.items, func(it core.QueueItem) bool { return it.Kind == core.AgentItem && it.Key == "FLD-1" })
+	q.cursor = slices.IndexFunc(q.items, func(it queue.Item) bool { return it.Kind == queue.AgentItem && it.Key == "FLD-1" })
 	if _, cmd := q.Update(tea.KeyPressMsg{Code: 't', Text: "t"}); cmd != nil || !strings.Contains(q.status, "FLD-1 isn't one") {
 		t.Errorf("an agent's row: status %q", q.status)
 	}

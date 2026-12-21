@@ -39,7 +39,7 @@ type Dispatched struct {
 	Pr       string    `json:"pr,omitempty"`
 	PrEnded  string    `json:"prEnded,omitempty"`
 	Ended    string    `json:"ended,omitempty"`
-	// Kept is why its worktree stayed when its PR ended, which core.AutoCleanup would have removed:
+	// Kept is why its worktree stayed when its PR ended, which cleanup.Auto would have removed:
 	// "uncommitted changes", "agent working"…
 	Kept string `json:"kept,omitempty"`
 	// Host is the agent host it runs on, "" for this machine. Dir is then a path there, and Branch

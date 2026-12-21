@@ -16,11 +16,12 @@ import (
 	"strings"
 
 	"foreman/internal/config"
-	"foreman/internal/core"
+	"foreman/internal/dispatch"
 	"foreman/internal/git"
 	"foreman/internal/github"
 	"foreman/internal/paths"
 	"foreman/internal/platform"
+	"foreman/internal/queue"
 	"foreman/internal/shell"
 )
 
@@ -81,7 +82,7 @@ func findStack(prs []github.Pr, repo string, n int) ([]syncStep, error) {
 		return nil, fmt.Errorf("#%d is %s; pass --repo", n, strings.Join(keys, " and "))
 	}
 	start := found[0].Key
-	order := core.StackOrder(prs)
+	order := queue.StackOrder(prs)
 	// above is whether the PR is start or stacked on it; a loop of bases reaches neither.
 	above := func(key string) bool {
 		seen := map[string]bool{}
@@ -359,7 +360,7 @@ func writeSynced(out io.Writer, results []synced) error {
 			continue
 		}
 		fmt.Fprintf(&b, "\n%s conflicts with %s. Hand it to an agent with m on its row in the queue, once GitHub marks it conflicting, or:\n  foreman dispatch --pr %s --fix %s\n",
-			r.Pr.Key, r.Pr.Base, r.Pr.Key, platform.ShellQuote(core.ConflictAsk(r.Pr)))
+			r.Pr.Key, r.Pr.Base, r.Pr.Key, platform.ShellQuote(dispatch.ConflictAsk(r.Pr)))
 	}
 	_, err := io.WriteString(out, b.String())
 	return err

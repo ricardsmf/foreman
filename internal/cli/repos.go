@@ -9,7 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"foreman/internal/core"
+	"foreman/internal/agents"
 	"foreman/internal/git"
 	"foreman/internal/paths"
 	"foreman/internal/shell"
@@ -33,7 +33,7 @@ func RunRepos(argv []string, out io.Writer) error {
 	infos := []repoInfo{}
 	nameW, pathW := 0, 0
 	for _, r := range git.ListRepos() {
-		info := repoInfo{Name: filepath.Base(r), Path: r, Agent: core.DefaultAgent(s, r), Here: paths.SamePath(r, here)}
+		info := repoInfo{Name: filepath.Base(r), Path: r, Agent: agents.Default(s, r), Here: paths.SamePath(r, here)}
 		if clone != "" && !info.Here {
 			url, _ := shell.Run("", "git", "-C", r, "remote", "get-url", "origin")
 			info.Here = git.RemoteRepo(url) == clone
@@ -45,11 +45,11 @@ func RunRepos(argv []string, out io.Writer) error {
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
 		return enc.Encode(struct {
-			Repos  []repoInfo   `json:"repos"`
-			Agents []core.Agent `json:"agents"`
+			Repos  []repoInfo     `json:"repos"`
+			Agents []agents.Agent `json:"agents"`
 			// NoRepoAgent is the agent a task with no repo starts on.
 			NoRepoAgent string `json:"noRepoAgent"`
-		}{infos, core.Agents, core.DefaultAgent(s, "")})
+		}{infos, agents.All, agents.Default(s, "")})
 	}
 	for _, r := range infos {
 		note := ""

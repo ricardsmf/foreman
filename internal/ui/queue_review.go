@@ -5,8 +5,9 @@ package ui
 import (
 	tea "charm.land/bubbletea/v2"
 
-	"foreman/internal/core"
 	"foreman/internal/paths"
+	"foreman/internal/place"
+	"foreman/internal/queue"
 	"foreman/internal/rex"
 	"foreman/internal/shell"
 	"foreman/internal/state"
@@ -16,9 +17,9 @@ import (
 // openReview opens the agent's work since its dispatch, committed or not, in codiff's terminal
 // review, in a pane split right of the agent's. codiff's m types my comments into the agent's pane,
 // so the agent has to be running: a closed one is resumed first.
-func (q *Queue) openReview(it core.QueueItem) tea.Cmd {
+func (q *Queue) openReview(it queue.Item) tea.Cmd {
 	switch {
-	case it.Kind != core.AgentItem || it.Review():
+	case it.Kind != queue.AgentItem || it.Review():
 		q.say("r reviews the work of a ticket's, a task's or a fix's agent", tui.Overlay)
 		return nil
 	case state.NoRepoTask(it.Key):
@@ -37,7 +38,7 @@ func (q *Queue) openReview(it core.QueueItem) tea.Cmd {
 	q.say("Opening "+it.Key+"'s diff in codiff beside its agent; m there sends the agent your comments", tui.Subtext)
 	session, block, dir, started := it.Session, it.Block, it.Dir, q.State.Dispatched[it.Key].StartedFrom
 	return func() tea.Msg {
-		if err := rex.Client.Split(block, reviewCmd(dir, block, core.DiffFrom(dir, false, started))); err != nil {
+		if err := rex.Client.Split(block, reviewCmd(dir, block, place.DiffFrom(dir, false, started))); err != nil {
 			return queueStatusMsg{text: "codiff: " + shell.FirstLine(err.Error()), color: tui.Red}
 		}
 		if err := rex.Client.Show(session); err != nil {

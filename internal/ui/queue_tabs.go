@@ -11,9 +11,12 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"foreman/internal/core"
+	"foreman/internal/eventlog"
 	"foreman/internal/jira"
 	"foreman/internal/platform"
+	"foreman/internal/queue"
+	"foreman/internal/stats"
+	"foreman/internal/today"
 	"foreman/internal/tui"
 )
 
@@ -28,7 +31,7 @@ const (
 type (
 	// queueTicketsMsg carries the board's tickets to the queue, for today's up next.
 	queueTicketsMsg struct{ issues []jira.Issue }
-	queueStatsMsg   struct{ report core.StatsReport }
+	queueStatsMsg   struct{ report stats.Report }
 )
 
 // statPeriods are the days the stats view counts, which ←→ turn through, and statsRefresh how
@@ -50,8 +53,8 @@ func (q *Queue) showTab(t queueTab) tea.Cmd {
 }
 
 func (q *Queue) loadToday() {
-	q.events = core.ReadEvents()
-	q.today = core.TodayOf(q.State, q.all, q.issues, q.events, time.Now())
+	q.events = eventlog.Read()
+	q.today = today.Of(q.State, q.all, q.issues, q.events, time.Now())
 }
 
 // loadStats counts the stats off the screen's thread: it reads every conversation of the period.
@@ -60,21 +63,21 @@ func (q *Queue) loadStats() tea.Cmd {
 		return nil
 	}
 	q.statsLoading, q.statsRead = true, time.Now()
-	s, days, by := q.State, max(1, q.statsDays), cmp.Or(q.statsBy, core.ByTicket)
-	return func() tea.Msg { return queueStatsMsg{core.StatsOf(s, core.ReadEvents(), days, by, time.Now())} }
+	s, days, by := q.State, max(1, q.statsDays), cmp.Or(q.statsBy, stats.ByTicket)
+	return func() tea.Msg { return queueStatsMsg{stats.Of(s, eventlog.Read(), days, by, time.Now())} }
 }
 
 // A todayPick is a row of the today view: one of the three lists', and which list.
 type todayPick struct {
 	section int
-	row     core.TodayRow
+	row     today.Row
 }
 
 var todaySections = []string{"progress", "up next", "done"}
 
 func (q *Queue) todayRows() []todayPick {
 	var out []todayPick
-	for n, rows := range [][]core.TodayRow{q.today.InProgress, q.today.UpNext, q.today.Done} {
+	for n, rows := range [][]today.Row{q.today.InProgress, q.today.UpNext, q.today.Done} {
 		for _, r := range rows {
 			out = append(out, todayPick{n, r})
 		}
@@ -83,10 +86,10 @@ func (q *Queue) todayRows() []todayPick {
 }
 
 // agent is the dispatched agent's item with the key.
-func (q *Queue) agent(key string) (core.QueueItem, bool) {
-	n := slices.IndexFunc(q.all, func(it core.QueueItem) bool { return it.Kind == core.AgentItem && it.Key == key })
+func (q *Queue) agent(key string) (queue.Item, bool) {
+	n := slices.IndexFunc(q.all, func(it queue.Item) bool { return it.Kind == queue.AgentItem && it.Key == key })
 	if n < 0 {
-		return core.QueueItem{}, false
+		return queue.Item{}, false
 	}
 	return q.all[n], true
 }
@@ -158,9 +161,9 @@ func (q *Queue) statsInput(key string) tea.Cmd {
 		q.statsDays, q.statsCursor = statPeriods[min(len(statPeriods)-1, at+1)], 0
 		return q.loadStats()
 	case "g":
-		q.statsBy, q.statsCursor = core.ByRepo, 0
-		if q.stats.By == core.ByRepo {
-			q.statsBy = core.ByTicket
+		q.statsBy, q.statsCursor = stats.ByRepo, 0
+		if q.stats.By == stats.ByRepo {
+			q.statsBy = stats.ByTicket
 		}
 		return q.loadStats()
 	case "ctrl+r":
@@ -239,7 +242,7 @@ func (q *Queue) todayLabel(p todayPick) (mark, what string) {
 		return tui.Fg(tui.Green, "✓"), tui.Fg(tui.Green, p.row.What)
 	}
 	if it, ok := q.agent(p.row.Key); ok {
-		return core.ItemLabel(it)
+		return queue.ItemLabel(it)
 	}
 	return tui.Fg(tui.Overlay, "◇"), tui.Fg(tui.Overlay, p.row.State)
 }
@@ -256,7 +259,7 @@ func (q *Queue) todayDetail(p todayPick) []string {
 	default:
 		out = append(out, "**Now:** "+r.State, "")
 	}
-	return append(out, core.Timeline(q.events, r.Key, r.Dispatch)...)
+	return append(out, today.Timeline(q.events, r.Key, r.Dispatch)...)
 }
 
 func (q *Queue) renderStats(width, h int) []string {
@@ -266,18 +269,18 @@ func (q *Queue) renderStats(width, h int) []string {
 	var periods []string
 	for _, d := range statPeriods {
 		if d == days {
-			periods = append(periods, tui.Bold(tui.Fg(tui.Text, core.PeriodName(d))))
+			periods = append(periods, tui.Bold(tui.Fg(tui.Text, stats.PeriodName(d))))
 		} else {
-			periods = append(periods, tui.Fg(tui.Overlay, core.PeriodName(d)))
+			periods = append(periods, tui.Fg(tui.Overlay, stats.PeriodName(d)))
 		}
 	}
-	head := tui.Bold("Stats") + "  " + strings.Join(periods, "  ") + dot + tui.Fg(tui.Overlay, "by "+cmp.Or(q.statsBy, core.ByTicket))
+	head := tui.Bold("Stats") + "  " + strings.Join(periods, "  ") + dot + tui.Fg(tui.Overlay, "by "+cmp.Or(q.statsBy, stats.ByTicket))
 	if q.statsLoading {
 		head += tui.Fg(tui.Overlay, "  counting…")
 	}
 	totals := tui.Fg(tui.Overlay, "nothing counted yet")
 	if q.statsLoaded {
-		parts := core.StatsHead(rep)[1:]
+		parts := stats.Head(rep)[1:]
 		parts[0] = tui.Bold(tui.Fg(tui.Text, parts[0]))
 		for n := range parts[1:] {
 			parts[n+1] = tui.Fg(tui.Subtext, parts[n+1])
@@ -308,7 +311,7 @@ func (q *Queue) renderStats(width, h int) []string {
 		if sel {
 			text = tui.Bold(tui.Fg(tui.Text, title))
 		}
-		meta := tui.Fg(tui.Subtext, fmt.Sprintf("%8s  %6s  %7s", core.Money(r.Cost), core.TokenCount(r.Tokens()), core.WorkTime(r.Seconds)))
+		meta := tui.Fg(tui.Subtext, fmt.Sprintf("%8s  %6s  %7s", stats.Money(r.Cost), stats.TokenCount(r.Tokens()), stats.WorkTime(r.Seconds)))
 		out = append(out, tui.Row(sel, " ", text, meta+"  "+tui.Fg(tui.Overlay, tui.Fit(r.Name, nameW)), width))
 	}
 	var detail []string
@@ -321,21 +324,21 @@ func (q *Queue) renderStats(width, h int) []string {
 }
 
 // statDetail is a row's tokens by kind, under what they cost and the time its agents worked.
-func statDetail(r core.StatRow) []string {
+func statDetail(r stats.Row) []string {
 	head := "# " + r.Name
 	if r.Title != "" {
 		head += ": " + r.Title
 	}
 	out := []string{head, "",
-		"**Cost:** " + core.Money(r.Cost) + " at API prices",
-		"**Tokens:** " + core.TokenCount(r.Tokens()) + ": " + core.TokenCount(r.In) + " in · " + core.TokenCount(r.Out) + " out · " +
-			core.TokenCount(r.CacheRead) + " cache read · " + core.TokenCount(r.CacheWrite) + " cache write",
-		"**Agent time:** " + core.WorkTime(r.Seconds)}
+		"**Cost:** " + stats.Money(r.Cost) + " at API prices",
+		"**Tokens:** " + stats.TokenCount(r.Tokens()) + ": " + stats.TokenCount(r.In) + " in · " + stats.TokenCount(r.Out) + " out · " +
+			stats.TokenCount(r.CacheRead) + " cache read · " + stats.TokenCount(r.CacheWrite) + " cache write",
+		"**Agent time:** " + stats.WorkTime(r.Seconds)}
 	if r.Repo != "" {
 		out = append(out, "**Repo:** "+r.Repo)
 	}
 	if r.Unpriced > 0 {
-		out = append(out, "", core.TokenCount(r.Unpriced)+" of the tokens are on models foreman has no price for; the cost leaves them out.")
+		out = append(out, "", stats.TokenCount(r.Unpriced)+" of the tokens are on models foreman has no price for; the cost leaves them out.")
 	}
 	return out
 }

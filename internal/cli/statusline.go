@@ -14,7 +14,7 @@ import (
 	"slices"
 	"strings"
 
-	"foreman/internal/core"
+	"foreman/internal/queue"
 	"foreman/internal/state"
 	"foreman/internal/tui"
 )
@@ -46,13 +46,13 @@ func RunStatusline(stdin io.Reader, out io.Writer) error {
 }
 
 // ReadGlance is the glance a running foreman keeps, nil when none does.
-func ReadGlance() *core.Glance {
-	b, err := os.ReadFile(core.GlanceFile())
+func ReadGlance() *queue.Glance {
+	b, err := os.ReadFile(queue.GlanceFile())
 	if err != nil {
 		return nil
 	}
-	var g core.Glance
-	if json.Unmarshal(b, &g) != nil || g.Pid == 0 || !core.PidRuns(g.Pid) {
+	var g queue.Glance
+	if json.Unmarshal(b, &g) != nil || g.Pid == 0 || !queue.PidRuns(g.Pid) {
 		return nil
 	}
 	return &g
@@ -60,7 +60,7 @@ func ReadGlance() *core.Glance {
 
 // statusLine is the line: the dispatch, the PR on its branch with what that waits on, and how
 // much else waits on me. Red and green mean what they do in the queue.
-func statusLine(key string, g *core.Glance) string {
+func statusLine(key string, g *queue.Glance) string {
 	var parts []string
 	if key != "" {
 		parts = append(parts, key)
@@ -70,12 +70,12 @@ func statusLine(key string, g *core.Glance) string {
 	}
 	own := []string{key}
 	if p, ok := g.Prs[key]; ok && key != "" {
-		own = append(own, core.PrDismissKey(p.Key))
+		own = append(own, queue.PrDismissKey(p.Key))
 		text := fmt.Sprintf("#%d %s", p.Number, p.Says)
 		switch p.Group {
-		case core.NeedsYou:
+		case queue.NeedsYou:
 			text = tui.Fg(tui.Red, text)
-		case core.ToReview:
+		case queue.ToReview:
 			text = tui.Fg(tui.Green, text)
 		}
 		parts = append(parts, text)

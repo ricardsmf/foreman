@@ -11,9 +11,9 @@ import (
 
 	"foreman/internal/browser/browsertest"
 	"foreman/internal/config"
-	"foreman/internal/core"
 	"foreman/internal/github"
 	"foreman/internal/jira"
+	"foreman/internal/queue"
 	"foreman/internal/rex"
 	"foreman/internal/rex/rextest"
 	"foreman/internal/state"
@@ -42,7 +42,7 @@ func TestQueueOpensBesideTheBoard(t *testing.T) {
 	// press sends the key on the row and runs what opens the page, the first of what it asks for.
 	press := func(key, text string) {
 		t.Helper()
-		n := slices.IndexFunc(q.items, func(it core.QueueItem) bool { return it.Key == key })
+		n := slices.IndexFunc(q.items, func(it queue.Item) bool { return it.Key == key })
 		if n < 0 {
 			t.Fatalf("no row for %s", key)
 		}
@@ -93,7 +93,7 @@ func TestQueueOpensBesideTheBoard(t *testing.T) {
 
 	// A tab that doesn't open is said.
 	b.TabErr = errors.New("no browser 53782-1\nusage: terminal-browser new-tab")
-	q.cursor = slices.IndexFunc(q.items, func(it core.QueueItem) bool { return it.Key == "FLD-1" })
+	q.cursor = slices.IndexFunc(q.items, func(it queue.Item) bool { return it.Key == "FLD-1" })
 	msg, _ := q.input(tea.KeyPressMsg{Code: 'o', Text: "o"})().(queueStatusMsg)
 	if msg.text != "Opening "+ticket+": no browser 53782-1" || msg.color != tui.Red {
 		t.Errorf("status %+v", msg)

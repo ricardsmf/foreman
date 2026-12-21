@@ -10,7 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"foreman/internal/core"
+	"foreman/internal/place"
+	"foreman/internal/queue"
 	"foreman/internal/shell"
 	"foreman/internal/state"
 )
@@ -23,11 +24,11 @@ func RunWait(argv []string, out io.Writer) error {
 		return err
 	}
 	key := args[0]
-	look := func() (core.QueueItem, error) {
+	look := func() (queue.Item, error) {
 		_, it, err := lookup(key)
 		return it, err
 	}
-	settle := core.WaitSettle
+	settle := place.WaitSettle
 	if s, it, err := lookup(key); err == nil {
 		settle = waitSettleFor(it, s.Dispatched[it.Key])
 	}
@@ -35,7 +36,7 @@ func RunWait(argv []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if code := writeStopped(out, it, core.CapturePane); code != waitDone {
+	if code := writeStopped(out, it, queue.CapturePane); code != waitDone {
 		return ExitError{Code: code}
 	}
 	return nil
@@ -50,7 +51,7 @@ const (
 
 // writeStopped prints the agent's key and state, the line wait has always printed, then why it
 // stopped, and returns wait's exit code for that.
-func writeStopped(out io.Writer, it core.QueueItem, capture func(core.QueueItem) (string, error)) int {
+func writeStopped(out io.Writer, it queue.Item, capture func(queue.Item) (string, error)) int {
 	switch {
 	case it.Agent == "blocked" || it.Agent == "error":
 		fmt.Fprintf(out, "%s %s\n", it.Key, it.Agent)
@@ -64,7 +65,7 @@ func writeStopped(out io.Writer, it core.QueueItem, capture func(core.QueueItem)
 		} else {
 			fmt.Fprintln(out, "blocked: its pane asks")
 		}
-		for _, l := range core.PaneAsks(screen) {
+		for _, l := range queue.PaneAsks(screen) {
 			fmt.Fprintln(out, "  "+l)
 		}
 		fmt.Fprintln(out, seenHint(it, screen))
@@ -89,7 +90,7 @@ func reportLine(path string) string {
 	if err != nil {
 		return ""
 	}
-	if lines := core.NonBlank(string(b)); len(lines) > 0 {
+	if lines := queue.NonBlank(string(b)); len(lines) > 0 {
 		return strings.TrimSpace(strings.TrimLeft(lines[0], "#"))
 	}
 	return ""
@@ -101,16 +102,16 @@ const (
 
 // waitSettleFor is how long wait gives the agent to start working: what its place gives one just
 // started, open with no state of its own yet and no report, which is longer on another machine.
-func waitSettleFor(it core.QueueItem, d state.Dispatched) time.Duration {
+func waitSettleFor(it queue.Item, d state.Dispatched) time.Duration {
 	if it.Agent == "open" && it.Report == "" {
-		return core.PlaceOf(d).Settle()
+		return place.Of(d).Settle()
 	}
-	return core.WaitSettle
+	return place.WaitSettle
 }
 
 // waitIdle polls look until the agent stops working: it is blocked, fails, finishes or its
 // session closes. An agent not working at the start gets settle to begin.
-func waitIdle(look func() (core.QueueItem, error), timeout, settle, poll time.Duration, sleep func(time.Duration)) (core.QueueItem, error) {
+func waitIdle(look func() (queue.Item, error), timeout, settle, poll time.Duration, sleep func(time.Duration)) (queue.Item, error) {
 	started := false
 	for waited := time.Duration(0); ; waited += poll {
 		it, err := look()

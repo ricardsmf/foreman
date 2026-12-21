@@ -8,7 +8,7 @@ import (
 	"io"
 	"strings"
 
-	"foreman/internal/core"
+	"foreman/internal/queue"
 	"foreman/internal/rex"
 )
 
@@ -26,7 +26,7 @@ func RunScreen(argv []string, out io.Writer) error {
 	if it.Agent == "" {
 		return fmt.Errorf("%s's session is closed", it.Key)
 	}
-	screen, err := core.CapturePane(it)
+	screen, err := queue.CapturePane(it)
 	if err != nil {
 		return err
 	}
@@ -68,7 +68,7 @@ func RunReply(argv []string, stdin io.Reader, out io.Writer) error {
 		return err
 	}
 	if *seen != "" {
-		if err := core.StillSeen(it, *seen, core.CapturePane); err != nil {
+		if err := queue.StillSeen(it, *seen, queue.CapturePane); err != nil {
 			return err
 		}
 	}
@@ -80,14 +80,14 @@ func RunReply(argv []string, stdin io.Reader, out io.Writer) error {
 }
 
 // seenHint is the line under a pane that gives its seen token and how reply takes it.
-func seenHint(it core.QueueItem, screen string) string {
-	token := core.SeenToken(it.Agent, screen)
+func seenHint(it queue.Item, screen string) string {
+	token := queue.SeenToken(it.Agent, screen)
 	return fmt.Sprintf("seen %s: foreman reply --seen %s %s TEXT answers what this shows", token, token, it.Key)
 }
 
 // ReplyAllowed refuses a reply to a closed session, and to a working agent unless now: Claude Code
 // handles text typed mid-turn its own way.
-func ReplyAllowed(it core.QueueItem, now bool) error {
+func ReplyAllowed(it queue.Item, now bool) error {
 	switch {
 	case it.Agent == "":
 		return fmt.Errorf("%s's session is closed; enter on it in the queue resumes it", it.Key)

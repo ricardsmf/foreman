@@ -15,7 +15,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"foreman/internal/core"
+	"foreman/internal/queue"
 	"foreman/internal/rex"
 )
 
@@ -58,7 +58,7 @@ var recordIDRe = regexp.MustCompile(`[^A-Za-z0-9_.+-]+`)
 // itemRecords are the reports of the items that wait on me, each a record of its own under the
 // queue's, by record id: blocked with what it waits for, or done. Rex lists a terminal's records
 // one by one wherever it shows them.
-func itemRecords(items []core.QueueItem) map[string]string {
+func itemRecords(items []queue.Item) map[string]string {
 	out := map[string]string{}
 	for _, it := range items {
 		if !it.Pending() {
@@ -67,7 +67,7 @@ func itemRecords(items []core.QueueItem) map[string]string {
 		id := it.Key
 		state, kind, msg := "done", "", "report ready"
 		switch {
-		case it.Kind == core.PrItem:
+		case it.Kind == queue.PrItem:
 			id, msg = "pr-"+id, "PR "+cmp.Or(it.News, it.Wait, it.Pr.Status)
 			if it.Urgent() {
 				state = "blocked"
@@ -98,7 +98,7 @@ func (q *Queue) report() tea.Cmd {
 		return nil
 	}
 	var out strings.Builder
-	if status := rexStatus(q.count(core.NeedsYou), q.count(core.ToReview)); status != q.Reported {
+	if status := rexStatus(q.count(queue.NeedsYou), q.count(queue.ToReview)); status != q.Reported {
 		q.Reported = status
 		out.WriteString(status)
 	}
@@ -130,7 +130,7 @@ const inputBoxReach = 16
 func withoutInputBox(lines []string) []string {
 	var rules []int
 	for n := len(lines) - 1; n >= max(0, len(lines)-inputBoxReach) && len(rules) < 2; n-- {
-		if core.IsRule(lines[n]) {
+		if queue.IsRule(lines[n]) {
 			rules = append(rules, n)
 		}
 	}
@@ -158,30 +158,30 @@ func waitsFor(kind string) string {
 
 // pressable is whether y and n may press a key in the agent's pane: it waits on a prompt, where
 // enter is yes and esc is no. A question or a sign-in takes typing, in its session.
-func pressable(it core.QueueItem) bool {
-	return it.Kind == core.AgentItem && it.Agent == "blocked" && (it.Waits == "" || it.Waits == "permission")
+func pressable(it queue.Item) bool {
+	return it.Kind == queue.AgentItem && it.Agent == "blocked" && (it.Waits == "" || it.Waits == "permission")
 }
 
 // promptDetail is what a blocked agent's pane asks, to head its detail, and the seen token of the
 // pane it was read from: y and n press a key there only while the pane still shows it.
-func promptDetail(it core.QueueItem, capture func(core.QueueItem) (string, error)) ([]string, string) {
+func promptDetail(it queue.Item, capture func(queue.Item) (string, error)) ([]string, string) {
 	screen, err := capture(it)
 	if err != nil {
 		return nil, ""
 	}
 	out := []string{"# It waits on this", "", "```"}
-	out = append(out, core.PaneAsks(screen)...)
+	out = append(out, queue.PaneAsks(screen)...)
 	hint := "`y` presses enter in its pane and `n` presses esc, while it still shows this. `enter` goes there."
 	if !pressable(it) {
 		hint = "It " + waitsFor(it.Waits) + ", which `y` and `n` don't answer: `enter` goes there, `f` types a reply."
 	}
-	return append(out, "```", "", hint, ""), core.SeenToken(it.Agent, screen)
+	return append(out, "```", "", hint, ""), queue.SeenToken(it.Agent, screen)
 }
 
 // pressPrompt presses key in the agent's pane, unless the pane no longer shows what seen stands
 // for: the prompt was answered meanwhile, and the key would land on whatever replaced it.
-func pressPrompt(it core.QueueItem, seen, key string) error {
-	if err := core.StillSeen(it, seen, core.CapturePane); err != nil {
+func pressPrompt(it queue.Item, seen, key string) error {
+	if err := queue.StillSeen(it, seen, queue.CapturePane); err != nil {
 		return fmt.Errorf("%s's pane changed since it was read, so nothing was pressed; it is read again", it.Key)
 	}
 	if it.Block == "" {

@@ -730,7 +730,7 @@ those days, by the event log. A row's detail splits its tokens by kind.
   many conversations hold it. Nothing is recorded as it happens, so once a conversation's file is
   gone what it used is no longer counted.
 - **Cost** is at Anthropic's API prices, whatever a subscription charges. Messages are priced by
-  model, from the table in `internal/core/stats.go`: a cache write
+  model, from the table in `internal/stats/stats.go`: a cache write
   costs 1.25 times the input price when it is kept five minutes and twice when kept an hour, and
   fast mode twice the lot. Tokens of a model the table lacks are counted and left out of the
   cost, which the row's detail says.
@@ -1028,9 +1028,15 @@ holds. A package imports only packages below it here:
 
 - `ui`: the board (`board*.go`), the queue (`queue*.go`), and the app that shows them side by side.
 - `cli`: every command but the board.
-- `core`: dispatching (`dispatch*.go`), a dispatch's place and the agent hosts (`place.go`,
-  `hosts*.go`), the queue's items, the event log, reports, evidence, oracles, cleaning up, stats
-  and today.
+- `today`: what is in progress, up next and done.
+- `cleanup`: removing the dispatches whose work is over.
+- `dispatch`: starting an agent on a ticket, a task, a PR or a review of an agent's work, and what
+  its prompt says.
+- `stats`: what the agents used.
+- `queue`: the queue's items, what an agent's pane shows, and the glance its status line reads.
+- `place`: where a dispatch's agent runs, this machine or an agent host.
+- `eventlog`, `agents`, `evidence`: the event log, the agents a dispatch starts, and an agent's
+  report, evidence and oracles.
 - `browser`, `rex`, `github`, `git`, `jira`, `state`, `config`: terminal-browser, Rex, gh, the
   repos and worktrees, Jira, `state.json` and `config.json`.
 - `tui`, `platform`, `paths`, `shell`: the look, the operating system, where things are kept, and
@@ -1048,12 +1054,12 @@ and `ui`.
 
 Two seams keep the rest of the code from knowing where it runs:
 
-- `place` (`internal/core/place.go`) is the machine a dispatch's agent runs on: `Here`, this one,
+- `place.Place` (`internal/place/place.go`) is the machine a dispatch's agent runs on: `Here`, this one,
   or `onHost` (`hosts_place.go`), an agent host. Dispatching, the queue and the commands ask a
-  dispatch's place (`core.PlaceOf`) for whatever another machine does differently: making the
+  dispatch's place (`place.Of`) for whatever another machine does differently: making the
   worktree, starting and resuming the agent, where its commits are, its diff, handing it a file.
-  Another kind of place is another implementation of `place`. All there is about agent hosts is
-  in core's and rex's `hosts*.go` and cli's `host.go`.
+  Another kind of place is another implementation of `place.Place`. All there is about agent
+  hosts is in `internal/place/hosts*.go`, rex's `hosts*.go` and cli's `host.go`.
 - `internal/platform` has what differs by operating system: opening a page or a file, and a
   notification.
 

@@ -10,7 +10,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
-	"foreman/internal/core"
+	"foreman/internal/queue"
 	"foreman/internal/rex/rextest"
 	"foreman/internal/state"
 	"foreman/internal/testkit"
@@ -18,22 +18,22 @@ import (
 )
 
 func TestStatusLine(t *testing.T) {
-	g := &core.Glance{Pid: 1, Needs: []string{"FLD-1", "pr:app#7", "FLD-3"}, Review: []string{"FLD-2", "pr:app#9"},
-		Prs: map[string]core.GlancePr{
-			"FLD-1": {Key: "app#7", Number: 7, Says: "conflicts with develop", Group: core.NeedsYou},
-			"FLD-2": {Key: "app#9", Number: 9, Says: "ready to merge", Group: core.ToReview},
-			"FLD-4": {Key: "app#4", Number: 4, Says: "with ana", Group: core.Waiting},
+	g := &queue.Glance{Pid: 1, Needs: []string{"FLD-1", "pr:app#7", "FLD-3"}, Review: []string{"FLD-2", "pr:app#9"},
+		Prs: map[string]queue.GlancePr{
+			"FLD-1": {Key: "app#7", Number: 7, Says: "conflicts with develop", Group: queue.NeedsYou},
+			"FLD-2": {Key: "app#9", Number: 9, Says: "ready to merge", Group: queue.ToReview},
+			"FLD-4": {Key: "app#4", Number: 4, Says: "with ana", Group: queue.Waiting},
 		}}
 	for _, tc := range []struct {
 		name, key string
-		g         *core.Glance
+		g         *queue.Glance
 		want      string
 	}{
 		{"its own row and its PR's aren't elsewhere", "FLD-1", g, "FLD-1 · #7 conflicts with develop · elsewhere 1 needs you, 2 to review"},
 		{"a PR to merge", "FLD-2", g, "FLD-2 · #9 ready to merge · elsewhere 3 need you"},
 		{"a PR that waits on others", "FLD-4", g, "FLD-4 · #4 with ana · elsewhere 3 need you, 2 to review"},
 		{"no PR", "task:app-1", g, "task:app-1 · elsewhere 3 need you, 2 to review"},
-		{"nothing waits", "FLD-1", &core.Glance{Pid: 1}, "FLD-1"},
+		{"nothing waits", "FLD-1", &queue.Glance{Pid: 1}, "FLD-1"},
 		{"no foreman runs", "FLD-1", nil, "FLD-1"},
 		{"not a dispatch", "", g, "elsewhere 3 need you, 2 to review"},
 		{"neither", "", nil, ""},
@@ -76,8 +76,8 @@ func TestStatusLineFindsItsDispatch(t *testing.T) {
 	}
 
 	// The command, as Claude Code runs it: the directory it started in is on stdin.
-	b, _ := json.Marshal(core.Glance{Pid: os.Getpid(), Needs: []string{"FLD-9"}})
-	if err := os.WriteFile(core.GlanceFile(), b, 0o644); err != nil {
+	b, _ := json.Marshal(queue.Glance{Pid: os.Getpid(), Needs: []string{"FLD-9"}})
+	if err := os.WriteFile(queue.GlanceFile(), b, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("REX_BLOCK", "block:9")
@@ -87,7 +87,7 @@ func TestStatusLineFindsItsDispatch(t *testing.T) {
 		t.Errorf("printed %q, %v", out.String(), err)
 	}
 	// Outside a dispatch with nothing waiting, it prints nothing rather than an empty line.
-	if err := os.Remove(core.GlanceFile()); err != nil {
+	if err := os.Remove(queue.GlanceFile()); err != nil {
 		t.Fatal(err)
 	}
 	out.Reset()

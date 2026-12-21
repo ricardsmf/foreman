@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"foreman/internal/core"
+	"foreman/internal/agents"
 	"foreman/internal/paths"
 	"foreman/internal/rex/rextest"
 	"foreman/internal/state"
@@ -54,7 +54,7 @@ func TestDispatchReviewsUnpushedWork(t *testing.T) {
 	if _, started := rex.Cmds["task-tool-2-review-task-tool"]; !started {
 		t.Errorf("sessions started: %v", rex.Cmds)
 	}
-	b, err := os.ReadFile(core.PromptFile("task:tool-2"))
+	b, err := os.ReadFile(agents.PromptFile("task:tool-2"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestDispatchReviewsUnpushedWork(t *testing.T) {
 		`# task:tool-2: "Review task:tool-1: Add a flag"`,
 		"reviewing what an agent did on task:tool-1, before any of it is pushed. Do not change it.",
 		"..HEAD`, the 1 commit it made since it was dispatched.",
-		"What it was asked: `" + core.PromptFile("task:tool-1") + "`.",
+		"What it was asked: `" + agents.PromptFile("task:tool-1") + "`.",
 		"What it says it did: `" + filepath.Join(state.EvidenceDir("task:tool-1"), "report.md") + "`.",
 		"## Extra context from me\n\nlook at the parsing",
 		"Do not commit, push, or message the agent.",

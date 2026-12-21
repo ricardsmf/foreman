@@ -12,9 +12,10 @@ import (
 	"strings"
 	"time"
 
-	"foreman/internal/core"
+	"foreman/internal/eventlog"
 	"foreman/internal/jira"
 	"foreman/internal/shell"
+	"foreman/internal/today"
 )
 
 func RunToday(argv []string, out io.Writer) error {
@@ -37,7 +38,7 @@ func RunToday(argv []string, out io.Writer) error {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "up next: Jira: "+shell.FirstLine(err.Error()))
 	}
-	t := core.TodayOf(s, items, issues, core.ReadEvents(), time.Now())
+	t := today.Of(s, items, issues, eventlog.Read(), time.Now())
 	if *asJSON {
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
@@ -47,17 +48,17 @@ func RunToday(argv []string, out io.Writer) error {
 }
 
 // writeToday prints the three lists, a row a line: key, what it says, title.
-func writeToday(out io.Writer, t core.TodayList) error {
-	lines := []string{core.TodayHead(t)}
+func writeToday(out io.Writer, t today.List) error {
+	lines := []string{today.Head(t)}
 	keyW := 4
-	for _, rows := range [][]core.TodayRow{t.InProgress, t.UpNext, t.Done} {
+	for _, rows := range [][]today.Row{t.InProgress, t.UpNext, t.Done} {
 		for _, r := range rows {
 			keyW = max(keyW, len(r.Key))
 		}
 	}
 	for _, l := range []struct {
 		name string
-		rows []core.TodayRow
+		rows []today.Row
 	}{{"in progress", t.InProgress}, {"up next", t.UpNext}, {"done since yesterday", t.Done}} {
 		if len(l.rows) == 0 {
 			continue

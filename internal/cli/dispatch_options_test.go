@@ -6,8 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"foreman/internal/core"
 	"foreman/internal/git"
+	"foreman/internal/place"
+	"foreman/internal/queue"
 	"foreman/internal/state"
 	"foreman/internal/testkit"
 )
@@ -16,14 +17,14 @@ import (
 func TestWaitSettleFor(t *testing.T) {
 	host := state.Dispatched{Host: "vps"}
 	for _, c := range []struct {
-		it   core.QueueItem
+		it   queue.Item
 		d    state.Dispatched
 		want time.Duration
 	}{
-		{core.QueueItem{Agent: "open"}, host, core.HostWaitSettle},
-		{core.QueueItem{Agent: "open", Report: "/r.md"}, host, core.WaitSettle},
-		{core.QueueItem{Agent: "done"}, host, core.WaitSettle},
-		{core.QueueItem{Agent: "open"}, state.Dispatched{}, core.WaitSettle},
+		{queue.Item{Agent: "open"}, host, place.HostWaitSettle},
+		{queue.Item{Agent: "open", Report: "/r.md"}, host, place.WaitSettle},
+		{queue.Item{Agent: "done"}, host, place.WaitSettle},
+		{queue.Item{Agent: "open"}, state.Dispatched{}, place.WaitSettle},
 	} {
 		if got := waitSettleFor(c.it, c.d); got != c.want {
 			t.Errorf("%+v on %q: %s, want %s", c.it, c.d.Host, got, c.want)

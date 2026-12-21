@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"foreman/internal/config"
-	"foreman/internal/core"
+	"foreman/internal/dispatch"
 	"foreman/internal/git"
 	"foreman/internal/github"
 	"foreman/internal/paths"
@@ -339,7 +339,7 @@ func TestSyncStackStopsAtAConflict(t *testing.T) {
 	if err := writeSynced(&out, results); err != nil {
 		t.Fatal(err)
 	}
-	ask := core.ConflictAsk(steps[1].Pr)
+	ask := dispatch.ConflictAsk(steps[1].Pr)
 	for _, line := range []string{
 		"app#2  rf/fld-2-b  stopped: merging origin/rf/fld-1-a conflicts in app.txt; the merge is aborted, nothing pushed",
 		"app#2 conflicts with rf/fld-1-a. Hand it to an agent with m on its row in the queue, once GitHub marks it conflicting, or:",

@@ -8,11 +8,12 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"foreman/internal/agents"
 	"foreman/internal/cli"
-	"foreman/internal/core"
 	"foreman/internal/git"
 	"foreman/internal/jira"
 	"foreman/internal/paths"
+	"foreman/internal/queue"
 	"foreman/internal/rex/rextest"
 	"foreman/internal/state"
 	"foreman/internal/testkit"
@@ -28,13 +29,13 @@ func TestTaskWithoutARepo(t *testing.T) {
 	}
 	d, ok := state.Load().Dispatched["task:1"]
 	want := filepath.Join(filepath.Dir(paths.StateFile), "tasks", "task-1")
-	if !ok || d.Dir != want || !paths.Exists(d.Dir) || git.MainCheckout(d.Dir) != "" || d.Agent != core.AgentClaude {
+	if !ok || d.Dir != want || !paths.Exists(d.Dir) || git.MainCheckout(d.Dir) != "" || d.Agent != agents.Claude {
 		t.Fatalf("dispatched %+v (%t), want it in %s", d, ok, want)
 	}
 	if _, ok := f.Cmds["task-1-what-does-the"]; !ok {
 		t.Errorf("sessions started: %v", f.Cmds)
 	}
-	b, err := os.ReadFile(core.PromptFile("task:1"))
+	b, err := os.ReadFile(agents.PromptFile("task:1"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +76,7 @@ func TestTaskWithoutARepo(t *testing.T) {
 			t.Errorf("repoOf(task:1, %s) = %q", dir, got)
 		}
 	}
-	if got := shortKey(core.QueueItem{Key: "task:1"}); got != "task 1" {
+	if got := shortKey(queue.Item{Key: "task:1"}); got != "task 1" {
 		t.Errorf("shortKey = %q", got)
 	}
 }

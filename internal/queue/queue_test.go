@@ -1,0 +1,250 @@
+package queue
+
+import (
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"foreman/internal/github"
+	"foreman/internal/paths"
+	"foreman/internal/rex"
+	"foreman/internal/state"
+)
+
+func TestQueueItems(t *testing.T) {
+	old := paths.EvidenceRoot
+	paths.EvidenceRoot = t.TempDir()
+	t.Cleanup(func() { paths.EvidenceRoot = old })
+	report := func(key string, files ...string) {
+		dir := state.EvidenceDir(key)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range append(files, "report.md") {
+			if err := os.WriteFile(filepath.Join(dir, f), []byte("# done\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	report("FLD-1", "01-list.png", "demo.webm", "tui.txt")
+	report("repo#7")
+	report("FLD-4")
+	s := state.State{
+		Dispatched: map[string]state.Dispatched{
+			"FLD-1": {Dir: "/w/1", Session: "s1"}, "FLD-2": {Dir: "/w/2", Session: "s2"}, "FLD-3": {Dir: "/w/3", Session: "s3"},
+			"FLD-4": {Dir: "/w/4", Session: "s4"}, "repo#7": {Dir: "/w/7", Session: "s7"}, "FLD-5": {Dir: "/w/5", Session: "s5"},
+		},
+		Dismissed: map[string]string{},
+	}
+	// FLD-2 asks, FLD-3 works, FLD-5 finished without a report, FLD-4's session is closed.
+	sessions := []rex.Session{{ID: "s1", Label: "fld-1-a", State: "done"}, {ID: "s2", Label: "fld-2-b", State: "blocked"}, {ID: "s3", Label: "fld-3-c", State: "working"}, {ID: "s7", Label: "review-repo-7", State: "idle"}, {ID: "s5", Label: "fld-5-e", State: "done"}}
+	prs := []github.Pr{
+		{Key: "repo#9", Mine: true, CI: "failed", Failing: []string{"test"}},
+		{Key: "repo#10", Mine: true, Review: "approved", CI: "passed"},
+		{Key: "repo#11", Category: "Blocked"},
+	}
+	groups := func(items []Item) map[string]Group {
+		out := map[string]Group{}
+		for _, it := range items {
+			out[it.Key] = it.Group
+		}
+		return out
+	}
+	items := Items(s, sessions, prs)
+	want := map[string]Group{"FLD-2": NeedsYou, "repo#9": NeedsYou, "FLD-1": ToReview, "FLD-4": ToReview, "repo#7": ToReview, "repo#10": ToReview, "FLD-3": Working, "FLD-5": Idle}
+	if got := groups(items); !maps.Equal(got, want) {
+		t.Fatalf("groups = %v, want %v", got, want)
+	}
+	// Agents that ask come before my PRs.
+	if items[0].Key != "FLD-2" || items[1].Key != "repo#9" || items[len(items)-1].Key != "FLD-5" {
+		t.Errorf("order = %v", items)
+	}
+	first := items[slices.IndexFunc(items, func(it Item) bool { return it.Key == "FLD-1" })]
+	if first.Shots != 2 || first.Videos != 1 {
+		t.Errorf("FLD-1 evidence = %d shots, %d videos", first.Shots, first.Videos)
+	}
+
+	// Marking reviewed moves a report down to idle, or closed once its session goes; it stays listed.
+	s.Dismissed["FLD-1"] = first.Sig
+	if got := groups(Items(s, sessions, prs))["FLD-1"]; got != Idle {
+		t.Errorf("reviewed FLD-1 = %v, want idle", got)
+	}
+	sessions = slices.DeleteFunc(sessions, func(r rex.Session) bool { return r.ID == "s1" })
+	if got, ok := groups(Items(s, sessions, prs))["FLD-1"]; !ok || got != Closed {
+		t.Errorf("FLD-1 with its session closed = %v (listed %t), want closed", got, ok)
+	}
+	later := time.Now().Add(time.Minute)
+	if err := os.Chtimes(filepath.Join(state.EvidenceDir("FLD-1"), "report.md"), later, later); err != nil {
+		t.Fatal(err)
+	}
+	if got := groups(Items(s, sessions, prs))["FLD-1"]; got != ToReview {
+		t.Errorf("FLD-1 with a new report = %v, want review", got)
+	}
+	// A reviewed PR waits with the rest until what it waits on changes.
+	pr := items[slices.IndexFunc(items, func(it Item) bool { return it.Kind == PrItem && it.Key == "repo#9" })]
+	s.Dismissed[pr.DismissKey()] = pr.Sig
+	if got := groups(Items(s, sessions, prs))["repo#9"]; got != Waiting {
+		t.Errorf("reviewed repo#9 = %v, want waiting", got)
+	}
+
+	// A review agent and its PR share a key; marking the PR reviewed leaves the agent's report.
+	s.Dispatched["repo#9"] = state.Dispatched{Dir: "/w/9"}
+	report("repo#9")
+	agent := slices.IndexFunc(Items(s, sessions, prs), func(it Item) bool { return it.Kind == AgentItem && it.Key == "repo#9" })
+	if got := Items(s, sessions, prs)[agent].Group; got != ToReview {
+		t.Errorf("repo#9's agent = %v after its PR was marked reviewed, want review", got)
+	}
+
+	// A closed agent can be dropped; it shows again when its session reopens.
+	s.Change("FLD-4", func(d *state.Dispatched) { d.Hidden = true })
+	if _, ok := groups(Items(s, sessions, prs))["FLD-4"]; ok {
+		t.Error("hidden FLD-4 still listed")
+	}
+	sessions = append(sessions, rex.Session{ID: "s4", Label: "fld-4-d", State: "idle"})
+	if _, ok := groups(Items(s, sessions, prs))["FLD-4"]; !ok {
+		t.Error("FLD-4 not listed with its session open again")
+	}
+}
+
+// Within a group a repo's items sit together, the repo with the newest report first.
+func TestQueueGroupsByRepo(t *testing.T) {
+	old := paths.EvidenceRoot
+	paths.EvidenceRoot = t.TempDir()
+	t.Cleanup(func() { paths.EvidenceRoot = old })
+	at := time.Now()
+	report := func(key string, ago time.Duration) {
+		dir := state.EvidenceDir(key)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		p := filepath.Join(dir, "report.md")
+		if err := os.WriteFile(p, []byte("# done\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, at.Add(-ago), at.Add(-ago)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	report("FLD-1", 3*time.Minute)       // app, oldest
+	report("task:tool-1", 2*time.Minute) // tool
+	report("FLD-2", time.Minute)         // app, newest
+	s := state.State{
+		Dispatched: map[string]state.Dispatched{"FLD-1": {Dir: "/gone/app-fld-1"}, "FLD-2": {Dir: "/gone/app-fld-2"}, "task:tool-1": {Dir: "/gone/tool-task-1"}},
+		Dismissed:  map[string]string{},
+	}
+	var got []string
+	for _, it := range Items(s, nil, nil) {
+		got = append(got, it.Repo+" "+it.Key)
+	}
+	if want := []string{"app FLD-2", "app FLD-1", "tool task:tool-1"}; !slices.Equal(got, want) {
+		t.Errorf("order = %v, want %v", got, want)
+	}
+}
+
+func TestFindSession(t *testing.T) {
+	sessions := []rex.Session{
+		{ID: "session:a", Label: "fld-1704", State: "done"},
+		{ID: "session:b", Label: "review-reports-app-1185-x", State: "idle"},
+		{ID: "session:d", Label: "fix-reports-app-1185-address-review", State: "idle"},
+		{ID: "session:c", Label: "fld-17040-other", State: "working"},
+	}
+	for _, tc := range []struct{ key, recorded, want string }{
+		{"FLD-1704", "session:c", "session:c"},                 // the recorded ID wins
+		{"FLD-1704", "fld-1704-test-work-orders", "session:a"}, // renamed: matched by the key
+		{"reports-app#1185", "gone", "session:b"},
+		{"fix:reports-app#1185", "gone", "session:d"}, // a fix's session isn't its review's
+		{"FLD-170", "", ""},                           // a prefix of another key doesn't match
+		{"FLD-1679", "", ""},
+	} {
+		got, _ := rex.FindSession(sessions, tc.key, tc.recorded)
+		if got.ID != tc.want {
+			t.Errorf("findSession(%s, %s) = %q, want %q", tc.key, tc.recorded, got.ID, tc.want)
+		}
+	}
+	s := state.State{Dispatched: map[string]state.Dispatched{"FLD-1704": {Dir: "/w", Session: "fld-1704-test-work-orders"}, "FLD-1679": {Dir: "/w"}}}
+	if got := SessionFixes(s, sessions); !maps.Equal(got, map[string]string{"FLD-1704": "session:a"}) {
+		t.Errorf("sessionFixes = %v", got)
+	}
+}
+
+func TestStaleDismissals(t *testing.T) {
+	s := state.State{
+		Dispatched: map[string]state.Dispatched{"FLD-1": {Dir: "/w/1"}},
+		Dismissed:  map[string]string{"FLD-1": "a", "FLD-9": "b", "pr:repo#2": "c", "pr:repo#3": "d", "repo#2": "e"},
+	}
+	prs := []github.Pr{{Key: "repo#2", Mine: true, Category: "Blocked"}, {Key: "repo#3", Mine: true, Category: "In Progress"}}
+	got := StaleDismissals(s, prs)
+	slices.Sort(got)
+	if !slices.Equal(got, []string{"FLD-9", "pr:repo#3", "repo#2"}) {
+		t.Errorf("staleDismissals = %v", got)
+	}
+}
+
+// A prompt taller than the seen lines reaches up to the rule above it; a short one is the seen lines.
+func TestPaneAsks(t *testing.T) {
+	var cmd []string
+	for n := range 15 {
+		cmd = append(cmd, fmt.Sprintf("   echo %d", n))
+	}
+	tall := "earlier output\n" + strings.Repeat("─", 30) + "\n Bash command\n" + strings.Join(cmd, "\n") +
+		"\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n"
+	got := PaneAsks(tall)
+	if len(got) != 19 || got[0] != " Bash command" || got[len(got)-1] != "   2. No" {
+		t.Errorf("tall prompt: %q", got)
+	}
+	// Claude Code 2.1's prompt, as captured: dashed rules split it within the seen lines, and its
+	// header sits above them, under the solid rule.
+	solid, dashed := strings.Repeat("─", 80), strings.Repeat("╌", 80)
+	claude := "  ⎿  $ touch /tmp/fw-demo/hello.txt\n\n" + solid + "\n Bash command\n Tip: auto mode handles these prompts for you\n below\n" +
+		" Create empty hello.txt file\n" + dashed + "\n touch /tmp/fw-demo/hello.txt\n" + dashed + "\n Do you want to proceed?\n" +
+		" ❯ 1. Yes\n   2. Yes, and always allow access to /tmp/fw-demo from this project\n   3. Yes, and switch to auto mode\n   4. No\n\n" +
+		" Esc to cancel · Tab to amend\n"
+	got = PaneAsks(claude)
+	if len(got) != 11 || got[0] != " Bash command" || got[4] != " touch /tmp/fw-demo/hello.txt" || got[10] != " Esc to cancel · Tab to amend" {
+		t.Errorf("Claude Code's prompt: %q", got)
+	}
+	short := strings.Repeat("line\n", 30) + "Pick one\n1. a\n2. b\n"
+	if got := PaneAsks(short); len(got) != seenLines || got[seenLines-1] != "2. b" {
+		t.Errorf("short prompt: %q", got)
+	}
+}
+
+// A seen token covers the agent's state and its pane's last lines, not output further up.
+func TestSeenToken(t *testing.T) {
+	var older []string
+	for n := range 30 {
+		older = append(older, fmt.Sprintf("output %d", n))
+	}
+	prompt := "Bash command\n  rm -rf dist\nDo you want to proceed?\n❯ 1. Yes\n  2. No\n\nEsc to cancel\n"
+	screen := strings.Join(older, "\n") + "\n" + prompt
+	token := SeenToken("blocked", screen)
+	if !strings.HasPrefix(token, "blocked-") || len(token) != len("blocked-")+8 {
+		t.Errorf("token = %q", token)
+	}
+	for name, same := range map[string]string{
+		"a clock further up":  strings.Replace(screen, "output 2\n", "output 2 12:31\n", 1),
+		"padding":             strings.ReplaceAll(screen, "\n", "  \n") + "\n\n",
+		"blank lines between": strings.Replace(screen, "Esc to cancel", "\n\nEsc to cancel", 1),
+	} {
+		if got := SeenToken("blocked", same); got != token {
+			t.Errorf("%s changed the token: %s, was %s", name, got, token)
+		}
+	}
+	answered := strings.Join(older, "\n") + "\n⏺ Bash(rm -rf dist)\n✻ Working… (2s)\n❯ \n"
+	for name, other := range map[string]string{
+		"the prompt answered": SeenToken("blocked", answered),
+		"the state":           SeenToken("idle", screen),
+	} {
+		if other == token {
+			t.Errorf("%s left the token as it was", name)
+		}
+	}
+	if got := SeenToken("", ""); got != SeenToken("", "\n \n") || !strings.HasPrefix(got, "closed-") {
+		t.Errorf("an empty pane: %q", got)
+	}
+}

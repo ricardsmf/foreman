@@ -5,7 +5,7 @@ import (
 
 	lua "github.com/yuin/gopher-lua"
 
-	"foreman/internal/core"
+	"foreman/internal/agents"
 	"foreman/internal/state"
 )
 
@@ -14,7 +14,7 @@ import (
 func TestPaletteTaskWithoutARepo(t *testing.T) {
 	h := newRexHost(t)
 	paletteRepos(t, h)
-	if _, err := state.Update(func(s *state.State) { s.AgentByRepo[""] = core.AgentAuto }); err != nil {
+	if _, err := state.Update(func(s *state.State) { s.AgentByRepo[""] = agents.Auto }); err != nil {
 		t.Fatal(err)
 	}
 	h.answers = []func(*lua.LTable) (lua.LValue, string){
@@ -26,13 +26,13 @@ func TestPaletteTaskWithoutARepo(t *testing.T) {
 			return lua.LString("none"), ""
 		},
 		func(spec *lua.LTable) (lua.LValue, string) {
-			if got := items(spec); len(got) == 0 || got[0] != core.AgentAuto+"|"+core.AgentAuto+"|" {
-				t.Errorf("agents offered: %q, want %s first", got, core.AgentAuto)
+			if got := items(spec); len(got) == 0 || got[0] != agents.Auto+"|"+agents.Auto+"|" {
+				t.Errorf("agents offered: %q, want %s first", got, agents.Auto)
 			}
 			if title := spec.RawGetString("title").String(); title != "Agent, with no repo" {
 				t.Errorf("the agent prompt is titled %q", title)
 			}
-			return lua.LString(core.AgentClaude), ""
+			return lua.LString(agents.Claude), ""
 		},
 		answer("what is x?"),
 	}

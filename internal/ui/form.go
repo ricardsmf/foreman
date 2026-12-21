@@ -15,7 +15,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"foreman/internal/core"
+	"foreman/internal/agents"
+	"foreman/internal/dispatch"
 	"foreman/internal/github"
 	"foreman/internal/jira"
 	"foreman/internal/paths"
@@ -133,8 +134,8 @@ func (m *Board) formFields() []int {
 // followRepo puts the form on its repo's default agent, unless I picked one.
 func (m *Board) followRepo() {
 	if f := m.form; !f.agentPicked {
-		want := core.DefaultAgent(m.State, m.formRepo())
-		f.agent = max(0, slices.IndexFunc(core.Agents, func(a core.Agent) bool { return a.Label == want }))
+		want := agents.Default(m.State, m.formRepo())
+		f.agent = max(0, slices.IndexFunc(agents.All, func(a agents.Agent) bool { return a.Label == want }))
 	}
 }
 
@@ -212,7 +213,7 @@ func (m *Board) submit() tea.Cmd {
 		return nil
 	}
 	f.busy = true
-	agent := core.Agents[f.agent].Label
+	agent := agents.All[f.agent].Label
 	isTicket, agentRepo := f.row.Issue != nil, m.formRepo()
 	m.State, _ = state.Update(func(s *state.State) {
 		if isTicket {
@@ -227,21 +228,21 @@ func (m *Board) submit() tea.Cmd {
 		ticket = strings.Join(m.Details[row.Key], "\n")
 	}
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), core.DispatchTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), dispatch.Timeout)
 		defer cancel()
 		var text string
 		var err error
 		switch {
 		case task:
-			text, err = core.DispatchTask(core.TaskDispatch{Repo: repo, Agent: agent, Worktree: worktree, Poteto: poteto, Task: extra}, progress)
+			text, err = dispatch.Task(dispatch.TaskDispatch{Repo: repo, Agent: agent, Worktree: worktree, Poteto: poteto, Task: extra}, progress)
 			if err != nil {
 				err = fmt.Errorf("task: %w", err)
 			}
 			return dispatchedMsg{text, err}
 		case row.Pr != nil:
-			text, err = core.DispatchPr(ctx, jira, core.PrDispatch{Pr: *row.Pr, Agent: agent, Context: extra, Fix: fix}, progress)
+			text, err = dispatch.Pr(ctx, jira, dispatch.PrDispatch{Pr: *row.Pr, Agent: agent, Context: extra, Fix: fix}, progress)
 		default:
-			text, err = core.DispatchTicket(ctx, jira, core.Dispatch{Issue: *row.Issue, Agent: agent, Worktree: worktree, Poteto: poteto, Repo: repo, Context: extra, Ticket: ticket}, progress)
+			text, err = dispatch.Ticket(ctx, jira, dispatch.Dispatch{Issue: *row.Issue, Agent: agent, Worktree: worktree, Poteto: poteto, Repo: repo, Context: extra, Ticket: ticket}, progress)
 		}
 		if err != nil {
 			err = fmt.Errorf("%s: %w", row.Key, err)
@@ -280,9 +281,9 @@ func (m *Board) formInput(msg tea.KeyPressMsg) tea.Cmd {
 		f.field = fields[(slices.Index(fields, f.field)+len(fields)-1)%len(fields)]
 	case f.field == fieldAgent && (left || right):
 		if left {
-			f.agent = (f.agent + len(core.Agents) - 1) % len(core.Agents)
+			f.agent = (f.agent + len(agents.All) - 1) % len(agents.All)
 		} else {
-			f.agent = (f.agent + 1) % len(core.Agents)
+			f.agent = (f.agent + 1) % len(agents.All)
 		}
 		f.agentPicked = true
 	case f.field == fieldWorktree && isPr && (k == "space" || left || right):
@@ -413,14 +414,14 @@ func (m *Board) renderFormFields(out []string, width, h int) []string {
 	}
 
 	out = append(out, label(fieldAgent, tui.Bold("Agent")))
-	for n, a := range core.Agents {
+	for n, a := range agents.All {
 		name := a.Label
 		if n == f.agent {
 			name = tui.Bold(name)
 		}
 		out = append(out, "    "+radio(n == f.agent)+" "+tui.Fit(name, 16)+tui.Fg(tui.Overlay, a.Note))
 	}
-	if repo := m.formRepo(); core.HasSkills(repo) {
+	if repo := m.formRepo(); agents.HasSkills(repo) {
 		out = append(out, "    "+tui.Fg(tui.Overlay, filepath.Base(repo)+" ships Claude Code skills"))
 	}
 	option := func(n int, on bool, name, note string) string {

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"foreman/internal/core"
+	"foreman/internal/evidence"
 	"foreman/internal/state"
 )
 
@@ -30,9 +30,9 @@ func RunOracle(argv []string, out io.Writer) error {
 	switch {
 	case name == "":
 		return usageError(errors.New("the oracle needs a name"))
-	case result != core.Red && result != core.Green:
+	case result != evidence.Red && result != evidence.Green:
 		return usageError(fmt.Errorf("an oracle is red or green, not %q; quote a name of several words", words[1]))
-	case *stays && result == core.Red:
+	case *stays && result == evidence.Red:
 		return usageError(errors.New("--stays-green is for an oracle that is green"))
 	}
 	if *key == "" {
@@ -45,12 +45,12 @@ func RunOracle(argv []string, out io.Writer) error {
 			return err
 		}
 	}
-	run := core.OracleRun{At: time.Now(), Name: name, Result: result, Note: strings.Join(words[2:], " "), StaysGreen: *stays}
+	run := evidence.OracleRun{At: time.Now(), Name: name, Result: result, Note: strings.Join(words[2:], " "), StaysGreen: *stays}
 	if err := recordOracle(*key, run); err != nil {
 		return err
 	}
-	oracles := core.ReadOracles(*key)
-	fmt.Fprintf(out, "%s: %s\n", *key, core.OracleCount(oracles))
+	oracles := evidence.ReadOracles(*key)
+	fmt.Fprintf(out, "%s: %s\n", *key, evidence.OracleCount(oracles))
 	for _, o := range oracles {
 		if strings.EqualFold(o.Name, name) && o.NeverRed() {
 			fmt.Fprintf(out, "%q is green and was never recorded red: an oracle that could not fail before the change checks nothing. Where nothing can make it red first, record it with --stays-green.\n", o.Name)
@@ -59,11 +59,11 @@ func RunOracle(argv []string, out io.Writer) error {
 	return nil
 }
 
-func recordOracle(key string, run core.OracleRun) error {
+func recordOracle(key string, run evidence.OracleRun) error {
 	if err := os.MkdirAll(state.EvidenceDir(key), 0o755); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(core.OraclesFile(key), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(evidence.OraclesFile(key), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err
 	}

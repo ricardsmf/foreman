@@ -17,10 +17,13 @@ import (
 	"time"
 
 	"foreman/internal/config"
-	"foreman/internal/core"
+	"foreman/internal/evidence"
 	"foreman/internal/github"
+	"foreman/internal/place"
+	"foreman/internal/queue"
 	"foreman/internal/rex"
 	"foreman/internal/state"
+	"foreman/internal/today"
 )
 
 const CommandsUsage = `usage: foreman agents [--json] [--prs]   every dispatched agent, by queue group
@@ -91,9 +94,9 @@ type agentInfo struct {
 	Seen string `json:"seen,omitempty"`
 	// Oracles are the checks it recorded with foreman oracle: each one's last result, and whether
 	// it was ever red.
-	Oracles []core.Oracle `json:"oracles,omitempty"`
-	URL     string        `json:"url,omitempty"`    // a PR's
-	Status  string        `json:"status,omitempty"` // a PR's: approved, changes, conflict…
+	Oracles []evidence.Oracle `json:"oracles,omitempty"`
+	URL     string            `json:"url,omitempty"`    // a PR's
+	Status  string            `json:"status,omitempty"` // a PR's: approved, changes, conflict…
 }
 
 // An agentPort is a TCP port the agent's session listens on, the program that holds it and where
@@ -104,20 +107,20 @@ type agentPort struct {
 	URL     string `json:"url"`
 }
 
-func KindName(it core.QueueItem) string {
-	if it.Kind == core.PrItem {
+func KindName(it queue.Item) string {
+	if it.Kind == queue.PrItem {
 		return "pr"
 	}
-	return core.KeyKind(it.Key)
+	return today.KeyKind(it.Key)
 }
 
-func AgentInfoOf(it core.QueueItem, s state.State) agentInfo {
+func AgentInfoOf(it queue.Item, s state.State) agentInfo {
 	a := agentInfo{
 		Key: it.Key, Kind: KindName(it), Group: GroupNames[it.Group], State: cmp.Or(it.Agent, "closed"),
 		Title: it.Title, Session: it.Session, Pane: it.Block, WaitsFor: it.Waits, Dir: it.Dir, Report: it.Report,
 		Screenshots: it.Shots, Videos: it.Videos, Oracles: it.Oracles, Agent: s.Dispatched[it.Key].Agent,
 	}
-	if it.Kind == core.PrItem {
+	if it.Kind == queue.PrItem {
 		a.State, a.Session, a.Pane, a.URL, a.Status, a.WaitsFor, a.Agent = "", "", "", it.Pr.URL, it.Pr.Status, it.Wait, ""
 		return a
 	}
@@ -132,30 +135,30 @@ func AgentInfoOf(it core.QueueItem, s state.State) agentInfo {
 }
 
 // liveItems is the queue's list without PRs, from the state file and the open sessions.
-func liveItems() (state.State, []core.QueueItem, error) {
-	core.SyncHosts(state.Load())
+func liveItems() (state.State, []queue.Item, error) {
+	place.SyncHosts(state.Load())
 	sessions, err := rex.AgentSessions()
 	if err != nil {
 		return state.State{}, nil, fmt.Errorf("listing Rex sessions: %w", err)
 	}
 	s := state.Load()
-	return s, core.QueueItems(s, sessions, nil), nil
+	return s, queue.Items(s, sessions, nil), nil
 }
 
 // findItem is the agent with the key, in any case.
-func findItem(items []core.QueueItem, key string) (core.QueueItem, error) {
+func findItem(items []queue.Item, key string) (queue.Item, error) {
 	for _, it := range items {
-		if it.Kind == core.AgentItem && strings.EqualFold(it.Key, key) {
+		if it.Kind == queue.AgentItem && strings.EqualFold(it.Key, key) {
 			return it, nil
 		}
 	}
-	return core.QueueItem{}, fmt.Errorf("no dispatched agent %q; foreman agents lists them", key)
+	return queue.Item{}, fmt.Errorf("no dispatched agent %q; foreman agents lists them", key)
 }
 
-func lookup(key string) (state.State, core.QueueItem, error) {
+func lookup(key string) (state.State, queue.Item, error) {
 	s, items, err := liveItems()
 	if err != nil {
-		return s, core.QueueItem{}, err
+		return s, queue.Item{}, err
 	}
 	it, err := findItem(items, key)
 	return s, it, err
@@ -168,7 +171,7 @@ func RunAgents(argv []string, out io.Writer) error {
 	if _, err := parseFlags(fs, argv, 0); err != nil {
 		return err
 	}
-	core.SyncHosts(state.Load())
+	place.SyncHosts(state.Load())
 	sessions, err := rex.AgentSessions()
 	if err != nil {
 		return fmt.Errorf("listing Rex sessions: %w", err)
@@ -181,12 +184,12 @@ func RunAgents(argv []string, out io.Writer) error {
 	}
 	s := state.Load()
 	infos := []agentInfo{}
-	items := core.QueueItems(s, sessions, prs)
+	items := queue.Items(s, sessions, prs)
 	for _, it := range items {
 		infos = append(infos, AgentInfoOf(it, s))
 	}
 	if *asJSON {
-		addSeen(infos, items, core.CapturePane)
+		addSeen(infos, items, queue.CapturePane)
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
 		return enc.Encode(infos)
@@ -210,7 +213,7 @@ func writeAgents(out io.Writer, infos []agentInfo) error {
 		if a.Report != "" {
 			note = "  report"
 		}
-		if count := core.OracleCount(a.Oracles); count != "" {
+		if count := evidence.OracleCount(a.Oracles); count != "" {
 			note += "  " + count
 		}
 		for _, p := range a.Ports {
@@ -241,7 +244,7 @@ func RunReport(argv []string, out io.Writer) error {
 		return err
 	}
 	fmt.Fprintln(out, strings.TrimRight(string(b), "\n"))
-	media, captures := core.Evidence(filepath.Dir(it.Report))
+	media, captures := evidence.Evidence(filepath.Dir(it.Report))
 	if files := append(media, captures...); len(files) > 0 {
 		fmt.Fprint(out, "\n## Evidence\n\n")
 		for _, f := range files {
@@ -297,21 +300,21 @@ func ParseArgs(argv []string) (jql, title string) {
 	return fmt.Sprintf("project = %s AND statusCategory != Done ORDER BY updated DESC", project), project + " open tickets"
 }
 
-var GroupNames = map[core.Group]string{core.NeedsYou: "needs you", core.ToReview: "review", core.Working: "working", core.Waiting: "waiting", core.Idle: "idle", core.Closed: "closed"}
+var GroupNames = map[queue.Group]string{queue.NeedsYou: "needs you", queue.ToReview: "review", queue.Working: "working", queue.Waiting: "waiting", queue.Idle: "idle", queue.Closed: "closed"}
 
 // addSeen gives each agent with an open session its seen token, reading the panes side by side.
 // An agent whose pane can't be read gets none.
-func addSeen(infos []agentInfo, items []core.QueueItem, capture func(core.QueueItem) (string, error)) {
+func addSeen(infos []agentInfo, items []queue.Item, capture func(queue.Item) (string, error)) {
 	var wg sync.WaitGroup
 	for n, it := range items {
-		if it.Kind != core.AgentItem || it.Agent == "" {
+		if it.Kind != queue.AgentItem || it.Agent == "" {
 			continue
 		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			if screen, err := capture(it); err == nil {
-				infos[n].Seen = core.SeenToken(it.Agent, screen)
+				infos[n].Seen = queue.SeenToken(it.Agent, screen)
 			}
 		}()
 	}

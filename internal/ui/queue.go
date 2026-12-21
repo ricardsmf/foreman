@@ -19,14 +19,20 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"foreman/internal/cleanup"
 	"foreman/internal/config"
-	"foreman/internal/core"
+	"foreman/internal/eventlog"
+	"foreman/internal/evidence"
 	"foreman/internal/github"
 	"foreman/internal/jira"
+	"foreman/internal/place"
 	"foreman/internal/platform"
+	"foreman/internal/queue"
 	"foreman/internal/rex"
 	"foreman/internal/shell"
 	"foreman/internal/state"
+	"foreman/internal/stats"
+	"foreman/internal/today"
 	"foreman/internal/tui"
 )
 
@@ -74,8 +80,8 @@ type Queue struct {
 	// reloadPrs, when set, has the board load the PRs, which then reach the queue too: beside the
 	// board, the queue loads none of its own.
 	reloadPrs  func() tea.Cmd
-	all        []core.QueueItem // every item
-	items      []core.QueueItem // the rows: all, with the closed agents folded into one unless showClosed
+	all        []queue.Item // every item
+	items      []queue.Item // the rows: all, with the closed agents folded into one unless showClosed
 	showClosed bool
 	cursor     int
 	top        int // the list's first line
@@ -92,11 +98,11 @@ type Queue struct {
 	portNext     map[string]int      // by key: which of an agent's ports p opens next
 	tab          queueTab            // the view showing: the list, today or the stats
 	issues       []jira.Issue        // the board's tickets, for today's up next
-	events       []core.LogEntry     // the event log as of today's last load
-	today        core.TodayList
+	events       []eventlog.Entry    // the event log as of today's last load
+	today        today.List
 	todayCursor  int
 	todayTop     int
-	stats        core.StatsReport
+	stats        stats.Report
 	statsLoaded  bool // stats holds a count, rather than nothing yet
 	statsDays    int  // the days it counts, 0 for today
 	statsBy      string
@@ -123,18 +129,18 @@ type reply struct {
 }
 
 // detailKey is what an item's detail is kept under.
-func detailKey(it core.QueueItem) string { return it.Key + " " + it.Sig }
+func detailKey(it queue.Item) string { return it.Key + " " + it.Sig }
 
-func (q *Queue) current() (core.QueueItem, bool) {
+func (q *Queue) current() (queue.Item, bool) {
 	q.cursor = max(0, min(q.cursor, len(q.items)-1))
 	if len(q.items) == 0 {
-		return core.QueueItem{}, false
+		return queue.Item{}, false
 	}
 	return q.items[q.cursor], true
 }
 
 // count is how many items are in the group.
-func (q *Queue) count(g core.Group) int {
+func (q *Queue) count(g queue.Group) int {
 	n := 0
 	for _, it := range q.all {
 		if it.Group == g {
@@ -145,7 +151,7 @@ func (q *Queue) count(g core.Group) int {
 }
 
 // needYou counts the items that wait on me: those that ask and the reports to read.
-func (q *Queue) needYou() int { return q.count(core.NeedsYou) + q.count(core.ToReview) }
+func (q *Queue) needYou() int { return q.count(queue.NeedsYou) + q.count(queue.ToReview) }
 
 func (q *Queue) say(text string, c color.Color) {
 	q.status, q.StatusColor, q.statusAt = text, c, time.Now()
@@ -154,39 +160,39 @@ func (q *Queue) say(text string, c color.Color) {
 // pollQueue reads the state file and the sessions: from Rex's events while they arrive, which
 // costs no call, else by listing them. It logs the reports written since the last poll.
 func pollQueue() tea.Msg {
-	core.SyncHosts(state.Load())
+	place.SyncHosts(state.Load())
 	sessions, err := rex.AgentSessions()
-	return queueStateMsg{core.NoteReports(state.Load()), sessions, err == nil}
+	return queueStateMsg{eventlog.NoteReports(state.Load()), sessions, err == nil}
 }
 
 // foldClosed is the rows of items: the closed agents become one row that counts them, unless show.
 // What is closed has nothing for me, and a list of it buries what has.
-func foldClosed(items []core.QueueItem, show bool) []core.QueueItem {
+func foldClosed(items []queue.Item, show bool) []queue.Item {
 	if show {
 		return items
 	}
-	var out []core.QueueItem
+	var out []queue.Item
 	n := 0
 	for _, it := range items {
-		if it.Group == core.Closed {
+		if it.Group == queue.Closed {
 			n++
 			continue
 		}
 		out = append(out, it)
 	}
 	if n > 0 {
-		out = append(out, core.QueueItem{Kind: core.AgentItem, Group: core.Closed, Fold: n, Sig: "fold"})
+		out = append(out, queue.Item{Kind: queue.AgentItem, Group: queue.Closed, Fold: n, Sig: "fold"})
 	}
 	return out
 }
 
 // foldDetail lists the closed agents the fold stands for.
-func foldDetail(items []core.QueueItem) []string {
+func foldDetail(items []queue.Item) []string {
 	out := []string{"# Closed agents", "",
 		"`c` lists them here, where `enter` resumes one and `K` twice drops it. The board drops one whose ticket is Done or whose PR is merged or closed, and `^x` there cleans up the worktrees.", ""}
 	for _, it := range items {
-		if it.Group == core.Closed {
-			_, what := core.ItemLabel(it)
+		if it.Group == queue.Closed {
+			_, what := queue.ItemLabel(it)
 			line := "- `" + it.Key + "` " + it.Title + tui.Fg(tui.Surface, " · ") + what
 			if a := age(it.When); a != "" {
 				line += tui.Fg(tui.Surface, " · ") + tui.Fg(tui.Overlay, a)
@@ -225,11 +231,11 @@ func queueTick() tea.Cmd {
 // rebuild recomputes the items, keeping the cursor on the same item when it is still there.
 func (q *Queue) rebuild() tea.Cmd {
 	prev, had := q.current()
-	q.all = core.QueueItems(q.State, q.sessions, q.prs)
+	q.all = queue.Items(q.State, q.sessions, q.prs)
 	q.items = foldClosed(q.all, q.showClosed)
 	if had {
 		// The kind too: a review agent and the PR it reviews share a key.
-		if n := slices.IndexFunc(q.items, func(it core.QueueItem) bool { return it.Key == prev.Key && it.Kind == prev.Kind }); n >= 0 {
+		if n := slices.IndexFunc(q.items, func(it queue.Item) bool { return it.Key == prev.Key && it.Kind == prev.Kind }); n >= 0 {
 			q.cursor = n
 		}
 	}
@@ -259,7 +265,7 @@ func (q *Queue) loadDetail() tea.Cmd {
 	}
 	return func() tea.Msg {
 		if prompt {
-			if asks, seen := promptDetail(it, core.CapturePane); seen != "" {
+			if asks, seen := promptDetail(it, queue.CapturePane); seen != "" {
 				return queueDetailMsg{key, append(asks, itemDetail(it)...), seen}
 			}
 		}
@@ -269,7 +275,7 @@ func (q *Queue) loadDetail() tea.Cmd {
 
 // prWaitLines start a PR's detail with what it waits on in full: what its row says, the review
 // check's own words, who is asked to review, and the PR it is stacked on.
-func prWaitLines(it core.QueueItem) []string {
+func prWaitLines(it queue.Item) []string {
 	p := it.Pr
 	var out []string
 	if p.News != "" {
@@ -280,7 +286,7 @@ func prWaitLines(it core.QueueItem) []string {
 		out = append(out, "**Latest from others:** "+p.News+", "+when, "")
 	}
 	parts := []string{it.Wait}
-	if p.Needs != "" && it.Group == core.Waiting && !p.Draft {
+	if p.Needs != "" && it.Group == queue.Waiting && !p.Draft {
 		parts = []string{p.Needs}
 	}
 	if len(p.Reviewers) > 0 {
@@ -294,8 +300,8 @@ func prWaitLines(it core.QueueItem) []string {
 
 // itemDetail is the item's report, its evidence and terminal captures, or for an agent that wrote
 // no report, the end of its screen, where its question is.
-func itemDetail(it core.QueueItem) []string {
-	if it.Kind == core.PrItem {
+func itemDetail(it queue.Item) []string {
+	if it.Kind == queue.PrItem {
 		v, err := github.ViewPr(*it.Pr)
 		if err != nil {
 			return []string{tui.Fg(tui.Red, "Failed to load the PR: "+err.Error())}
@@ -310,13 +316,13 @@ func itemDetail(it core.QueueItem) []string {
 		}
 		out = append(out, strings.Split(strings.TrimRight(string(b), "\n"), "\n")...)
 	}
-	if oracles := core.OracleLines(it.Oracles); oracles != nil {
+	if oracles := evidence.OracleLines(it.Oracles); oracles != nil {
 		out = append(append(out, ""), oracles...)
 	}
-	if sent := core.MessageLines(core.ReadMessages(it.Key)); sent != nil {
+	if sent := eventlog.MessageLines(eventlog.ReadMessages(it.Key)); sent != nil {
 		out = append(append(out, ""), sent...)
 	}
-	media, captures := core.Evidence(state.EvidenceDir(it.Key))
+	media, captures := evidence.Evidence(state.EvidenceDir(it.Key))
 	if len(media) > 0 {
 		out = append(out, "", "## Evidence", "")
 		for _, p := range media {
@@ -372,7 +378,7 @@ func (q *Queue) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		q.State = msg.state
 		if msg.ok {
 			q.sessions = msg.sessions
-			if fixes := core.SessionFixes(q.State, q.sessions); len(fixes) > 0 {
+			if fixes := queue.SessionFixes(q.State, q.sessions); len(fixes) > 0 {
 				q.State, _ = state.Update(func(s *state.State) {
 					for k, id := range fixes {
 						s.Change(k, func(d *state.Dispatched) { d.Session = id })
@@ -388,18 +394,18 @@ func (q *Queue) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			break
 		}
 		q.prs = msg.prs
-		q.State = core.NotePrs(q.State, q.prs)
-		gone, prs := core.GoneOwnPrs(q.State, q.prs), q.prs
+		q.State = eventlog.NotePrs(q.State, q.prs)
+		gone, prs := eventlog.GoneOwnPrs(q.State, q.prs), q.prs
 		// GitHub says how each ended; the next poll reads what that logged. Then the worktrees of
 		// the PRs that ended go, those that nothing there can be lost from.
 		ended := func() tea.Msg {
-			core.NoteOwnPrsEnded(gone)
-			if said := core.AutoCleanup(prs); said != "" {
+			eventlog.NoteOwnPrsEnded(gone)
+			if said := cleanup.Auto(prs); said != "" {
 				return queueStatusMsg{text: said, color: tui.Subtext}
 			}
 			return nil
 		}
-		if stale := core.StaleDismissals(q.State, q.prs); len(stale) > 0 {
+		if stale := queue.StaleDismissals(q.State, q.prs); len(stale) > 0 {
 			q.State, _ = state.Update(func(s *state.State) {
 				for _, k := range stale {
 					delete(s.Dismissed, k)
@@ -415,7 +421,7 @@ func (q *Queue) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case queueStatsMsg:
 		q.statsLoading = false
 		// A count of the days or the grouping I have since left is counted again.
-		if msg.report.Days != max(1, q.statsDays) || msg.report.By != cmp.Or(q.statsBy, core.ByTicket) {
+		if msg.report.Days != max(1, q.statsDays) || msg.report.By != cmp.Or(q.statsBy, stats.ByTicket) {
 			return q, q.loadStats()
 		}
 		q.stats, q.statsLoaded = msg.report, true
@@ -524,7 +530,7 @@ func (q *Queue) input(msg tea.KeyPressMsg) tea.Cmd {
 	switch msg.String() {
 	case "y", "n":
 		seen := q.seen[detailKey(it)]
-		if it.Kind == core.AgentItem && it.Agent == "blocked" && !pressable(it) {
+		if it.Kind == queue.AgentItem && it.Agent == "blocked" && !pressable(it) {
 			q.say(it.Key+" "+waitsFor(it.Waits)+": enter goes to its session, f types a reply", tui.Overlay)
 			return nil
 		}
@@ -547,10 +553,10 @@ func (q *Queue) input(msg tea.KeyPressMsg) tea.Cmd {
 	case "enter", "s":
 		return q.open(it)
 	case "v":
-		if it.Kind == core.PrItem {
+		if it.Kind == queue.PrItem {
 			return nil
 		}
-		media, captures := core.Evidence(state.EvidenceDir(it.Key))
+		media, captures := evidence.Evidence(state.EvidenceDir(it.Key))
 		if len(media) == 0 && len(captures) == 0 {
 			q.say("No screenshots or video for "+it.Key, tui.Overlay)
 			return nil
@@ -558,7 +564,7 @@ func (q *Queue) input(msg tea.KeyPressMsg) tea.Cmd {
 		key, title := it.Key, it.Title
 		return func() tea.Msg { return showEvidence(key, title, media) }
 	case "d":
-		if it.Kind == core.AgentItem {
+		if it.Kind == queue.AgentItem {
 			return q.openDiff(it)
 		}
 	case "r":
@@ -613,7 +619,7 @@ func (q *Queue) input(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		return show
 	case "f":
-		if it.Kind == core.PrItem || it.Agent == "" {
+		if it.Kind == queue.PrItem || it.Agent == "" {
 			q.say("No open agent session to reply to", tui.Overlay)
 			return nil
 		}
@@ -625,7 +631,7 @@ func (q *Queue) input(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		return q.markReviewed(it)
 	case "K":
-		if it.Kind == core.PrItem {
+		if it.Kind == queue.PrItem {
 			q.say("A PR has no agent session to close", tui.Overlay)
 			return nil
 		}
@@ -690,18 +696,18 @@ func (q *Queue) feedbackInput(msg tea.KeyPressMsg) tea.Cmd {
 func (q *Queue) glance() tea.Cmd {
 	if q.glanced == nil {
 		// An empty queue reads as no glance does, so one that starts empty writes nothing.
-		q.glanced, _ = json.Marshal(core.GlanceOf(nil, nil, os.Getpid()))
+		q.glanced, _ = json.Marshal(queue.GlanceOf(nil, nil, os.Getpid()))
 	}
-	b, err := json.Marshal(core.GlanceOf(q.all, q.prs, os.Getpid()))
+	b, err := json.Marshal(queue.GlanceOf(q.all, q.prs, os.Getpid()))
 	if err != nil || bytes.Equal(b, q.glanced) {
 		return nil
 	}
 	q.glanced = b
-	file, seq := core.GlanceFile(), core.GlanceSeq.Add(1)
+	file, seq := queue.GlanceFile(), queue.GlanceSeq.Add(1)
 	return func() tea.Msg {
-		core.GlanceMu.Lock()
-		defer core.GlanceMu.Unlock()
-		if core.GlanceSeq.Load() != seq {
+		queue.GlanceMu.Lock()
+		defer queue.GlanceMu.Unlock()
+		if queue.GlanceSeq.Load() != seq {
 			return nil
 		}
 		tmp := file + ".tmp"

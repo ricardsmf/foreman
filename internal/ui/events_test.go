@@ -7,7 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"foreman/internal/core"
+	"foreman/internal/agents"
+	"foreman/internal/dispatch"
+	"foreman/internal/eventlog"
+	"foreman/internal/evidence"
+	"foreman/internal/queue"
 	"foreman/internal/rex/rextest"
 	"foreman/internal/state"
 	"foreman/internal/testkit"
@@ -17,15 +21,15 @@ import (
 func TestMessagesShowOnlyTheLatestDispatch(t *testing.T) {
 	testkit.TempState(t)
 	dir := t.TempDir()
-	core.MarkDispatched("FLD-1", "One", dir, "s1", core.AgentClaude, "")
-	_ = core.AppendLog("FLD-1", core.LogEntry{By: core.ByMe, Kind: core.KindReply, Text: "First run"})
-	if err := core.ResetEvidence("FLD-1"); err != nil {
+	dispatch.MarkDispatched("FLD-1", "One", dir, "s1", agents.Claude, "")
+	_ = eventlog.Append("FLD-1", eventlog.Entry{By: eventlog.ByMe, Kind: eventlog.KindReply, Text: "First run"})
+	if err := evidence.Reset("FLD-1"); err != nil {
 		t.Fatal(err)
 	}
-	core.MarkDispatched("FLD-1", "One", dir, "s2", core.AgentClaude, "")
-	_ = core.AppendLog("FLD-1", core.LogEntry{By: core.ByMe, Kind: core.KindReply, Text: "Second run"})
+	dispatch.MarkDispatched("FLD-1", "One", dir, "s2", agents.Claude, "")
+	_ = eventlog.Append("FLD-1", eventlog.Entry{By: eventlog.ByMe, Kind: eventlog.KindReply, Text: "Second run"})
 
-	detail := strings.Join(itemDetail(core.QueueItems(state.Load(), nil, nil)[0]), "\n")
+	detail := strings.Join(itemDetail(queue.Items(state.Load(), nil, nil)[0]), "\n")
 	if !strings.Contains(detail, "## Messages") || !strings.Contains(detail, "Second run") || strings.Contains(detail, "First run") {
 		t.Errorf("detail:\n%s", detail)
 	}
@@ -43,10 +47,10 @@ func TestReportLoggedOnce(t *testing.T) {
 	// The other foreman read the state before this one logged the report.
 	other := state.Load()
 	pollQueue()
-	core.NoteReports(other)
+	eventlog.NoteReports(other)
 	pollQueue()
-	core.NoteReports(state.Load())
-	if got := testkit.EventsOf(testkit.LoggedEvents(t), "reported"); len(got) != 1 || got[0]["text"] != "done" || got[0]["by"] != core.ByAgent {
+	eventlog.NoteReports(state.Load())
+	if got := testkit.EventsOf(testkit.LoggedEvents(t), "reported"); len(got) != 1 || got[0]["text"] != "done" || got[0]["by"] != eventlog.ByAgent {
 		t.Fatalf("reported: %v", got)
 	}
 	report := filepath.Join(state.EvidenceDir("FLD-1"), "report.md")
@@ -59,7 +63,7 @@ func TestReportLoggedOnce(t *testing.T) {
 	}
 	other = state.Load()
 	pollQueue()
-	core.NoteReports(other)
+	eventlog.NoteReports(other)
 	evs := testkit.LoggedEvents(t)
 	if len(testkit.EventsOf(evs, "reported")) != 1 || len(testkit.EventsOf(evs, "report-rewritten")) != 1 {
 		t.Errorf("after a rewrite: %v", evs)

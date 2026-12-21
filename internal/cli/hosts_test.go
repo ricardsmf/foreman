@@ -9,11 +9,13 @@ import (
 	"sync"
 	"testing"
 
+	"foreman/internal/cleanup"
 	"foreman/internal/config"
-	"foreman/internal/core"
 	"foreman/internal/git"
 	"foreman/internal/github"
 	"foreman/internal/paths"
+	"foreman/internal/place"
+	"foreman/internal/queue"
 	"foreman/internal/rex"
 	"foreman/internal/rex/rextest"
 	"foreman/internal/state"
@@ -29,10 +31,10 @@ func fakeHost(t *testing.T, f *rextest.Fake, label, owner string, down *bool) {
 	config.Hosts = []config.Host{{Label: label, Owners: []string{owner}}}
 	t.Cleanup(func() { config.Hosts = old; rextest.ForgetHostListings() })
 	hostEvidence := filepath.Join(t.TempDir(), "host-evidence")
-	oldBins := core.HostBinaries
-	core.HostBinaries = t.TempDir()
-	t.Cleanup(func() { core.HostBinaries = oldBins })
-	bin := core.HostBinary("Linux", "aarch64")
+	oldBins := place.HostBinaries
+	place.HostBinaries = t.TempDir()
+	t.Cleanup(func() { place.HostBinaries = oldBins })
+	bin := place.HostBinary("Linux", "aarch64")
 	if err := os.WriteFile(bin, []byte("foreman for linux/arm64"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -42,8 +44,8 @@ func fakeHost(t *testing.T, f *rextest.Fake, label, owner string, down *bool) {
 		case host != label || (down != nil && *down):
 			return "", errors.New(host + ": no server")
 		case argv[0] == "sh":
-			return "Linux aarch64 " + core.FileSum(bin) + "\n", nil
-		case argv[0] == core.HostForemanBin:
+			return "Linux aarch64 " + place.FileSum(bin) + "\n", nil
+		case argv[0] == place.HostForemanBin:
 			mu.Lock()
 			defer mu.Unlock()
 			here := paths.EvidenceRoot
@@ -156,22 +158,22 @@ func TestHostWorkComesBack(t *testing.T) {
 	d := state.Load().Dispatched["task:tool-1"]
 	testkit.Git(t, d.Dir, "commit", "-q", "--allow-empty", "-m", "the flag")
 	head := strings.TrimSpace(testkit.Git(t, d.Dir, "rev-parse", "HEAD"))
-	ref, got, err := core.FetchHostWork("task:tool-1", d)
+	ref, got, err := place.FetchHostWork("task:tool-1", d)
 	if err != nil || got != head {
 		t.Fatalf("fetched %q, %v; want %s", got, err, head)
 	}
-	if at := strings.TrimSpace(testkit.Git(t, repo, "rev-parse", ref)); at != head || core.HostWorkHead(repo, "task:tool-1") != head {
+	if at := strings.TrimSpace(testkit.Git(t, repo, "rev-parse", ref)); at != head || place.HostWorkHead(repo, "task:tool-1") != head {
 		t.Errorf("%s is at %s, want %s", ref, at, head)
 	}
 	pr := github.Pr{Key: "tool#3", Mine: true, Branch: d.Branch, Checkout: repo, Head: head}
-	if got := core.PrHolding([]github.Pr{pr}, "task:tool-1", d); got != "tool#3" {
+	if got := queue.PrHolding([]github.Pr{pr}, "task:tool-1", d); got != "tool#3" {
 		t.Errorf("held by %q", got)
 	}
-	it, err := findItem(core.QueueItems(state.Load(), nil, []github.Pr{pr}), "task:tool-1")
+	it, err := findItem(queue.Items(state.Load(), nil, []github.Pr{pr}), "task:tool-1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, what := core.ItemLabel(it); it.Host != "vps" || !strings.Contains(what, "vps") || it.InPr != "tool#3" {
+	if _, what := queue.ItemLabel(it); it.Host != "vps" || !strings.Contains(what, "vps") || it.InPr != "tool#3" {
 		t.Errorf("row %q on %q, in %q", what, it.Host, it.InPr)
 	}
 }
@@ -188,7 +190,7 @@ func TestCleanupOfAHostDispatch(t *testing.T) {
 	if err := os.Rename(d.Dir, moved); err != nil {
 		t.Fatal(err)
 	}
-	core.CleanupCandidates(t.Context(), nil, state.Load(), nil)
+	cleanup.Candidates(t.Context(), nil, state.Load(), nil)
 	if _, ok := state.Load().Dispatched["task:tool-1"]; !ok {
 		t.Fatal("cleanup forgot a dispatch whose worktree is on a host")
 	}
@@ -199,8 +201,8 @@ func TestCleanupOfAHostDispatch(t *testing.T) {
 	if err := RunCleanup([]string{"task:tool-1"}, &out); err != nil {
 		t.Fatal(err)
 	}
-	if paths.Exists(d.Dir) || core.HostWorkHead(repo, "task:tool-1") == "" {
-		t.Errorf("worktree there: %t, work fetched: %q", paths.Exists(d.Dir), core.HostWorkHead(repo, "task:tool-1"))
+	if paths.Exists(d.Dir) || place.HostWorkHead(repo, "task:tool-1") == "" {
+		t.Errorf("worktree there: %t, work fetched: %q", paths.Exists(d.Dir), place.HostWorkHead(repo, "task:tool-1"))
 	}
 	if _, ok := state.Load().Dispatched["task:tool-1"]; ok {
 		t.Error("still dispatched")
@@ -258,13 +260,13 @@ func TestSyncHostsAsksOnlyWhileAnAgentCanWrite(t *testing.T) {
 	_, id := rex.SplitSession(d.Session)
 	sync := func() []string {
 		rextest.ForgetHostListings()
-		core.HostSyncs.Lock()
-		clear(core.HostSyncs.Last)
-		core.HostSyncs.Unlock()
+		place.HostSyncs.Lock()
+		clear(place.HostSyncs.Last)
+		place.HostSyncs.Unlock()
 		f.Mu.Lock()
 		f.Calls = nil
 		f.Mu.Unlock()
-		core.SyncHosts(state.Load())
+		place.SyncHosts(state.Load())
 		f.Mu.Lock()
 		defer f.Mu.Unlock()
 		var runs []string
@@ -275,7 +277,7 @@ func TestSyncHostsAsksOnlyWhileAnAgentCanWrite(t *testing.T) {
 		}
 		return runs
 	}
-	files := core.HostForemanBin + " host files task:tool-1"
+	files := place.HostForemanBin + " host files task:tool-1"
 	f.Open = []rex.Session{{ID: d.Session, Label: "task-tool-1-add-a-flag"}}
 	for range 2 {
 		if got := sync(); !slices.Equal(got, []string{"run vps in " + id + " " + files}) {

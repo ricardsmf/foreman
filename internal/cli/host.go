@@ -15,9 +15,9 @@ import (
 	"strings"
 
 	"foreman/internal/config"
-	"foreman/internal/core"
 	"foreman/internal/git"
 	"foreman/internal/paths"
+	"foreman/internal/place"
 	"foreman/internal/shell"
 	"foreman/internal/state"
 )
@@ -42,13 +42,13 @@ func RunHostCmd(argv []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		_, err = fmt.Fprintln(out, core.FileSum(exe))
+		_, err = fmt.Fprintln(out, place.FileSum(exe))
 		return err
 	case "prepare":
 		if len(args) != 1 {
 			return errors.New("foreman host prepare takes the spec, as base64 JSON")
 		}
-		var spec core.WorktreeSpec
+		var spec place.WorktreeSpec
 		b, err := base64.StdEncoding.DecodeString(args[0])
 		if err == nil {
 			err = json.Unmarshal(b, &spec)
@@ -62,7 +62,7 @@ func RunHostCmd(argv []string, out io.Writer) error {
 		}
 		return enc.Encode(p)
 	case "files":
-		found := map[string]core.HostEvidence{}
+		found := map[string]place.HostEvidence{}
 		for _, key := range args {
 			found[key] = evidenceFiles(state.EvidenceDir(key))
 		}
@@ -77,7 +77,7 @@ func RunHostCmd(argv []string, out io.Writer) error {
 		}
 		return enc.Encode(b)
 	case "status":
-		found := map[string]core.HostWorktree{}
+		found := map[string]place.HostWorktree{}
 		for _, dir := range args {
 			found[dir] = worktreeStatus(dir)
 		}
@@ -98,30 +98,30 @@ func RunHostCmd(argv []string, out io.Writer) error {
 
 // hostPrepare makes the worktree the spec asks for, as a dispatch on this machine would (here),
 // cloning the repo first when this host has no checkout of it. What it did is the result's Log.
-func hostPrepare(spec core.WorktreeSpec) (core.Prepared, error) {
+func hostPrepare(spec place.WorktreeSpec) (place.Prepared, error) {
 	var log []string
 	logf := func(line string) { log = append(log, line) }
 	spec.Repo = paths.ExpandHome(spec.Repo)
 	if !paths.Exists(spec.Repo) {
 		if spec.Origin == "" {
-			return core.Prepared{}, fmt.Errorf("no checkout at %s to work in", paths.Tilde(spec.Repo))
+			return place.Prepared{}, fmt.Errorf("no checkout at %s to work in", paths.Tilde(spec.Repo))
 		}
 		logf("Cloning " + spec.Origin + " to " + paths.Tilde(spec.Repo))
 		if _, err := shell.RunFor(shell.FetchTimeout, "", "git", "clone", "--quiet", spec.Origin, spec.Repo); err != nil {
-			return core.Prepared{}, fmt.Errorf("cloning %s: %w", spec.Origin, err)
+			return place.Prepared{}, fmt.Errorf("cloning %s: %w", spec.Origin, err)
 		}
 	}
 	if spec.BranchPrefix != "" {
 		config.BranchPrefix = spec.BranchPrefix
 	}
-	p, err := core.Here{}.Prepare(spec, logf)
+	p, err := place.Here{}.Prepare(spec, logf)
 	p.Log = log
 	return p, err
 }
 
 // evidenceFiles lists the regular files under dir.
-func evidenceFiles(dir string) core.HostEvidence {
-	ev := core.HostEvidence{Dir: dir, Files: []core.HostFile{}}
+func evidenceFiles(dir string) place.HostEvidence {
+	ev := place.HostEvidence{Dir: dir, Files: []place.HostFile{}}
 	_ = filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
 		if err != nil || !e.Type().IsRegular() {
 			return nil
@@ -131,7 +131,7 @@ func evidenceFiles(dir string) core.HostEvidence {
 			return nil
 		}
 		rel, _ := filepath.Rel(dir, p)
-		ev.Files = append(ev.Files, core.HostFile{Path: rel, Size: st.Size(), Mod: st.ModTime().Unix()})
+		ev.Files = append(ev.Files, place.HostFile{Path: rel, Size: st.Size(), Mod: st.ModTime().Unix()})
 		return nil
 	})
 	return ev
@@ -139,12 +139,12 @@ func evidenceFiles(dir string) core.HostEvidence {
 
 // bundleWork writes the commits dir's HEAD has since from to file, a git bundle, when it has any.
 // With no from, the whole history goes.
-func bundleWork(dir, from, file string) (core.HostBundle, error) {
+func bundleWork(dir, from, file string) (place.HostBundle, error) {
 	head := git.HeadCommit(dir)
 	if head == "" {
-		return core.HostBundle{}, fmt.Errorf("%s has no commit", paths.Tilde(dir))
+		return place.HostBundle{}, fmt.Errorf("%s has no commit", paths.Tilde(dir))
 	}
-	b := core.HostBundle{Head: head}
+	b := place.HostBundle{Head: head}
 	if head == from {
 		return b, nil
 	}
@@ -162,11 +162,11 @@ func bundleWork(dir, from, file string) (core.HostBundle, error) {
 	return b, nil
 }
 
-func worktreeStatus(dir string) core.HostWorktree {
+func worktreeStatus(dir string) place.HostWorktree {
 	if !paths.Exists(dir) {
-		return core.HostWorktree{}
+		return place.HostWorktree{}
 	}
-	w := core.HostWorktree{Exists: true}
+	w := place.HostWorktree{Exists: true}
 	w.Branch, w.Head = git.WorktreeHead(dir)
 	if out, err := shell.Run(dir, "git", "status", "--porcelain"); err == nil {
 		w.Dirty = strings.TrimSpace(out) != ""

@@ -13,10 +13,15 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"foreman/internal/agents"
 	"foreman/internal/browser"
-	"foreman/internal/core"
+	"foreman/internal/dispatch"
+	"foreman/internal/eventlog"
+	"foreman/internal/evidence"
 	"foreman/internal/github"
+	"foreman/internal/place"
 	"foreman/internal/platform"
+	"foreman/internal/queue"
 	"foreman/internal/rex"
 	"foreman/internal/shell"
 	"foreman/internal/state"
@@ -25,8 +30,8 @@ import (
 
 // open goes to the item's agent: its session, resumed when it is closed. A PR goes to the agent on
 // it, else to the board's dispatch form.
-func (q *Queue) open(it core.QueueItem) tea.Cmd {
-	if it.Kind == core.PrItem {
+func (q *Queue) open(it queue.Item) tea.Cmd {
+	if it.Kind == queue.PrItem {
 		agent, ok := q.prAgent(*it.Pr)
 		if !ok {
 			return q.requestForm(*it.Pr)
@@ -48,33 +53,33 @@ func (q *Queue) open(it core.QueueItem) tea.Cmd {
 // prAgent is the agent fixing the PR, else the one dispatched on its ticket, found by the Jira key in
 // its title or branch.
 // One I dropped from the queue isn't listed, but it is closed, so it is built from the state.
-func (q *Queue) prAgent(p github.Pr) (core.QueueItem, bool) {
+func (q *Queue) prAgent(p github.Pr) (queue.Item, bool) {
 	key := state.FixKey(p.Key)
 	if _, fixing := q.State.Dispatched[key]; !fixing {
 		key = github.JiraKey(p, nil)
 	}
 	d, ok := q.State.Dispatched[key]
 	if key == "" || !ok {
-		return core.QueueItem{}, false
+		return queue.Item{}, false
 	}
-	if n := slices.IndexFunc(q.all, func(it core.QueueItem) bool { return it.Kind == core.AgentItem && it.Key == key }); n >= 0 {
+	if n := slices.IndexFunc(q.all, func(it queue.Item) bool { return it.Kind == queue.AgentItem && it.Key == key }); n >= 0 {
 		return q.all[n], true
 	}
-	return core.QueueItem{Kind: core.AgentItem, Key: key, Title: d.Title, Session: d.Session, Dir: d.Dir}, true
+	return queue.Item{Kind: queue.AgentItem, Key: key, Title: d.Title, Session: d.Session, Dir: d.Dir}, true
 }
 
 // mergeBase has the agent on a conflicting PR's branch merge the PR's base in: the one fixing the
 // PR, else its ticket's, while its worktree is on that branch. With none there, the board's
 // dispatch form opens on the PR as a fix that asks the same.
-func (q *Queue) mergeBase(it core.QueueItem) tea.Cmd {
-	if it.Kind != core.PrItem || !it.Pr.Conflict {
+func (q *Queue) mergeBase(it queue.Item) tea.Cmd {
+	if it.Kind != queue.PrItem || !it.Pr.Conflict {
 		q.say("m has the agent on a PR that conflicts with its base merge the base in; "+cmp.Or(it.Key, "this row")+" isn't one", tui.Overlay)
 		return nil
 	}
 	p := *it.Pr
 	agent, ok := q.branchAgent(p)
 	if !ok {
-		return func() tea.Msg { return openFormMsg{pr: &p, context: core.ConflictAsk(p)} }
+		return func() tea.Msg { return openFormMsg{pr: &p, context: dispatch.ConflictAsk(p)} }
 	}
 	// What is typed into a prompt answers it, or picks one of its choices.
 	if agent.Agent == "blocked" {
@@ -95,8 +100,8 @@ func (q *Queue) mergeBase(it core.QueueItem) tea.Cmd {
 // fixThreads has the agent on my PR's branch address the PR's open review threads, which it
 // reads from a file beside its report. With none there, the board's dispatch form opens on the PR
 // as a fix, whose prompt carries the threads.
-func (q *Queue) fixThreads(it core.QueueItem) tea.Cmd {
-	if it.Kind != core.PrItem || it.Pr.Threads == 0 {
+func (q *Queue) fixThreads(it queue.Item) tea.Cmd {
+	if it.Kind != queue.PrItem || it.Pr.Threads == 0 {
 		q.say("t is for a PR of yours with review threads to answer; "+cmp.Or(it.Key, "this row")+" isn't one", tui.Overlay)
 		return nil
 	}
@@ -122,27 +127,27 @@ func (q *Queue) fixThreads(it core.QueueItem) tea.Cmd {
 
 // branchAgent is the agent on the PR's branch: the one fixing the PR, else its ticket's, while its
 // worktree is on that branch.
-func (q *Queue) branchAgent(p github.Pr) (core.QueueItem, bool) {
+func (q *Queue) branchAgent(p github.Pr) (queue.Item, bool) {
 	agent, ok := q.prAgent(p)
 	if !ok {
-		return core.QueueItem{}, false
+		return queue.Item{}, false
 	}
 	d := q.dispatchOf(agent)
-	if _, branch, _ := core.PlaceOf(d).Work(agent.Key, d); branch != p.Branch {
-		return core.QueueItem{}, false
+	if _, branch, _ := place.Of(d).Work(agent.Key, d); branch != p.Branch {
+		return queue.Item{}, false
 	}
 	return agent, true
 }
 
 // dispatchOf is the item's dispatch as the state has it, in the directory its row names.
-func (q *Queue) dispatchOf(it core.QueueItem) state.Dispatched {
+func (q *Queue) dispatchOf(it queue.Item) state.Dispatched {
 	d := q.State.Dispatched[it.Key]
 	d.Dir = it.Dir
 	return d
 }
 
-func deliverConflict(s state.State, agent core.QueueItem, p github.Pr) (string, error) {
-	return tellAgent(s, agent, core.ConflictAsk(p), fmt.Sprintf("merge %s into #%d", p.Base, p.Number))
+func deliverConflict(s state.State, agent queue.Item, p github.Pr) (string, error) {
+	return tellAgent(s, agent, dispatch.ConflictAsk(p), fmt.Sprintf("merge %s into #%d", p.Base, p.Number))
 }
 
 // threadsFile is where a PR's review threads are written for the agent on its branch to read.
@@ -154,16 +159,16 @@ func threadsAsk(p github.Pr, file string) string {
 	address := fmt.Sprintf("PR #%d, on this branch, has review threads to answer: they are in %s, with the PR's reviews and conversation. "+
 		"Address each unresolved thread, and each review comment that asks for a change, keeping to the PR's scope; one you think is wrong or already handled, leave the code as it is and say why. "+
 		"Then build, run the tests and linters that cover what you touched, and commit. ", p.Number, file)
-	if !core.PublishesFix(p.Mine, p.Branch) {
+	if !dispatch.PublishesFix(p.Mine, p.Branch) {
 		return address + "Don't push, reply to or resolve comments. Say in your report what you did about each thread."
 	}
 	return address + "Once they are green, push the branch with a plain `git push`, never with force; reply on each thread you addressed with what changed, or why you left the code as it is; resolve the threads you fixed; and update the PR description where your change makes it wrong (`gh api graphql` has `addPullRequestReviewThreadReply` and `resolveReviewThread`). " +
-		"With one still red, don't push, reply or resolve, and say in your report which one and why. " + core.AskFirst + " Say in your report what you did about each thread, and what you pushed and posted."
+		"With one still red, don't push, reply or resolve, and say in your report which one and why. " + dispatch.AskFirst + " Say in your report what you did about each thread, and what you pushed and posted."
 }
 
 // deliverThreads writes the PR's discussion, as a fix's prompt has it, beside the agent's report,
 // and tells the agent to address its threads.
-func deliverThreads(s state.State, agent core.QueueItem, p github.Pr) (string, error) {
+func deliverThreads(s state.State, agent queue.Item, p github.Pr) (string, error) {
 	d, err := github.Discussion(p)
 	if err != nil {
 		return "", err
@@ -177,7 +182,7 @@ func deliverThreads(s state.State, agent core.QueueItem, p github.Pr) (string, e
 		return "", err
 	}
 	on := s.Dispatched[agent.Key]
-	if file, err = core.PlaceOf(on).Hand(on, file); err != nil {
+	if file, err = place.Of(on).Hand(on, file); err != nil {
 		return "", err
 	}
 	return tellAgent(s, agent, threadsAsk(p, file), fmt.Sprintf("address #%d's review threads", p.Number))
@@ -185,7 +190,7 @@ func deliverThreads(s state.State, agent core.QueueItem, p github.Pr) (string, e
 
 // tellAgent types the ask into the agent's pane, or resumes a closed agent on it, and logs what it
 // was told.
-func tellAgent(s state.State, agent core.QueueItem, ask, what string) (string, error) {
+func tellAgent(s state.State, agent queue.Item, ask, what string) (string, error) {
 	said := "✓ Told " + agent.Key + " to " + what
 	if agent.Agent == "" {
 		if _, err := resumeAgent(s, agent.Key, agent.Title, agent.Dir, ask); err != nil {
@@ -195,7 +200,7 @@ func tellAgent(s state.State, agent core.QueueItem, ask, what string) (string, e
 	} else if err := rex.SendToAgent(agent.Session, agent.Block, ask); err != nil {
 		return "", err
 	}
-	_ = core.AppendLog(agent.Key, core.LogEntry{By: core.ByMe, Kind: core.KindReply, Text: what})
+	_ = eventlog.Append(agent.Key, eventlog.Entry{By: eventlog.ByMe, Kind: eventlog.KindReply, Text: what})
 	return said, nil
 }
 
@@ -221,10 +226,10 @@ func (q *Queue) browse(url string) tea.Cmd {
 
 // markReviewed takes the item out of what waits on me until it has something new: a report, a
 // question, or for a PR, something else to wait on or something someone wrote on it.
-func (q *Queue) markReviewed(it core.QueueItem) tea.Cmd {
+func (q *Queue) markReviewed(it queue.Item) tea.Cmd {
 	key, dkey, sig := it.Key, it.DismissKey(), it.Sig
 	q.State, _ = state.Update(func(s *state.State) { s.Dismissed[dkey] = sig })
-	if it.Kind == core.PrItem {
+	if it.Kind == queue.PrItem {
 		q.say("Marked "+key+" reviewed; it comes back when what it waits on changes or someone writes on it", tui.Overlay)
 	} else {
 		q.say("Marked "+key+" reviewed; it moves up again with a new report", tui.Overlay)
@@ -235,9 +240,9 @@ func (q *Queue) markReviewed(it core.QueueItem) tea.Cmd {
 // resumeAgent reopens a closed agent: a new Rex session in its worktree that continues its latest
 // conversation, recorded as the agent's session. With a message, the agent starts on it.
 func resumeAgent(s state.State, key, title, dir, message string) (id string, err error) {
-	agent, d := core.DispatchedAgent(s, key), s.Dispatched[key]
+	agent, d := agents.DispatchedAgent(s, key), s.Dispatched[key]
 	d.Dir = dir
-	cmd, err := core.PlaceOf(d).Resume(key, d, agent, message)
+	cmd, err := place.Of(d).Resume(key, d, agent, message)
 	if err != nil {
 		return "", err
 	}
@@ -252,10 +257,10 @@ func resumeAgent(s state.State, key, title, dir, message string) (id string, err
 }
 
 // resume reopens a closed agent from its row, and shows its session.
-func (q *Queue) resume(it core.QueueItem) tea.Cmd {
+func (q *Queue) resume(it queue.Item) tea.Cmd {
 	state, key, title, dir := q.State, it.Key, it.Title, it.Dir
 	d := q.dispatchOf(it)
-	if _, err := core.PlaceOf(d).Resume(key, d, core.DispatchedAgent(state, key), ""); err != nil {
+	if _, err := place.Of(d).Resume(key, d, agents.DispatchedAgent(state, key), ""); err != nil {
 		q.say(err.Error(), tui.Overlay)
 		return nil
 	}
@@ -274,7 +279,7 @@ func (q *Queue) resume(it core.QueueItem) tea.Cmd {
 
 // hide drops a closed agent from the queue after a second K. Its worktree stays dispatched, so the
 // board's ^x can still remove it.
-func (q *Queue) hide(it core.QueueItem) tea.Cmd {
+func (q *Queue) hide(it queue.Item) tea.Cmd {
 	confirm := "hide " + it.Key
 	if q.confirmKill != confirm {
 		q.confirmKill = confirm
@@ -290,13 +295,13 @@ func (q *Queue) hide(it core.QueueItem) tea.Cmd {
 
 // openDiff shows the agent's work in a pager, suspending the queue: its changes since its dispatch,
 // or a review's against the PR's base, as its place has them.
-func (q *Queue) openDiff(it core.QueueItem) tea.Cmd {
+func (q *Queue) openDiff(it queue.Item) tea.Cmd {
 	if state.NoRepoTask(it.Key) {
 		q.say("A task with no repo has no diff", tui.Overlay)
 		return nil
 	}
 	d := q.dispatchOf(it)
-	diff, err := core.PlaceOf(d).Diff(it.Key, d, it.Review())
+	diff, err := place.Of(d).Diff(it.Key, d, it.Review())
 	if err != nil {
 		q.say(err.Error(), tui.Overlay)
 		return nil
@@ -327,7 +332,7 @@ func (q *Queue) openDiff(it core.QueueItem) tea.Cmd {
 // terminal-browser, the media open in their default apps.
 func showEvidence(key, title string, media []string) tea.Msg {
 	dir := state.EvidenceDir(key)
-	page := filepath.Join(dir, core.EvidencePageName)
+	page := filepath.Join(dir, evidence.PageName)
 	fallback := func() tea.Msg {
 		if len(media) == 0 {
 			return queueStatusMsg{text: "No screenshots or video for " + key + ", and no terminal-browser to show its captures", color: tui.Overlay}
@@ -341,7 +346,7 @@ func showEvidence(key, title string, media []string) tea.Msg {
 	if !ok {
 		return fallback()
 	}
-	html, err := core.EvidencePage(dir, key, title)
+	html, err := evidence.Page(dir, key, title)
 	if err == nil {
 		err = os.WriteFile(page, []byte(html), 0o644)
 	}

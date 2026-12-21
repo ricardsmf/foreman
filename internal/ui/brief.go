@@ -10,7 +10,8 @@ import (
 	"regexp"
 	"strings"
 
-	"foreman/internal/core"
+	"foreman/internal/evidence"
+	"foreman/internal/queue"
 	"foreman/internal/tui"
 )
 
@@ -232,11 +233,11 @@ func bullets(points []string, n, width int) []string {
 }
 
 // itemKicker is the brief's first line: what the item is, and how old.
-func (q *Queue) itemKicker(it core.QueueItem) (left, right string) {
+func (q *Queue) itemKicker(it queue.Item) (left, right string) {
 	switch {
 	case it.Fold > 0:
 		return "Closed agents", ""
-	case it.Kind == core.PrItem:
+	case it.Kind == queue.PrItem:
 		left = it.Key
 		if it.Pr.Base != "" {
 			left += " · into " + it.Pr.Base
@@ -254,31 +255,31 @@ func (q *Queue) itemKicker(it core.QueueItem) (left, right string) {
 }
 
 // itemFacts are an agent's small print: its PR, oracles, evidence, ports and session.
-func itemFacts(it core.QueueItem) []fact {
+func itemFacts(it queue.Item) []fact {
 	var out []fact
 	if _, n, ok := strings.Cut(it.InPr, "#"); ok {
 		out = append(out, fact{"pull", "#" + n, nil})
 	}
 	if len(it.Oracles) > 0 {
 		tone := tui.Green
-		if greens, unseen := core.OracleTally(it.Oracles); greens < len(it.Oracles) || unseen > 0 {
+		if greens, unseen := evidence.OracleTally(it.Oracles); greens < len(it.Oracles) || unseen > 0 {
 			tone = tui.Yellow
 		}
-		out = append(out, fact{"oracles", core.OracleCount(it.Oracles), tone})
+		out = append(out, fact{"oracles", evidence.OracleCount(it.Oracles), tone})
 	}
 	out = append(out, fact{"evidence", evidenceMark(it), nil}, fact{"listening", portsMark(it.Ports), nil})
-	if it.Agent == "" && it.Kind == core.AgentItem {
+	if it.Agent == "" && it.Kind == queue.AgentItem {
 		out = append(out, fact{"session", "closed", nil})
 	}
 	return out
 }
 
 // prFacts are a PR's small print: what someone did on it, its checks, its reviews, and where it goes.
-func prFacts(it core.QueueItem) []fact {
+func prFacts(it queue.Item) []fact {
 	p := it.Pr
 	checks := p.CI
 	if p.CI == "failed" {
-		checks = "failed: " + core.Listed(p.Failing, 2)
+		checks = "failed: " + queue.Listed(p.Failing, 2)
 	}
 	tone := color.Color(nil)
 	switch p.CI {
@@ -289,13 +290,13 @@ func prFacts(it core.QueueItem) []fact {
 	}
 	review := p.Review
 	if review == "" && len(p.Reviewers) > 0 {
-		review = "asked of " + core.Listed(p.Reviewers, 2)
+		review = "asked of " + queue.Listed(p.Reviewers, 2)
 	}
 	return []fact{{"new", it.News, nil}, {"checks", checks, tone}, {"review", review, nil}, {"stacked on", it.On, nil}}
 }
 
 // evidenceMark counts the item's screenshots and videos.
-func evidenceMark(it core.QueueItem) string {
+func evidenceMark(it queue.Item) string {
 	var ev []string
 	if it.Shots > 0 {
 		ev = append(ev, fmt.Sprintf("▣ %d", it.Shots))
@@ -349,7 +350,7 @@ func screenOf(detail []string, n int) []string {
 }
 
 // itemBrief is the brief of the item under the queue's cursor, h lines width wide.
-func (q *Queue) itemBrief(it core.QueueItem, width, h int) []string {
+func (q *Queue) itemBrief(it queue.Item, width, h int) []string {
 	kick, right := q.itemKicker(it)
 	out := []string{tui.Lr(tui.Fg(tui.Overlay, kick), tui.Fg(tui.Overlay, right), width), ""}
 	if it.Fold > 0 {
@@ -361,8 +362,8 @@ func (q *Queue) itemBrief(it core.QueueItem, width, h int) []string {
 	detail := q.Details[detailKey(it)]
 	d := q.doc(it)
 	switch {
-	case it.Kind == core.PrItem:
-		_, what := core.ItemLabel(it)
+	case it.Kind == queue.PrItem:
+		_, what := queue.ItemLabel(it)
 		out = append(out, tui.Fg(tui.Overlay, "Waits on  ")+what)
 		out = append(out, factsLine(prFacts(it), width)...)
 		if detail == nil {
@@ -386,9 +387,9 @@ func (q *Queue) itemBrief(it core.QueueItem, width, h int) []string {
 			}
 		}
 		out = append(append(out, ""), factsLine(itemFacts(it), width)...)
-	case it.Group == core.Working:
+	case it.Group == queue.Working:
 		line := tui.Fg(tui.Yellow, cmp.Or(it.Doing, "working"))
-		if o := core.OracleMark(it.Oracles); o != "" {
+		if o := evidence.OracleMark(it.Oracles); o != "" {
 			line += tui.Fg(tui.Surface, "  ·  ") + o
 		}
 		out = append(out, line, "")
@@ -407,7 +408,7 @@ func (q *Queue) itemBrief(it core.QueueItem, width, h int) []string {
 		}
 		out = append(out, outlineLines(d, "Also in the report", width)...)
 	default:
-		_, what := core.ItemLabel(it)
+		_, what := queue.ItemLabel(it)
 		out = append(out, what)
 		if facts := factsLine(itemFacts(it), width); len(facts) > 0 {
 			out = append(out, facts...)
@@ -428,7 +429,7 @@ func (m *Board) rowFacts(r Row) []fact {
 	if p := r.Pr; p != nil {
 		checks, tone := p.CI, color.Color(nil)
 		if p.CI == "failed" {
-			checks, tone = "failed: "+core.Listed(p.Failing, 2), tui.Red
+			checks, tone = "failed: "+queue.Listed(p.Failing, 2), tui.Red
 		}
 		out = append(out, fact{"checks", checks, tone}, fact{"review", p.Review, nil}, fact{"new", p.News, nil})
 	}

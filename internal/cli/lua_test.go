@@ -10,7 +10,7 @@ import (
 
 	lua "github.com/yuin/gopher-lua"
 
-	"foreman/internal/core"
+	"foreman/internal/agents"
 	"foreman/internal/paths"
 	"foreman/internal/state"
 	"foreman/internal/testkit"
@@ -255,7 +255,7 @@ func paletteRepos(t *testing.T, h *rexHost) (app, tool, worktree string) {
 func TestPaletteTask(t *testing.T) {
 	h := newRexHost(t)
 	app, tool, worktree := paletteRepos(t, h)
-	if _, err := state.Update(func(s *state.State) { s.AgentByRepo[tool] = core.AgentAuto }); err != nil {
+	if _, err := state.Update(func(s *state.State) { s.AgentByRepo[tool] = agents.Auto }); err != nil {
 		t.Fatal(err)
 	}
 	h.cwd = filepath.Join(worktree, "sub")
@@ -272,13 +272,13 @@ func TestPaletteTask(t *testing.T) {
 		},
 		func(spec *lua.LTable) (lua.LValue, string) {
 			got := items(spec)
-			if len(got) != len(core.Agents) || got[0] != core.AgentAuto+"|"+core.AgentAuto+"|" {
-				t.Errorf("agents offered: %q, want %s first of %d", got, core.AgentAuto, len(core.Agents))
+			if len(got) != len(agents.All) || got[0] != agents.Auto+"|"+agents.Auto+"|" {
+				t.Errorf("agents offered: %q, want %s first of %d", got, agents.Auto, len(agents.All))
 			}
 			if title := spec.RawGetString("title").String(); title != "Agent in tool" {
 				t.Errorf("the agent prompt is titled %q", title)
 			}
-			return lua.LString(core.AgentClaude), ""
+			return lua.LString(agents.Claude), ""
 		},
 		answer("  " + task + " \n"),
 	}
@@ -300,7 +300,7 @@ func TestPaletteTask(t *testing.T) {
 	if err != nil || a.repo != tool || a.text != task || !a.notify {
 		t.Errorf("foreman dispatch reads %+v, %v", a, err)
 	}
-	if agent, err := resolveAgent(a.agent); err != nil || agent != core.AgentClaude {
+	if agent, err := resolveAgent(a.agent); err != nil || agent != agents.Claude {
 		t.Errorf("the agent picked reads as %q, %v", agent, err)
 	}
 }
@@ -316,8 +316,8 @@ func TestPaletteTaskUnanswered(t *testing.T) {
 	}{
 		{"no repo", []func(*lua.LTable) (lua.LValue, string){noAnswer("cancelled")}, ""},
 		{"no agent", []func(*lua.LTable) (lua.LValue, string){nil, noAnswer("timeout")}, ""},
-		{"no task", []func(*lua.LTable) (lua.LValue, string){nil, answer(core.AgentClaude), noAnswer("cancelled")}, ""},
-		{"a blank task", []func(*lua.LTable) (lua.LValue, string){nil, answer(core.AgentClaude), answer("  ")}, ""},
+		{"no task", []func(*lua.LTable) (lua.LValue, string){nil, answer(agents.Claude), noAnswer("cancelled")}, ""},
+		{"a blank task", []func(*lua.LTable) (lua.LValue, string){nil, answer(agents.Claude), answer("  ")}, ""},
 		{"no app to ask", []func(*lua.LTable) (lua.LValue, string){noAnswer("no_client")}, "New Foreman Task: no_client"},
 	} {
 		h := newRexHost(t)

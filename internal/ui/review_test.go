@@ -10,9 +10,12 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"foreman/internal/agents"
 	"foreman/internal/cli"
-	"foreman/internal/core"
+	"foreman/internal/dispatch"
+	"foreman/internal/evidence"
 	"foreman/internal/jira"
+	"foreman/internal/queue"
 	"foreman/internal/rex"
 	"foreman/internal/rex/rextest"
 	"foreman/internal/shell"
@@ -45,11 +48,11 @@ func TestOracleCountsAndFlagsNeverRed(t *testing.T) {
 	}
 	record("--stays-green", "lint", "green")
 	record("still failing", "red", "times out")
-	oracles := core.ReadOracles("FLD-1")
-	if len(oracles) != 4 || core.OracleCount(oracles) != "3/4 green, 1 never red" {
-		t.Fatalf("the oracles: %+v, %q", oracles, core.OracleCount(oracles))
+	oracles := evidence.ReadOracles("FLD-1")
+	if len(oracles) != 4 || evidence.OracleCount(oracles) != "3/4 green, 1 never red" {
+		t.Fatalf("the oracles: %+v, %q", oracles, evidence.OracleCount(oracles))
 	}
-	if o := oracles[0]; o.Name != "login test" || o.Result != core.Green || !o.WasRed || o.Note != "passes" || o.NeverRed() {
+	if o := oracles[0]; o.Name != "login test" || o.Result != evidence.Green || !o.WasRed || o.Note != "passes" || o.NeverRed() {
 		t.Errorf("the first: %+v", o)
 	}
 	if !oracles[1].NeverRed() || oracles[2].NeverRed() || oracles[3].NeverRed() {
@@ -77,15 +80,15 @@ func TestOracleCountsAndFlagsNeverRed(t *testing.T) {
 		t.Errorf("agents --json: %+v", info.Oracles)
 	}
 	// Every oracle green and seen red reads green; any other count stands out.
-	if mark := core.OracleMark(oracles[:1]); !strings.Contains(testkit.Looks(mark), "fg=ansi2") {
+	if mark := evidence.OracleMark(oracles[:1]); !strings.Contains(testkit.Looks(mark), "fg=ansi2") {
 		t.Errorf("all green: %q", mark)
 	}
-	if mark := core.OracleMark(oracles); !strings.Contains(testkit.Looks(mark), "fg=ansi3") {
+	if mark := evidence.OracleMark(oracles); !strings.Contains(testkit.Looks(mark), "fg=ansi3") {
 		t.Errorf("some not green: %q", mark)
 	}
 	// A task's and a ticket's agent are told to record them, without a permission prompt.
-	task := core.TaskPrompt("task:app-1", "t", "do it", "/w", "b", true, "")
-	ticket := core.TicketPrompt(core.Dispatch{Issue: jira.Issue{Key: "FLD-1"}, Agent: core.AgentClaude}, "/w", "b", "the ticket", "")
+	task := dispatch.TaskPrompt("task:app-1", "t", "do it", "/w", "b", true, "")
+	ticket := dispatch.TicketPrompt(dispatch.Dispatch{Issue: jira.Issue{Key: "FLD-1"}, Agent: agents.Claude}, "/w", "b", "the ticket", "")
 	for _, p := range []string{task, ticket} {
 		if !strings.Contains(p, "## Oracles") || !strings.Contains(p, "`foreman oracle \"<name>\" red") || !strings.Contains(p, "--stays-green") {
 			t.Errorf("the prompt doesn't say how to record an oracle:\n%s", p)
@@ -143,7 +146,7 @@ func TestReviewInCodiff(t *testing.T) {
 	}
 
 	// What r doesn't take.
-	if cmd := q.openReview(core.QueueItem{Kind: core.AgentItem, Key: "app#3", Dir: dir}); cmd != nil {
+	if cmd := q.openReview(queue.Item{Kind: queue.AgentItem, Key: "app#3", Dir: dir}); cmd != nil {
 		t.Error("r reviewed a review agent's work")
 	}
 }

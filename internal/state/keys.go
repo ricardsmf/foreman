@@ -114,3 +114,6 @@ func SessionLabel(key, summary string) string {
 
 // EvidenceDir is where the agent on a ticket or PR writes its report and evidence, e.g. …/evidence/fld-1671.
 func EvidenceDir(key string) string { return filepath.Join(paths.EvidenceRoot, KeySlug(key)) }
+
+// IsReview is whether key is a review's: a PR's, which a fix's holds too.
+func IsReview(key string) bool { return strings.Contains(key, "#") && !IsFix(key) }

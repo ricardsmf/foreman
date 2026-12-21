@@ -10,7 +10,7 @@ import (
 	"os"
 	"strings"
 
-	"foreman/internal/core"
+	"foreman/internal/cleanup"
 	"foreman/internal/jira"
 	"foreman/internal/paths"
 	"foreman/internal/rex"
@@ -24,7 +24,7 @@ func RunCleanup(argv []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	keys, onlyHosts, err := core.CleanupOnHosts(keys, *dryRun, out)
+	keys, onlyHosts, err := cleanup.OnHosts(keys, *dryRun, out)
 	if err != nil || onlyHosts {
 		return err
 	}
@@ -36,7 +36,7 @@ func RunCleanup(argv []string, out io.Writer) error {
 	defer cancel()
 	jira := &jira.Jira{Log: func(l string) { fmt.Fprintln(os.Stderr, l) }}
 	defer jira.Close()
-	found := core.CleanupCandidates(ctx, jira, state.Load(), states)
+	found := cleanup.Candidates(ctx, jira, state.Load(), states)
 	if found.Err != nil {
 		return found.Err
 	}
@@ -60,7 +60,7 @@ func RunCleanup(argv []string, out io.Writer) error {
 	if *dryRun || len(picked) == 0 {
 		return nil
 	}
-	done := core.RemoveCandidates(picked)
+	done := cleanup.RemoveCandidates(picked)
 	fmt.Fprintf(out, "Removed %d worktrees, forgot %d dispatches without one\n", done.Removed, done.Forgotten)
 	if len(done.Errs) > 0 {
 		return errors.New(strings.Join(done.Errs, "; "))
@@ -69,18 +69,18 @@ func RunCleanup(argv []string, out io.Writer) error {
 }
 
 // pickCandidates is the candidates named by keys, or with none named, those ^x ticks unasked.
-func pickCandidates(all []core.CleanupCandidate, keys []string) ([]core.CleanupCandidate, error) {
-	var picked []core.CleanupCandidate
+func pickCandidates(all []cleanup.Candidate, keys []string) ([]cleanup.Candidate, error) {
+	var picked []cleanup.Candidate
 	if len(keys) == 0 {
 		for _, c := range all {
-			if core.DefaultPicked(c) {
+			if cleanup.DefaultPicked(c) {
 				picked = append(picked, c)
 			}
 		}
 		return picked, nil
 	}
 	for _, k := range keys {
-		n := core.IndexKey(all, k)
+		n := cleanup.IndexKey(all, k)
 		if n < 0 {
 			return nil, fmt.Errorf("%s isn't ready to clean up: its ticket is open, its PR open or its session running", k)
 		}
@@ -89,9 +89,9 @@ func pickCandidates(all []core.CleanupCandidate, keys []string) ([]core.CleanupC
 	return picked, nil
 }
 
-func containsKey(cs []core.CleanupCandidate, key string) bool { return core.IndexKey(cs, key) >= 0 }
+func containsKey(cs []cleanup.Candidate, key string) bool { return cleanup.IndexKey(cs, key) >= 0 }
 
-func candidateNotes(c core.CleanupCandidate) []string {
+func candidateNotes(c cleanup.Candidate) []string {
 	notes := []string{c.Reason}
 	if c.Main {
 		notes = append(notes, "checkout stays")

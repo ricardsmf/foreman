@@ -16,8 +16,9 @@ import (
 	"strconv"
 	"strings"
 
+	"foreman/internal/agents"
 	"foreman/internal/config"
-	"foreman/internal/core"
+	"foreman/internal/dispatch"
 	"foreman/internal/git"
 	"foreman/internal/github"
 	"foreman/internal/jira"
@@ -139,9 +140,9 @@ func resolveRepo(arg string, repos []string) (string, error) {
 func resolveAgent(name string) (string, error) {
 	switch strings.ToLower(name) {
 	case "claude":
-		return core.AgentClaude, nil
+		return agents.Claude, nil
 	case "auto", "claude (auto)":
-		return core.AgentAuto, nil
+		return agents.Auto, nil
 	case "yolo", "claude (yolo)":
 		return "Claude (yolo)", nil
 	}
@@ -239,7 +240,7 @@ func dispatchFrom(a dispatchArgs) (string, error) {
 		}
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), core.DispatchTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), dispatch.Timeout)
 	defer cancel()
 	jc := &jira.Jira{Log: func(l string) { fmt.Fprintln(os.Stderr, l) }}
 	defer jc.Close()
@@ -250,13 +251,13 @@ func dispatchFrom(a dispatchArgs) (string, error) {
 	reviewed := ""
 	switch {
 	case a.review != "":
-		if reviewed, err = core.ReviewedDispatch(st, a.review); err != nil {
+		if reviewed, err = dispatch.ReviewedDispatch(st, a.review); err != nil {
 			return "", err
 		}
 		if h := st.Dispatched[reviewed].Host; h != "" {
 			return "", fmt.Errorf("%s's worktree is on %s; a review reads it on this machine", reviewed, h)
 		}
-		repo = core.WorkRepo(st.Dispatched[reviewed].Dir)
+		repo = dispatch.WorkRepo(st.Dispatched[reviewed].Dir)
 	case a.pr != "":
 		if pr, err = findPr(a.pr); err != nil {
 			return "", err
@@ -283,7 +284,7 @@ func dispatchFrom(a dispatchArgs) (string, error) {
 		issue = list[0]
 	}
 
-	agent = cmp.Or(agent, core.DefaultAgent(st, repo))
+	agent = cmp.Or(agent, agents.Default(st, repo))
 	if session := st.Dispatched[key].Session; key != "" && session != "" && !a.again {
 		if states, err := rex.AgentStates(); err == nil && states[session] != "" {
 			return "", fmt.Errorf("%s's agent session is still open (%s); pass --again to start a second agent", key, states[session])
@@ -299,13 +300,13 @@ func dispatchFrom(a dispatchArgs) (string, error) {
 	var text string
 	switch {
 	case reviewed != "":
-		text, err = core.DispatchWorkReview(ctx, jc, core.WorkReview{Key: reviewed, Agent: agent, Context: a.text}, progress)
+		text, err = dispatch.Review(ctx, jc, dispatch.WorkReview{Key: reviewed, Agent: agent, Context: a.text}, progress)
 	case a.pr != "":
-		text, err = core.DispatchPr(ctx, jc, core.PrDispatch{Pr: pr, Agent: agent, Context: a.text, Fix: a.fix, Title: a.title}, progress)
+		text, err = dispatch.Pr(ctx, jc, dispatch.PrDispatch{Pr: pr, Agent: agent, Context: a.text, Fix: a.fix, Title: a.title}, progress)
 	case a.ticket != "":
-		text, err = core.DispatchTicket(ctx, jc, core.Dispatch{Issue: issue, Agent: agent, Worktree: !a.noWorktree, Poteto: a.poteto, Repo: repo, Context: a.text, Host: a.host}, progress)
+		text, err = dispatch.Ticket(ctx, jc, dispatch.Dispatch{Issue: issue, Agent: agent, Worktree: !a.noWorktree, Poteto: a.poteto, Repo: repo, Context: a.text, Host: a.host}, progress)
 	default:
-		text, err = core.DispatchTask(core.TaskDispatch{Repo: repo, Agent: agent, Worktree: !a.noWorktree, Poteto: a.poteto, Title: a.title, Task: a.text, Host: a.host, Base: a.base}, progress)
+		text, err = dispatch.Task(dispatch.TaskDispatch{Repo: repo, Agent: agent, Worktree: !a.noWorktree, Poteto: a.poteto, Title: a.title, Task: a.text, Host: a.host, Base: a.base}, progress)
 	}
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", cmp.Or(key, reviewed, "task"), err)

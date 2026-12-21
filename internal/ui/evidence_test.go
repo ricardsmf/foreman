@@ -11,7 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"foreman/internal/browser"
-	"foreman/internal/core"
+	"foreman/internal/evidence"
 	"foreman/internal/platform"
 	"foreman/internal/rex"
 	"foreman/internal/rex/rextest"
@@ -82,7 +82,7 @@ func TestQueueShowsEvidence(t *testing.T) {
 				t.Errorf("status %q; want %q", status, tc.status)
 			}
 
-			page := filepath.Join(dir, core.EvidencePageName)
+			page := filepath.Join(dir, evidence.PageName)
 			_, err := os.Stat(page)
 			if written := err == nil; written != (tc.want == "split" || tc.want == "new-tab") {
 				t.Errorf("the page written: %t", written)

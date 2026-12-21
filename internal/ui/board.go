@@ -14,7 +14,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"foreman/internal/core"
+	"foreman/internal/cleanup"
 	"foreman/internal/github"
 	"foreman/internal/jira"
 	"foreman/internal/rex"
@@ -146,7 +146,7 @@ type Board struct {
 	Agents       map[string]string // Rex session ID or label → reported agent state
 	Repos        []string
 	form         *form
-	cleanup      *core.CleanupView
+	cleanup      *cleanup.View
 	picker       *picker        // the selected ticket's status or assignee being changed
 	me           *jira.JiraUser // the signed-in user, once the assignee picker has asked Jira
 }
@@ -457,9 +457,9 @@ func (m *Board) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else if m.form != nil {
 			m.form.context = msg.text
 		}
-	case core.CleanupMsg:
+	case cleanup.Msg:
 		m.openCleanup(msg)
-	case core.CleanedMsg:
+	case cleanup.CleanedMsg:
 		m.State = state.Load()
 		m.cleanup = nil
 		done := fmt.Sprintf("Removed %d worktrees", msg.Removed)

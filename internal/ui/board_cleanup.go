@@ -1,7 +1,7 @@
 package ui
 
 // The board's cleanup list (^x): the dispatches whose work is over, picked and removed from the board.
-// core's cleanup.go finds and removes them.
+// Package cleanup finds and removes them.
 
 import (
 	"context"
@@ -10,14 +10,14 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"foreman/internal/core"
+	"foreman/internal/cleanup"
 	"foreman/internal/jira"
 	"foreman/internal/paths"
 	"foreman/internal/state"
 	"foreman/internal/tui"
 )
 
-// core.DropFinished runs after the tickets load, when Jira is known to answer.
+// cleanup.DropFinished runs after the tickets load, when Jira is known to answer.
 func (m *Board) dropFinished() tea.Cmd {
 	jc := m.Jira
 	listed := map[string]string{}
@@ -27,8 +27,8 @@ func (m *Board) dropFinished() tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), jira.Timeout)
 		defer cancel()
-		core.NoteTicketsDone(ctx, jc, listed)
-		keys := core.DropFinished(ctx, jc)
+		cleanup.NoteTicketsDone(ctx, jc, listed)
+		keys := cleanup.DropFinished(ctx, jc)
 		if len(keys) == 0 {
 			return nil
 		}
@@ -36,7 +36,7 @@ func (m *Board) dropFinished() tea.Cmd {
 	}
 }
 
-func (m *Board) openCleanup(msg core.CleanupMsg) {
+func (m *Board) openCleanup(msg cleanup.Msg) {
 	m.State = state.Load()
 	if msg.Err != nil {
 		m.say("Checking worktrees: "+msg.Err.Error(), tui.Red)
@@ -54,9 +54,9 @@ func (m *Board) openCleanup(msg core.CleanupMsg) {
 		}
 		return
 	}
-	v := &core.CleanupView{Items: msg.Candidates, Picked: map[int]bool{}}
+	v := &cleanup.View{Items: msg.Candidates, Picked: map[int]bool{}}
 	for n, c := range v.Items {
-		v.Picked[n] = core.DefaultPicked(c)
+		v.Picked[n] = cleanup.DefaultPicked(c)
 	}
 	m.cleanup = v
 	m.say(unchecked, tui.Red)
@@ -100,7 +100,7 @@ func (m *Board) findCleanup() tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), jira.Timeout)
 		defer cancel()
-		return core.CleanupCandidates(ctx, jc, state, agents)
+		return cleanup.Candidates(ctx, jc, state, agents)
 	}
 }
 
@@ -134,7 +134,7 @@ func (m *Board) renderCleanup(width, h int) []string {
 		}
 		if c.Agent != "" {
 			color := tui.Overlay
-			if core.AgentActive(c.Agent) {
+			if cleanup.AgentActive(c.Agent) {
 				color = tui.Yellow
 			}
 			notes = append(notes, tui.Fg(color, "agent "+c.Agent))
@@ -154,7 +154,7 @@ func (m *Board) renderCleanup(width, h int) []string {
 
 func (m *Board) removeWorktrees() tea.Cmd {
 	v := m.cleanup
-	var picked []core.CleanupCandidate
+	var picked []cleanup.Candidate
 	for n, c := range v.Items {
 		if v.Picked[n] {
 			picked = append(picked, c)
@@ -164,5 +164,5 @@ func (m *Board) removeWorktrees() tea.Cmd {
 		return nil
 	}
 	v.Busy = true
-	return func() tea.Msg { return core.RemoveCandidates(picked) }
+	return func() tea.Msg { return cleanup.RemoveCandidates(picked) }
 }

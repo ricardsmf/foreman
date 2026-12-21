@@ -8,7 +8,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"foreman/internal/core"
+	"foreman/internal/eventlog"
 	"foreman/internal/jira"
 	"foreman/internal/rex"
 	"foreman/internal/rex/rextest"
@@ -24,9 +24,9 @@ func TestQueueTabs(t *testing.T) {
 	testkit.TempHome(t)
 	testkit.MarkDispatched(t, "FLD-1", "/w/app-fld-1")
 	_, _ = state.Update(func(s *state.State) { s.Change("FLD-1", func(d *state.Dispatched) { d.Session, d.ID = "s1", "a" }) })
-	if err := core.WriteEvents(
-		core.LogEntry{Key: "FLD-1", Dispatch: "a", By: core.ByMe, Kind: core.KindDispatched, Title: "One"},
-		core.LogEntry{Key: "FLD-9", Dispatch: "a", By: core.ByForeman, Kind: "ticket-done"},
+	if err := eventlog.Write(
+		eventlog.Entry{Key: "FLD-1", Dispatch: "a", By: eventlog.ByMe, Kind: eventlog.KindDispatched, Title: "One"},
+		eventlog.Entry{Key: "FLD-9", Dispatch: "a", By: eventlog.ByForeman, Kind: "ticket-done"},
 	); err != nil {
 		t.Fatal(err)
 	}

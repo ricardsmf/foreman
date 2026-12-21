@@ -9,14 +9,15 @@ import (
 	"strings"
 	"time"
 
-	"foreman/internal/core"
+	"foreman/internal/eventlog"
 	"foreman/internal/state"
+	"foreman/internal/stats"
 )
 
 func RunStats(argv []string, out io.Writer) error {
 	fs := newFlags("stats")
 	days := fs.Int("days", 1, "")
-	by := fs.String("by", core.ByTicket, "")
+	by := fs.String("by", stats.ByTicket, "")
 	asJSON := fs.Bool("json", false, "")
 	if _, err := parseFlags(fs, argv, 0); err != nil {
 		return err
@@ -24,10 +25,10 @@ func RunStats(argv []string, out io.Writer) error {
 	if *days < 1 {
 		return usageError(fmt.Errorf("--days counts back from today, which is 1, so not %d", *days))
 	}
-	if *by != core.ByTicket && *by != core.ByRepo {
+	if *by != stats.ByTicket && *by != stats.ByRepo {
 		return usageError(fmt.Errorf("--by is ticket or repo, not %q", *by))
 	}
-	rep := core.StatsOf(state.Load(), core.ReadEvents(), *days, *by, time.Now())
+	rep := stats.Of(state.Load(), eventlog.Read(), *days, *by, time.Now())
 	if *asJSON {
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
@@ -37,8 +38,8 @@ func RunStats(argv []string, out io.Writer) error {
 }
 
 // writeStats prints the totals, then a row a line: name, cost, tokens, time worked, title.
-func writeStats(out io.Writer, rep core.StatsReport) error {
-	if _, err := fmt.Fprintln(out, strings.Join(core.StatsHead(rep), " · ")); err != nil {
+func writeStats(out io.Writer, rep stats.Report) error {
+	if _, err := fmt.Fprintln(out, strings.Join(stats.Head(rep), " · ")); err != nil {
 		return err
 	}
 	nameW := 4
@@ -46,12 +47,12 @@ func writeStats(out io.Writer, rep core.StatsReport) error {
 		nameW = max(nameW, len(r.Name))
 	}
 	for _, r := range rep.Rows {
-		if _, err := fmt.Fprintf(out, "%-*s  %8s  %7s  %7s  %s\n", nameW, r.Name, core.Money(r.Cost), core.TokenCount(r.Tokens()), core.WorkTime(r.Seconds), r.Title); err != nil {
+		if _, err := fmt.Fprintf(out, "%-*s  %8s  %7s  %7s  %s\n", nameW, r.Name, stats.Money(r.Cost), stats.TokenCount(r.Tokens()), stats.WorkTime(r.Seconds), r.Title); err != nil {
 			return err
 		}
 	}
 	if rep.Total.Unpriced > 0 {
-		_, err := fmt.Fprintf(out, "%s tokens are on models foreman has no price for; the cost leaves them out\n", core.TokenCount(rep.Total.Unpriced))
+		_, err := fmt.Fprintf(out, "%s tokens are on models foreman has no price for; the cost leaves them out\n", stats.TokenCount(rep.Total.Unpriced))
 		return err
 	}
 	return nil

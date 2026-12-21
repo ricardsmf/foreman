@@ -5,8 +5,8 @@ import (
 	"testing"
 
 	"foreman/internal/cli"
-	"foreman/internal/core"
 	"foreman/internal/github"
+	"foreman/internal/queue"
 	"foreman/internal/state"
 	"foreman/internal/testkit"
 )
@@ -35,7 +35,7 @@ func TestGlanceOfTheQueue(t *testing.T) {
 	if want := []string{"FLD-1", "FLD-2", "pr:app#9"}; !slices.Equal(slices.Sorted(slices.Values(g.Review)), want) {
 		t.Errorf("review %q, want %q", g.Review, want)
 	}
-	if want := (core.GlancePr{Key: "app#7", Number: 7, Says: "conflicts with develop", Group: core.NeedsYou}); len(g.Prs) != 1 || g.Prs["FLD-1"] != want {
+	if want := (queue.GlancePr{Key: "app#7", Number: 7, Says: "conflicts with develop", Group: queue.NeedsYou}); len(g.Prs) != 1 || g.Prs["FLD-1"] != want {
 		t.Errorf("prs %+v, want FLD-1 on %+v", g.Prs, want)
 	}
 	// Nothing changed: nothing is written.
@@ -44,9 +44,9 @@ func TestGlanceOfTheQueue(t *testing.T) {
 	}
 
 	// A glance whose foreman is gone is none.
-	old := core.PidRuns
-	core.PidRuns = func(int) bool { return false }
-	t.Cleanup(func() { core.PidRuns = old })
+	old := queue.PidRuns
+	queue.PidRuns = func(int) bool { return false }
+	t.Cleanup(func() { queue.PidRuns = old })
 	if cli.ReadGlance() != nil {
 		t.Error("read the glance of a foreman that no longer runs")
 	}
@@ -55,7 +55,7 @@ func TestGlanceOfTheQueue(t *testing.T) {
 // rebuildGlance rebuilds the queue and returns the glance's write alone.
 func (q *Queue) rebuildGlance(t *testing.T) func() {
 	t.Helper()
-	q.all = core.QueueItems(q.State, q.sessions, q.prs)
+	q.all = queue.Items(q.State, q.sessions, q.prs)
 	cmd := q.glance()
 	if cmd == nil {
 		return nil

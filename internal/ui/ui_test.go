@@ -13,12 +13,14 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"foreman/internal/agents"
+	"foreman/internal/cleanup"
 	"foreman/internal/cli"
-	"foreman/internal/core"
 	"foreman/internal/git"
 	"foreman/internal/github"
 	"foreman/internal/jira"
 	"foreman/internal/paths"
+	"foreman/internal/queue"
 	"foreman/internal/rex"
 	"foreman/internal/shell"
 	"foreman/internal/state"
@@ -41,13 +43,13 @@ func TestQueueListsMyPrsByStack(t *testing.T) {
 		pr(10, "fix: [FLD-1] The gate", "rf/fld-1", "develop"),
 		{Key: "app#14", Number: 14, Repo: "o/app", Summary: "Someone else's", Branch: "x", Base: "rf/fld-2-write"},
 	}
-	rows := func(items []core.QueueItem) []string {
+	rows := func(items []queue.Item) []string {
 		var out []string
 		for _, it := range items {
-			if it.Kind == core.PrItem {
+			if it.Kind == queue.PrItem {
 				text := it.Title
 				if it.Under != "" {
-					text = "↳ " + it.Title[core.SharedLead(it.Under, it.Title):]
+					text = "↳ " + it.Title[queue.SharedLead(it.Under, it.Title):]
 				}
 				out = append(out, fmt.Sprintf("%s %s %s | %s", cli.GroupNames[it.Group], it.Key, it.Wait, text))
 			}
@@ -62,14 +64,14 @@ func TestQueueListsMyPrsByStack(t *testing.T) {
 		"waiting app#12 needs 1 approval, has 0 | ↳ (2/3): read it",
 		"waiting app#13 needs 1 approval, has 0 | ↳ (3/3): drop the flags",
 	}
-	if got := rows(core.QueueItems(s, nil, prs)); !slices.Equal(got, want) {
+	if got := rows(queue.Items(s, nil, prs)); !slices.Equal(got, want) {
 		t.Errorf("rows:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 
 	// The middle of the stack fails: it needs me, and the one on top of it keeps its whole title,
 	// its row no longer under the one it is stacked on.
 	prs[1].CI, prs[1].Failing = "failed", []string{"Tests (2/4)"}
-	items := core.QueueItems(s, nil, prs)
+	items := queue.Items(s, nil, prs)
 	want = []string{
 		"needs you app#12 ✗ Tests (2/4) | feat: [FLD-2] Outbox as a state machine (2/3): read it",
 		"waiting app#10 needs 1 approval, has 0 | fix: [FLD-1] The gate",
@@ -80,7 +82,7 @@ func TestQueueListsMyPrsByStack(t *testing.T) {
 	if got := rows(items); !slices.Equal(got, want) {
 		t.Errorf("rows with a failure:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	top := items[slices.IndexFunc(items, func(it core.QueueItem) bool { return it.Key == "app#13" })]
+	top := items[slices.IndexFunc(items, func(it queue.Item) bool { return it.Key == "app#13" })]
 	if got := prWaitLines(top)[0]; got != "**Waits on:** needs 1 approval, has 0 · stacked on app#12" {
 		t.Errorf("detail: %s", got)
 	}
@@ -88,11 +90,11 @@ func TestQueueListsMyPrsByStack(t *testing.T) {
 	// Marked reviewed, the failing one waits with the rest until what it waits on changes.
 	failing := items[0]
 	s.Dismissed[failing.DismissKey()] = failing.Sig
-	if it := core.QueueItems(s, nil, prs)[0]; it.Group != core.Waiting {
+	if it := queue.Items(s, nil, prs)[0]; it.Group != queue.Waiting {
 		t.Errorf("reviewed: still %s first, under %s", it.Key, cli.GroupNames[it.Group])
 	}
 	prs[1].Failing = []string{"Lint and build"}
-	if it := core.QueueItems(s, nil, prs)[0]; it.Key != "app#12" || it.Group != core.NeedsYou {
+	if it := queue.Items(s, nil, prs)[0]; it.Key != "app#12" || it.Group != queue.NeedsYou {
 		t.Errorf("another check fails: %s first, under %s", it.Key, cli.GroupNames[it.Group])
 	}
 
@@ -100,19 +102,19 @@ func TestQueueListsMyPrsByStack(t *testing.T) {
 	// what they do next brings it back.
 	prs[1].CI, prs[1].Failing = "passed", nil
 	prs[4].News, prs[4].NewsAt = "ana commented", time.Date(2026, 11, 19, 10, 0, 0, 0, time.UTC)
-	news := core.QueueItems(s, nil, prs)[0]
-	if _, what := core.ItemLabel(news); news.Key != "app#10" || news.Group != core.ToReview || !strings.Contains(what, "new: ana commented") {
+	news := queue.Items(s, nil, prs)[0]
+	if _, what := queue.ItemLabel(news); news.Key != "app#10" || news.Group != queue.ToReview || !strings.Contains(what, "new: ana commented") {
 		t.Fatalf("news: %s under %s, %q", news.Key, cli.GroupNames[news.Group], what)
 	}
 	if got := prWaitLines(news)[0]; !strings.HasPrefix(got, "**Latest from others:** ana commented, ") {
 		t.Errorf("detail: %s", got)
 	}
 	s.Dismissed[news.DismissKey()] = news.Sig
-	if it := core.QueueItems(s, nil, prs)[0]; it.Group != core.Waiting {
+	if it := queue.Items(s, nil, prs)[0]; it.Group != queue.Waiting {
 		t.Errorf("read: %s still under %s", it.Key, cli.GroupNames[it.Group])
 	}
 	prs[4].News, prs[4].NewsAt = "ana approved", prs[4].NewsAt.Add(time.Hour)
-	if it := core.QueueItems(s, nil, prs)[0]; it.Key != "app#10" || it.Group != core.ToReview {
+	if it := queue.Items(s, nil, prs)[0]; it.Key != "app#10" || it.Group != queue.ToReview {
 		t.Errorf("more news: %s first, under %s", it.Key, cli.GroupNames[it.Group])
 	}
 }
@@ -197,19 +199,19 @@ func TestQueueKeepsItsPlaceAcrossRebuilds(t *testing.T) {
 		prs:      []github.Pr{{Key: "repo#9", Mine: true, Review: "changes"}},
 	}
 	q.rebuild()
-	at := func(key string, kind core.ItemKind) int {
-		return slices.IndexFunc(q.items, func(it core.QueueItem) bool { return it.Key == key && it.Kind == kind })
+	at := func(key string, kind queue.ItemKind) int {
+		return slices.IndexFunc(q.items, func(it queue.Item) bool { return it.Key == key && it.Kind == kind })
 	}
 
 	// A review agent shares its key with the PR it reviews, which sorts above it.
-	q.cursor = at("repo#9", core.AgentItem)
+	q.cursor = at("repo#9", queue.AgentItem)
 	q.rebuild()
-	if it, _ := q.current(); it.Kind != core.AgentItem || it.Key != "repo#9" {
+	if it, _ := q.current(); it.Kind != queue.AgentItem || it.Key != "repo#9" {
 		t.Errorf("the cursor moved from repo#9's agent to %+v", it)
 	}
 
 	// A reply started on FLD-1 goes to FLD-1, even if its row is gone by the time it is sent.
-	q.cursor = at("FLD-1", core.AgentItem)
+	q.cursor = at("FLD-1", queue.AgentItem)
 	q.input(tea.KeyPressMsg{Code: 'f', Text: "f"})
 	q.feedbackInput(tea.KeyPressMsg{Code: 'o', Text: "o"})
 	delete(q.State.Dispatched, "FLD-1")
@@ -258,15 +260,15 @@ func TestCleanupReportsWhatItCouldNotCheck(t *testing.T) {
 	failed := []string{"FLD-1: not signed in", "FLD-2: not signed in"}
 
 	m := &Board{}
-	m.openCleanup(core.CleanupMsg{Failed: failed})
+	m.openCleanup(cleanup.Msg{Failed: failed})
 	if m.cleanup != nil || m.StatusColor != tui.Red || !strings.Contains(m.status, "2 of the dispatched worktrees: FLD-1: not signed in") {
 		t.Errorf("nothing found, two unchecked: status %q, view %v", m.status, m.cleanup)
 	}
-	m.openCleanup(core.CleanupMsg{Candidates: []core.CleanupCandidate{{Key: "FLD-3", Dir: "/w/3"}}, Failed: failed})
+	m.openCleanup(cleanup.Msg{Candidates: []cleanup.Candidate{{Key: "FLD-3", Dir: "/w/3"}}, Failed: failed})
 	if m.cleanup == nil || !strings.Contains(m.status, "FLD-1: not signed in") {
 		t.Errorf("one found, two unchecked: status %q, view %v", m.status, m.cleanup)
 	}
-	m.openCleanup(core.CleanupMsg{})
+	m.openCleanup(cleanup.Msg{})
 	if m.StatusColor != tui.Green {
 		t.Errorf("all checked, nothing found: status %q", m.status)
 	}
@@ -296,15 +298,15 @@ func TestCleanupKeepsTheMainCheckout(t *testing.T) {
 	testkit.MarkDispatched(t, "FLD-1", worktree)
 	testkit.MarkDispatched(t, "FLD-2", repo)
 	testkit.MarkDispatched(t, "FLD-3", repo)
-	m := &Board{cleanup: &core.CleanupView{
-		Items: []core.CleanupCandidate{
+	m := &Board{cleanup: &cleanup.View{
+		Items: []cleanup.Candidate{
 			{Key: "FLD-1", Dir: worktree, Repo: repo},
 			{Key: "FLD-2", Dir: repo, Repo: repo, Main: true},
 			{Key: "FLD-3", Dir: repo, Repo: repo, Main: true},
 		},
 		Picked: map[int]bool{0: true, 1: true},
 	}}
-	msg := m.removeWorktrees()().(core.CleanedMsg)
+	msg := m.removeWorktrees()().(cleanup.CleanedMsg)
 	if msg.Removed != 1 || msg.Forgotten != 1 || len(msg.Errs) != 0 {
 		t.Fatalf("cleaned = %+v", msg)
 	}
@@ -327,7 +329,7 @@ func TestCleanupDiscardsGoneWorktrees(t *testing.T) {
 	testkit.TempState(t)
 	testkit.MarkDispatched(t, "FLD-1", filepath.Join(t.TempDir(), "gone"))
 	m := &Board{State: state.Load()}
-	if msg := m.findCleanup()().(core.CleanupMsg); len(msg.Candidates) != 0 || len(msg.Failed) != 0 || msg.Err != nil {
+	if msg := m.findCleanup()().(cleanup.Msg); len(msg.Candidates) != 0 || len(msg.Failed) != 0 || msg.Err != nil {
 		t.Fatalf("cleanup = %+v", msg)
 	}
 	if s := state.Load(); len(s.Dispatched) != 0 {
@@ -453,26 +455,26 @@ func TestFormTogglesFix(t *testing.T) {
 // The form's agent follows the repo I move to, until I pick one myself.
 func TestFormAgentFollowsTheRepo(t *testing.T) {
 	skilled, plain := testkit.SkillRepo(t, "fld-tdd"), testkit.SkillRepo(t)
-	m := &Board{State: state.State{RepoByProject: map[string]string{}, AgentByRepo: map[string]string{plain: core.AgentAuto}}, Repos: []string{plain, skilled}}
+	m := &Board{State: state.State{RepoByProject: map[string]string{}, AgentByRepo: map[string]string{plain: agents.Auto}}, Repos: []string{plain, skilled}}
 	tab, right, left := tea.KeyPressMsg{Code: tea.KeyTab}, tea.KeyPressMsg{Code: tea.KeyRight}, tea.KeyPressMsg{Code: tea.KeyLeft}
-	agent := func() string { return core.Agents[m.form.agent].Label }
+	agent := func() string { return agents.All[m.form.agent].Label }
 
 	m.openForm(issueRow(jira.Issue{Key: "FLD-1"}))
-	if agent() != core.AgentAuto {
+	if agent() != agents.Auto {
 		t.Fatalf("the form opens on %s for a repo last dispatched in with auto", agent())
 	}
 	for range fieldRepo {
 		m.formInput(tab)
 	}
 	m.formInput(right)
-	if agent() != core.AgentClaude {
+	if agent() != agents.Claude {
 		t.Fatalf("on a repo never dispatched in the agent is %s", agent())
 	}
 	if form := strings.Join(m.renderForm(100, 40), "\n"); !strings.Contains(form, "ships Claude Code skills") {
 		t.Errorf("the form doesn't name the repo's skills:\n%s", form)
 	}
 	m.formInput(left)
-	if agent() != core.AgentAuto {
+	if agent() != agents.Auto {
 		t.Fatalf("back on the first repo the agent is %s", agent())
 	}
 
@@ -490,7 +492,7 @@ func TestFormAgentFollowsTheRepo(t *testing.T) {
 
 	// A review takes its agent from the PR's checkout.
 	m.openForm(prRow(github.Pr{Key: "o/r#1", Checkout: skilled}))
-	if agent() != core.AgentClaude {
+	if agent() != agents.Claude {
 		t.Errorf("a review in a repo with skills opens on %s", agent())
 	}
 }
@@ -501,7 +503,7 @@ func TestPrAgent(t *testing.T) {
 		State: state.State{
 			Dispatched: map[string]state.Dispatched{"FLD-1": {Dir: "/w/1", Session: "s1"}, "FLD-2": {Dir: "/w/2", Session: "s2", Title: "Two"}},
 		},
-		all: []core.QueueItem{{Kind: core.AgentItem, Key: "FLD-1", Agent: "idle", Session: "s1"}},
+		all: []queue.Item{{Kind: queue.AgentItem, Key: "FLD-1", Agent: "idle", Session: "s1"}},
 	}
 	if it, ok := q.prAgent(github.Pr{Summary: "Fix it", Branch: "rf/fld-1-fix-it"}); !ok || it.Agent != "idle" {
 		t.Errorf("by branch: got %+v, %t", it, ok)
@@ -573,10 +575,10 @@ func TestFixKey(t *testing.T) {
 	if state.EvidenceDir("fix:reports-app#1260") == state.EvidenceDir("reports-app#1260") {
 		t.Error("a fix and a review share an evidence directory")
 	}
-	if got := cli.KindName(core.QueueItem{Kind: core.AgentItem, Key: "fix:reports-app#1260"}); got != "fix" {
+	if got := cli.KindName(queue.Item{Kind: queue.AgentItem, Key: "fix:reports-app#1260"}); got != "fix" {
 		t.Errorf("kind = %q", got)
 	}
-	if got := cli.KindName(core.QueueItem{Kind: core.AgentItem, Key: "reports-app#1260"}); got != "review" {
+	if got := cli.KindName(queue.Item{Kind: queue.AgentItem, Key: "reports-app#1260"}); got != "review" {
 		t.Errorf("a review's kind = %q", got)
 	}
 	q := &Queue{State: state.State{
@@ -613,10 +615,10 @@ func TestRexStatus(t *testing.T) {
 
 // The closed agents fold into one row that counts them.
 func TestFoldClosed(t *testing.T) {
-	items := []core.QueueItem{
-		{Key: "FLD-1", Group: core.Idle},
-		{Key: "FLD-2", Group: core.Closed},
-		{Key: "FLD-3", Group: core.Closed},
+	items := []queue.Item{
+		{Key: "FLD-1", Group: queue.Idle},
+		{Key: "FLD-2", Group: queue.Closed},
+		{Key: "FLD-3", Group: queue.Closed},
 	}
 	got := foldClosed(items, false)
 	if len(got) != 2 || got[0].Key != "FLD-1" || got[1].Fold != 2 {
@@ -641,7 +643,7 @@ func TestQueueFoldKeys(t *testing.T) {
 	t.Setenv("REX_BLOCK", "")
 	q := &Queue{Details: map[string][]string{}, State: state.State{Dispatched: map[string]state.Dispatched{"FLD-1": {Dir: "/w/1"}, "FLD-2": {Dir: "/w/2"}}}}
 	q.rebuild()
-	if len(q.items) != 1 || q.items[0].Fold != 2 || q.count(core.Closed) != 2 {
+	if len(q.items) != 1 || q.items[0].Fold != 2 || q.count(queue.Closed) != 2 {
 		t.Fatalf("rows: %+v", q.items)
 	}
 	q.input(tea.KeyPressMsg{Code: tea.KeyEnter})
@@ -656,11 +658,11 @@ func TestQueueFoldKeys(t *testing.T) {
 
 // Each item that waits on me is a record of its own, with what it waits for; the rest have none.
 func TestItemRecords(t *testing.T) {
-	got := itemRecords([]core.QueueItem{
-		{Key: "FLD-1", Title: "One", Group: core.NeedsYou, Agent: "blocked"},
-		{Key: "repo#9", Group: core.ToReview, Kind: core.PrItem, Pr: &github.Pr{Status: "approved", Category: "Done"}},
-		{Key: "FLD-4", Group: core.ToReview, Agent: "idle"},
-		{Key: "FLD-5", Group: core.Working, Agent: "working"},
+	got := itemRecords([]queue.Item{
+		{Key: "FLD-1", Title: "One", Group: queue.NeedsYou, Agent: "blocked"},
+		{Key: "repo#9", Group: queue.ToReview, Kind: queue.PrItem, Pr: &github.Pr{Status: "approved", Category: "Done"}},
+		{Key: "FLD-4", Group: queue.ToReview, Agent: "idle"},
+		{Key: "FLD-5", Group: queue.Working, Agent: "working"},
 	})
 	b64 := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
 	want := map[string]string{
@@ -676,7 +678,7 @@ func TestItemRecords(t *testing.T) {
 // An item that stops waiting on me has its record cleared, and nothing is sent when nothing changed.
 func TestReportClearsRecords(t *testing.T) {
 	t.Setenv("REX_BLOCK", "block:x")
-	q := &Queue{all: []core.QueueItem{{Key: "FLD-1", Group: core.ToReview, Agent: "idle"}}}
+	q := &Queue{all: []queue.Item{{Key: "FLD-1", Group: queue.ToReview, Agent: "idle"}}}
 	if q.report() == nil || q.records["FLD-1"] == "" {
 		t.Fatalf("first report: records %q", q.records)
 	}
@@ -693,15 +695,15 @@ func TestReportClearsRecords(t *testing.T) {
 // What a blocked pane asks heads its detail, with the token y and n check before pressing a key.
 func TestPromptDetail(t *testing.T) {
 	screen := "old output\n────────────\n Bash command\n   rm -rf build\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n"
-	it := core.QueueItem{Key: "FLD-1", Agent: "blocked"}
-	lines, seen := promptDetail(it, func(core.QueueItem) (string, error) { return screen, nil })
+	it := queue.Item{Key: "FLD-1", Agent: "blocked"}
+	lines, seen := promptDetail(it, func(queue.Item) (string, error) { return screen, nil })
 	if text := strings.Join(lines, "\n"); !strings.Contains(text, "rm -rf build") || !strings.Contains(text, "1. Yes") {
 		t.Errorf("prompt:\n%s", text)
 	}
-	if seen != core.SeenToken("blocked", screen) {
+	if seen != queue.SeenToken("blocked", screen) {
 		t.Errorf("seen %q", seen)
 	}
-	if lines, seen := promptDetail(it, func(core.QueueItem) (string, error) { return "", errors.New("no pane") }); lines != nil || seen != "" {
+	if lines, seen := promptDetail(it, func(queue.Item) (string, error) { return "", errors.New("no pane") }); lines != nil || seen != "" {
 		t.Errorf("an unreadable pane: %q, %q", lines, seen)
 	}
 }
@@ -709,7 +711,7 @@ func TestPromptDetail(t *testing.T) {
 // y on a row whose prompt isn't shown presses nothing.
 func TestPromptKeysNeedTheShownPrompt(t *testing.T) {
 	q := &Queue{Details: map[string][]string{}, seen: map[string]string{}}
-	q.all = []core.QueueItem{{Key: "FLD-1", Group: core.NeedsYou, Agent: "blocked", Sig: "s"}}
+	q.all = []queue.Item{{Key: "FLD-1", Group: queue.NeedsYou, Agent: "blocked", Sig: "s"}}
 	q.items = q.all
 	if cmd := q.input(tea.KeyPressMsg{Code: 'y', Text: "y"}); cmd != nil || !strings.Contains(q.status, "no prompt") {
 		t.Errorf("y without a shown prompt: cmd %v, status %q", cmd != nil, q.status)

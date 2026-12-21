@@ -7,13 +7,15 @@ import (
 	"time"
 
 	"foreman/internal/config"
-	"foreman/internal/core"
+	"foreman/internal/eventlog"
 	"foreman/internal/github"
 	"foreman/internal/jira"
+	"foreman/internal/queue"
 	"foreman/internal/state"
+	"foreman/internal/today"
 )
 
-func rowKeys(rows []core.TodayRow) string {
+func rowKeys(rows []today.Row) string {
 	var keys []string
 	for _, r := range rows {
 		keys = append(keys, r.Key)
@@ -30,13 +32,13 @@ func TestTodayLists(t *testing.T) {
 		"FLD-1": {Title: "Working", ID: "a"}, "FLD-2": {Title: "Closed"}, "FLD-3": {Title: "Done", Ended: "done"},
 		"FLD-4": {Title: "Merged", PrEnded: "merged"}, "task:app-1": {Title: "Reported"},
 	}}
-	items := []core.QueueItem{
-		{Kind: core.AgentItem, Key: "FLD-1", Title: "Working", Group: core.Working, Agent: "working", Repo: "app"},
-		{Kind: core.AgentItem, Key: "FLD-2", Title: "Closed", Group: core.Closed},
-		{Kind: core.AgentItem, Key: "FLD-3", Title: "Done", Group: core.Idle, Agent: "idle"},
-		{Kind: core.AgentItem, Key: "FLD-4", Title: "Merged", Group: core.Idle, Agent: "idle"},
-		{Kind: core.AgentItem, Key: "task:app-1", Title: "Reported", Group: core.ToReview, Report: "/r/report.md"},
-		{Kind: core.PrItem, Key: "app#3", Group: core.Waiting, Pr: &github.Pr{Key: "app#3"}},
+	items := []queue.Item{
+		{Kind: queue.AgentItem, Key: "FLD-1", Title: "Working", Group: queue.Working, Agent: "working", Repo: "app"},
+		{Kind: queue.AgentItem, Key: "FLD-2", Title: "Closed", Group: queue.Closed},
+		{Kind: queue.AgentItem, Key: "FLD-3", Title: "Done", Group: queue.Idle, Agent: "idle"},
+		{Kind: queue.AgentItem, Key: "FLD-4", Title: "Merged", Group: queue.Idle, Agent: "idle"},
+		{Kind: queue.AgentItem, Key: "task:app-1", Title: "Reported", Group: queue.ToReview, Report: "/r/report.md"},
+		{Kind: queue.PrItem, Key: "app#3", Group: queue.Waiting, Pr: &github.Pr{Key: "app#3"}},
 	}
 	issues := []jira.Issue{
 		{Key: "FLD-10", Summary: "Ten", Status: "In Progress", Category: "In Progress", Mine: true},
@@ -48,19 +50,19 @@ func TestTodayLists(t *testing.T) {
 		{Key: "FLD-15", Summary: "Blocked", Status: "BLOCKED", Mine: true},
 		{Key: "FLD-16", Summary: "Done", Status: "Closed", Category: "Done", Mine: true},
 	}
-	events := []core.LogEntry{
-		{At: before, Key: "FLD-9", Dispatch: "a", Kind: core.KindDispatched, Title: "Nine", Dir: "/w/app-fld-9", Repo: "/w/app"},
-		{At: before, Key: "FLD-9", Dispatch: "a", Kind: core.KindPrOpened, Text: "app#5 https://github.com/o/app/pull/5"},
+	events := []eventlog.Entry{
+		{At: before, Key: "FLD-9", Dispatch: "a", Kind: eventlog.KindDispatched, Title: "Nine", Dir: "/w/app-fld-9", Repo: "/w/app"},
+		{At: before, Key: "FLD-9", Dispatch: "a", Kind: eventlog.KindPrOpened, Text: "app#5 https://github.com/o/app/pull/5"},
 		{At: yesterday, Key: "FLD-9", Dispatch: "a", Kind: "pr-merged", Text: "app#5"},
 		{At: now.Add(-time.Hour), Key: "FLD-9", Dispatch: "a", Kind: "ticket-done"},
 		{At: before, Key: "FLD-8", Dispatch: "a", Kind: "ticket-done"},
-		{At: before, Key: "task:app-7", Dispatch: "a", Kind: core.KindPrOpened, Text: "app#6 https://github.com/o/app/pull/6"},
+		{At: before, Key: "task:app-7", Dispatch: "a", Kind: eventlog.KindPrOpened, Text: "app#6 https://github.com/o/app/pull/6"},
 		{At: now.Add(-2 * time.Hour), Key: "task:app-7", Dispatch: "a", Kind: "pr-merged", Text: "app#6"},
 		{At: now.Add(-3 * time.Hour), Key: "fix:app#7", Dispatch: "a", Kind: "pr-merged"},
 		{At: now.Add(-3 * time.Hour), Key: "app#8", Dispatch: "a", Kind: "pr-merged"},
 		{At: now.Add(-3 * time.Hour), Key: "FLD-7", Dispatch: "a", Kind: "pr-closed", Text: "app#9"},
 	}
-	got := core.TodayOf(s, items, issues, events, now)
+	got := today.Of(s, items, issues, events, now)
 	if !got.Since.Equal(time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC)) {
 		t.Errorf("since %s; want the start of yesterday", got.Since)
 	}

@@ -16,7 +16,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"foreman/internal/core"
+	"foreman/internal/evidence"
+	"foreman/internal/queue"
 	"foreman/internal/rex"
 	"foreman/internal/state"
 	"foreman/internal/tui"
@@ -75,7 +76,7 @@ func (q *Queue) Reader(width, h int) []string {
 
 // detailLines are the item's whole text: its report, evidence and screen, or a PR's
 // description, with what its session listens on.
-func (q *Queue) detailLines(it core.QueueItem) []string {
+func (q *Queue) detailLines(it queue.Item) []string {
 	lines := q.Details[detailKey(it)]
 	if lines == nil {
 		lines = []string{"# " + it.Key + ": " + it.Title, "", tui.Fg(tui.Overlay, "Loading…")}
@@ -135,11 +136,11 @@ func portsLine(ports []rex.Port) string {
 }
 
 // shortKey is the item's key as a row has room for it: #1434, task 18, fix #12.
-func shortKey(it core.QueueItem) string {
+func shortKey(it queue.Item) string {
 	key := it.Key
 	n := strings.Index(key, "#")
 	switch {
-	case it.Kind == core.PrItem && n >= 0:
+	case it.Kind == queue.PrItem && n >= 0:
 		return key[n:]
 	case state.IsTask(key):
 		return "task " + key[strings.LastIndexAny(key, ":-")+1:]
@@ -153,10 +154,10 @@ func shortKey(it core.QueueItem) string {
 
 // itemTitle is the title a row shows: without its tags, or for a PR under the one it is stacked
 // on, what its title adds to that one's.
-func itemTitle(it core.QueueItem) string {
+func itemTitle(it queue.Item) string {
 	if it.Under != "" {
 		// What it adds keeps its kind, docs: or fix:, and drops its tags.
-		rest := it.Title[core.SharedLead(it.Under, it.Title):]
+		rest := it.Title[queue.SharedLead(it.Under, it.Title):]
 		kind := tui.ConventionalRe.FindString(rest)
 		return "↳ " + kind + strings.TrimLeft(tui.TagRe.ReplaceAllString(strings.TrimSpace(rest[len(kind):]), ""), " ")
 	}
@@ -164,8 +165,8 @@ func itemTitle(it core.QueueItem) string {
 }
 
 // doc is the item's report read for a glance, once for what the item shows.
-func (q *Queue) doc(it core.QueueItem) doc {
-	if it.Kind != core.AgentItem || it.Report == "" {
+func (q *Queue) doc(it queue.Item) doc {
+	if it.Kind != queue.AgentItem || it.Report == "" {
 		return doc{}
 	}
 	key := detailKey(it)
@@ -227,18 +228,18 @@ func (q *Queue) listLines(width int) (lines []string, from, to int) {
 	// What each row at rest says lines up in a column.
 	whatW := 0
 	for _, it := range q.items {
-		if _, what := core.ItemLabel(it); !it.Pending() && it.Group != core.Working {
+		if _, what := queue.ItemLabel(it); !it.Pending() && it.Group != queue.Working {
 			whatW = max(whatW, tui.TextWidth(what))
 		}
 	}
 	whatW = min(whatW, max(12, width*2/5))
 	extraW := 0
 	for _, it := range q.items {
-		if !it.Pending() && it.Group != core.Working {
+		if !it.Pending() && it.Group != queue.Working {
 			extraW = max(extraW, tui.TextWidth(portsMark(it.Ports)))
 		}
 	}
-	prev := core.Group(-1)
+	prev := queue.Group(-1)
 	for n, it := range q.items {
 		sel := n == q.cursor && !q.unfocused
 		start := len(lines)
@@ -246,17 +247,17 @@ func (q *Queue) listLines(width int) (lines []string, from, to int) {
 		case it.Pending():
 			lines = append(lines, "")
 			lines = append(lines, q.card(it, sel, width)...)
-		case it.Group == core.Working:
-			if prev != core.Working {
+		case it.Group == queue.Working:
+			if prev != queue.Working {
 				heading("Agents at work", tui.Subtext)
 			}
 			lines = append(lines, q.workingRow(it, sel, width)...)
 		default:
-			rest := it.Group == core.Idle || it.Group == core.Closed
+			rest := it.Group == queue.Idle || it.Group == queue.Closed
 			switch {
-			case it.Group == core.Waiting && prev != core.Waiting:
+			case it.Group == queue.Waiting && prev != queue.Waiting:
 				heading("Waiting on others", tui.Subtext)
-			case rest && prev != core.Idle && prev != core.Closed:
+			case rest && prev != queue.Idle && prev != queue.Closed:
 				heading("At rest", tui.Overlay)
 			}
 			lines = append(lines, q.restRow(it, sel, width, whatW, extraW)...)
@@ -270,9 +271,9 @@ func (q *Queue) listLines(width int) (lines []string, from, to int) {
 }
 
 // card is an item that waits on me, with what it asks or what it found.
-func (q *Queue) card(it core.QueueItem, sel bool, width int) []string {
+func (q *Queue) card(it queue.Item, sel bool, width int) []string {
 	cw := tui.PaneText(width)
-	mark, what := core.ItemLabel(it)
+	mark, what := queue.ItemLabel(it)
 	body := []string{tui.Lr(mark+" "+tui.Bold(shortKey(it))+" "+what, tui.Fg(tui.Overlay, age(it.When)), cw)}
 	for _, l := range tui.WrapN(itemTitle(it), cw, 2) {
 		body = append(body, tui.Fg(tui.Subtext, l))
@@ -293,8 +294,8 @@ func (q *Queue) card(it core.QueueItem, sel bool, width int) []string {
 
 // cardBody is what a card says under its title: what the pane asks, or the report's headline and a
 // line of its facts.
-func (q *Queue) cardBody(it core.QueueItem, width int) []string {
-	if it.Kind == core.PrItem {
+func (q *Queue) cardBody(it queue.Item, width int) []string {
+	if it.Kind == queue.PrItem {
 		return factsLine(prFacts(it), width)
 	}
 	var out []string
@@ -330,13 +331,13 @@ func (q *Queue) cardBody(it core.QueueItem, width int) []string {
 }
 
 // workingRow is an agent at work: its title, and under it what it says it is doing.
-func (q *Queue) workingRow(it core.QueueItem, sel bool, width int) []string {
-	mark, what := core.ItemLabel(it)
+func (q *Queue) workingRow(it queue.Item, sel bool, width int) []string {
+	mark, what := queue.ItemLabel(it)
 	if it.Doing != "" {
 		what = tui.Fg(tui.Yellow, it.Doing)
 	}
 	second := tui.Fg(tui.Overlay, shortKey(it)+" · ") + what
-	if o := core.OracleMark(it.Oracles); o != "" {
+	if o := evidence.OracleMark(it.Oracles); o != "" {
 		second += tui.Fg(tui.Overlay, " · ") + o
 	}
 	if p := portsMark(it.Ports); p != "" {
@@ -355,7 +356,7 @@ func (q *Queue) workingRow(it core.QueueItem, sel bool, width int) []string {
 }
 
 // restRow is an item that waits on others or rests: one line, quieter for what rests.
-func (q *Queue) restRow(it core.QueueItem, sel bool, width, whatW, portsW int) []string {
+func (q *Queue) restRow(it queue.Item, sel bool, width, whatW, portsW int) []string {
 	if it.Fold > 0 {
 		text := tui.Fg(tui.Overlay, fmt.Sprintf("%d closed", it.Fold))
 		if sel {
@@ -363,9 +364,9 @@ func (q *Queue) restRow(it core.QueueItem, sel bool, width, whatW, portsW int) [
 		}
 		return []string{tui.Row(sel, tui.Fg(tui.Overlay, "▸"), text, tui.Fg(tui.Overlay, "c lists them"), width)}
 	}
-	mark, what := core.ItemLabel(it)
+	mark, what := queue.ItemLabel(it)
 	tone := tui.Subtext
-	if it.Group != core.Waiting {
+	if it.Group != queue.Waiting {
 		tone = tui.Overlay
 	}
 	keyColor, title := tui.Overlay, tui.Fg(tone, itemTitle(it))
@@ -394,18 +395,18 @@ func barLine(sel bool, text string, width int) string {
 
 // rowPeek is what the row under the cursor shows under itself while no reading pane does: the
 // end of a working agent's screen, a PR's first sentence and facts, a report's headline.
-func (q *Queue) rowPeek(it core.QueueItem, width int) []string {
+func (q *Queue) rowPeek(it queue.Item, width int) []string {
 	detail := q.Details[detailKey(it)]
 	switch {
 	case it.Fold > 0 || q.reading > 0:
 		return nil
-	case it.Group == core.Working:
+	case it.Group == queue.Working:
 		var out []string
 		for _, l := range screenOf(detail, 3) {
 			out = append(out, tui.Cut(l, width))
 		}
 		return out
-	case it.Kind == core.PrItem:
+	case it.Kind == queue.PrItem:
 		var out []string
 		if detail != nil {
 			if d := parseDoc(descriptionOf(detail)); d.head != "" {
@@ -455,14 +456,14 @@ func (q *Queue) Keys() string {
 }
 
 // rowKeys are the keys of the row under the cursor, the likeliest first.
-func (q *Queue) rowKeys(it core.QueueItem) []string {
+func (q *Queue) rowKeys(it queue.Item) []string {
 	var keys []string
 	switch {
 	case it.Fold > 0:
 		return []string{"enter list them", "space read", "^l board"}
 	case pressable(it) && q.seen[detailKey(it)] != "":
 		keys = []string{"y press enter", "n press esc", "space read", "enter go to it", "f reply"}
-	case it.Kind == core.PrItem:
+	case it.Kind == queue.PrItem:
 		keys = []string{"enter go to its agent", "o open the PR", "space read"}
 		if it.Pr.Threads > 0 {
 			keys = slices.Insert(keys, 0, "t fix the threads")
@@ -473,14 +474,14 @@ func (q *Queue) rowKeys(it core.QueueItem) []string {
 		if it.Pending() {
 			keys = append(keys, "x seen")
 		}
-	case it.Group == core.ToReview:
+	case it.Group == queue.ToReview:
 		keys = []string{"space read", "x reviewed", "d diff", "r review it", "enter go to it"}
 		if it.Shots+it.Videos > 0 {
 			keys[3] = "v evidence"
 		}
 	case it.Agent == "":
 		keys = []string{"enter resume", "space read", "K K drop", "c fold"}
-	case it.Group == core.Working:
+	case it.Group == queue.Working:
 		keys = []string{"enter go to it", "f reply", "space read", "^l board"}
 	default:
 		keys = []string{"enter go to it", "f reply", "space read", "d diff", "K K close"}
