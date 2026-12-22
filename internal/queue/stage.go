@@ -5,6 +5,8 @@ package queue
 
 import (
 	"fmt"
+	"slices"
+	"strings"
 
 	"foreman/internal/config"
 	"foreman/internal/eventlog"
@@ -42,15 +44,15 @@ func (s Stage) Over() bool { return s >= Merged }
 func (s Stage) inPr() bool { return s == PrDraft || s == InReview }
 
 // StageOf is how far the change of key's dispatch has come, and the open PR of mine on its branch,
-// nil without one. A PR holds the change only while its head is the commit the agent has reached:
+// nil without one, as when it has just ended. A PR holds the change only while its head is the commit the agent has reached:
 // with something still to push, the stage is that of the work here.
 func StageOf(key string, d state.Dispatched, oracles []evidence.Oracle, prs []github.Pr) (Stage, *github.Pr) {
 	switch {
 	case d.OnMain:
 		return OnMain, nil
-	case d.PrEnded == "merged" || d.Ended == "merged" || d.Ended == "done":
+	case d.PrEnded == "merged" || d.Ended == "merged":
 		return Merged, nil
-	case d.PrEnded != "" || d.Ended != "":
+	case d.Ended == "closed" || d.PrEnded != "" && d.Ended != "done":
 		return Dropped, nil
 	case state.IsReview(key) || state.NoRepoTask(key):
 		return NoStage, nil
@@ -60,18 +62,23 @@ func StageOf(key string, d state.Dispatched, oracles []evidence.Oracle, prs []gi
 	if p, ok := eventlog.PrOnBranch(prs, repo, branch); ok {
 		pr = &p
 	}
+	holds := pr != nil && head != "" && pr.Head == head
+	built := head != "" && d.StartedFrom != "" && head != d.StartedFrom
 	switch {
-	case pr != nil && head != "" && pr.Head == head && pr.Draft:
-		return PrDraft, pr
-	case pr != nil && head != "" && pr.Head == head:
-		return InReview, pr
-	case head != "" && d.StartedFrom != "" && head != d.StartedFrom:
-	case d.Scoping:
+	case d.Ended == "done" && !holds:
+		return Merged, nil
+	// On a branch that has a PR already, what the PR holds is from before this scope.
+	case d.Scoping && !built:
 		return ToScope, pr
-	default:
+	case holds && pr.Draft:
+		return PrDraft, pr
+	case holds:
+		return InReview, pr
+	// Its PR has left the open ones, and the next load says how: until then nobody opens another.
+	case d.Pr != "" && pr == nil && !slices.ContainsFunc(prs, func(p github.Pr) bool { return p.Key == d.Pr }):
+		return InReview, nil
+	case !built:
 		return Scoped, pr
-	}
-	switch {
 	case passed(oracles):
 		return Checked, pr
 	}
@@ -107,8 +114,19 @@ const (
 type Step struct {
 	Do   string `json:"do"`
 	Says string `json:"says"` // as the block's foot has it
+	// ID is Do and what it is done to, the PR or the scope as it reads, so that one shown a while ago
+	// isn't done to another.
+	ID string `json:"id"`
 	// Twice is whether > is asked for again first: others see what it does, or it removes something.
 	Twice bool `json:"twice,omitempty"`
+}
+
+// of is the step with what it is done to in its ID.
+func (s Step) of(what string) Step {
+	if s.Do != "" {
+		s.ID = strings.TrimSpace(s.Do + " " + what)
+	}
+	return s
 }
 
 // nextOf is the agent's next step, none while it works, waits on me or has nothing committed.
@@ -118,14 +136,17 @@ func nextOf(it Item, on *github.Pr) Step {
 		return Step{}
 	// Its scope says what it would answer to each question it asks.
 	case it.Stage == ToScope && it.Asks != "":
-		return Step{StepBuild, "approve its scope, with the answers it would take", true}
+		return Step{Do: StepBuild, Says: "approve its scope, with the answers it would take", Twice: true}
 	case it.Stage == ToScope && it.Report != "":
 		return Step{Do: StepBuild, Says: "approve its scope, and have it built"}
 	case it.Asks != "":
 		return Step{}
+	// What its worktree was kept for, commits origin lacks say, is for me to deal with first.
+	case it.Stage.Over() && it.Kept != "":
+		return Step{}
 	case it.Stage.Over():
-		return Step{StepClean, "remove its worktree", true}
-	case it.Stage.inPr():
+		return Step{Do: StepClean, Says: "remove its worktree", Twice: true}
+	case it.Stage.inPr() && it.OnPr != nil:
 		return prNext(*it.OnPr, on)
 	case it.Stage == Built:
 		return Step{Do: StepCheck, Says: "have it run its oracles"}
@@ -146,7 +167,7 @@ func prNext(p github.Pr, on *github.Pr) Step {
 	case p.Conflict:
 		return Step{Do: StepMergeBase, Says: "have " + p.Base + " merged in"}
 	case p.Draft:
-		return Step{StepReady, fmt.Sprintf("mark #%d ready for review", p.Number), true}
+		return Step{Do: StepReady, Says: fmt.Sprintf("mark #%d ready for review", p.Number), Twice: true}
 	case p.Review == "changes" || p.Threads > 0:
 		return Step{Do: StepThreads, Says: "have its review answered"}
 	case p.Review == "approved" && p.CI != "running" && on == nil:

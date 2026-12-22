@@ -9,10 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"foreman/internal/agents"
+	"foreman/internal/config"
 	"foreman/internal/eventlog"
 	"foreman/internal/evidence"
 	"foreman/internal/git"
@@ -75,18 +77,22 @@ func Ticket(ctx context.Context, jira *jira.Jira, d Dispatch, progress func(stri
 	return startLaunch(place.Launch{
 		Agent: d.Agent, Effort: d.Effort, Key: issue.Key, Title: issue.Summary, Label: state.SessionLabel(issue.Key, issue.Summary), Repo: d.Repo, At: w,
 		Prompt: ticketPromptIn(w.Skills, d, w.Dir, w.Branch, ticket, skill), Images: images,
-	}, at, d.Scope, note, progress)
+	}, at, func(on *state.Dispatched) {
+		on.Scoping, on.OpensPr = d.Scope, config.OpensDraftPrs(filepath.Base(d.Repo))
+	}, note, progress)
 }
 
 // startLaunch runs l's agent in the place that prepared its work, records the dispatch and returns
-// the result line. scoping is whether the agent stops on its scope first, and note what there is to add
+// the result line. told adds what the prompt has it do to the record, and note is what there is to add
 // about where it runs.
-func startLaunch(l place.Launch, at place.Place, scoping bool, note string, progress func(string)) (string, error) {
+func startLaunch(l place.Launch, at place.Place, told func(*state.Dispatched), note string, progress func(string)) (string, error) {
 	d, session, err := at.Start(l, progress)
 	if err != nil {
 		return "", err
 	}
-	d.Scoping = scoping
+	if told != nil {
+		told(&d)
+	}
 	recordDispatch(l.Key, d)
 	on := ""
 	if host := at.Label(); host != "" {
@@ -147,7 +153,7 @@ func Task(d TaskDispatch, progress func(string)) (string, error) {
 	return startLaunch(place.Launch{
 		Agent: d.Agent, Effort: d.Effort, Key: key, Title: title, Label: state.SessionLabel(key, title), Repo: d.Repo, At: w,
 		Prompt: taskPromptIn(w.Skills, key, title, task, w.Dir, w.Branch, d.Worktree, skill),
-	}, at, false, note, progress)
+	}, at, nil, note, progress)
 }
 
 func dispatchNoRepoTask(d TaskDispatch, task, title, skill string, progress func(string)) (string, error) {

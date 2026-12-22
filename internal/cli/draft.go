@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"foreman/internal/dispatch"
 	"foreman/internal/eventlog"
@@ -66,7 +67,7 @@ func RunDraftReview(argv []string, out io.Writer) error {
 		return err
 	}
 	if _, err := state.Update(func(s *state.State) {
-		s.Change(*key, func(d *state.Dispatched) { d.Drafted = url })
+		s.Change(*key, func(d *state.Dispatched) { d.Drafted, d.DraftedAt = url, time.Now() })
 	}); err != nil {
 		return err
 	}

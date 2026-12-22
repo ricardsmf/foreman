@@ -538,7 +538,7 @@ end)
 
 -- Has foreman tell the agent on a PR's branch what the PR needs, or with none there opens the form on
 -- a fix.
-local function on_branch(self, it, command, env, prs)
+local function on_branch(self, it, command, env, after)
   env.KEY = it.key
   load(self, "tell", '"$FOREMAN_BIN" ' .. command .. ' "$KEY"', env, function(out, err, more)
     if more.code == 3 and not self.cache.form and not self.cache.menu then
@@ -546,7 +546,7 @@ local function on_branch(self, it, command, env, prs)
     end
     say(self, first_line(out or err))
     list_agents(self)
-    if prs then list_prs(self) end
+    if after then after(out ~= nil) end
   end)
 end
 local function tell(what, doing)
@@ -572,7 +572,12 @@ keys["ctrl+x"] = function(self) menu.cleanup(self) end
 local function mine(it) return it.group == "needs you" or it.group == "review" end
 
 on_row(">", function(self, it)
-  local confirm = it.next and it.key .. " " .. it.next["do"]
+  local step = it.next and (it.next.id or it.next["do"])
+  local confirm = step and it.key .. " " .. step
+  self.cache.stepped = self.cache.stepped or {}
+  local last, now = self.cache.stepped[it.key], rex.time.monotonic()
+  -- The row says the same until the agent reports that it works.
+  if step and last and last.step == step and now < last.til then say(self, it.key .. " was just told: give it a moment") return end
   if it.next and it.next.twice and self.cache.confirm ~= confirm then
     say(self, "> again: " .. it.next.says)
     self.cache.confirm = confirm
@@ -582,7 +587,11 @@ on_row(">", function(self, it)
   if it.next then
     say(self, it.key .. ": " .. it.next.says .. "…")
     -- What the row said when > was pressed, or nothing: the change may have moved on since.
-    on_branch(self, it, 'next --step "$STEP"', { STEP = it.next["do"] }, true)
+    self.cache.stepped[it.key] = { step = step, til = now + 60 }
+    on_branch(self, it, 'next --step "$STEP"', { STEP = step }, function(done)
+      self.cache.stepped[it.key] = done and { step = step, til = rex.time.monotonic() + 10 } or nil
+      list_prs(self)
+    end)
     return
   end
   if it.group ~= "owed" then say(self, agents.on_prompt(it) and it.key .. " waits on you first" or it.key .. " has no next step now") return end

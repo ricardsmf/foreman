@@ -39,6 +39,7 @@ func TestStageAndNext(t *testing.T) {
 	}{
 		{"nothing committed", "FLD-1", at(head), green, nil, Scoped, ""},
 		{"its scope to approve", "FLD-1", state.Dispatched{Dir: dir, StartedFrom: head, Scoping: true}, nil, nil, ToScope, StepBuild},
+		{"a scope on a branch with a PR", "FLD-1", state.Dispatched{Dir: dir, StartedFrom: head, Scoping: true}, nil, pr(draft), ToScope, StepBuild},
 		{"built without my approving its scope here", "FLD-1", state.Dispatched{Dir: dir, StartedFrom: start, Scoping: true}, nil, nil, Built, StepCheck},
 		{"committed", "FLD-1", at(start), nil, nil, Built, StepCheck},
 		{"an oracle red", "FLD-1", at(start), append(green, evidence.Oracle{Name: "b", Result: evidence.Red}), nil, Built, StepCheck},
@@ -57,6 +58,9 @@ func TestStageAndNext(t *testing.T) {
 		{"approved, CI running", "FLD-1", at(start), nil, pr(func(p *github.Pr) { p.Review, p.CI = "approved", "running" }), InReview, ""},
 		{"merged", "FLD-1", state.Dispatched{Dir: dir, PrEnded: "merged"}, nil, nil, Merged, StepClean},
 		{"its ticket done", "FLD-1", state.Dispatched{Dir: dir, Ended: "done"}, nil, nil, Merged, StepClean},
+		{"its ticket done, its PR open", "FLD-1", state.Dispatched{Dir: dir, StartedFrom: start, Ended: "done"}, nil, pr(nil), InReview, ""},
+		{"its ticket done, its PR closed", "FLD-1", state.Dispatched{Dir: dir, PrEnded: "closed", Ended: "done"}, nil, nil, Merged, StepClean},
+		{"its PR no longer open, how not known yet", "FLD-1", state.Dispatched{Dir: dir, StartedFrom: start, Pr: "reports-app#7"}, green, nil, InReview, ""},
 		{"on main", "FLD-1", state.Dispatched{Dir: dir, PrEnded: "merged", OnMain: true}, nil, nil, OnMain, StepClean},
 		{"closed", "FLD-1", state.Dispatched{Dir: dir, PrEnded: "closed"}, nil, nil, Dropped, StepClean},
 		{"a review", "reports-app#7", at(start), nil, nil, NoStage, ""},
@@ -83,6 +87,9 @@ func TestStageAndNext(t *testing.T) {
 	}
 	if next := nextOf(Item{Stage: ToScope}, nil); next.Do != "" {
 		t.Errorf("no scope written: next %q", next.Do)
+	}
+	if next := nextOf(Item{Stage: Merged, Kept: "commits origin doesn't have"}, nil); next.Do != "" {
+		t.Errorf("a worktree kept for what is in it: next %q", next.Do)
 	}
 	// One stacked on a PR of mine merges after it.
 	if next := prNext(github.Pr{Review: "approved", CI: "passed"}, &github.Pr{}); next.Do != "" {

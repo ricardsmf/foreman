@@ -80,7 +80,8 @@ const CommandsUsage = `usage: foreman agents [--json] [--prs | --last-prs] [--up
                                           e-mail or an account id)
        foreman next [--step STEP] KEY     bring the change of KEY, a dispatch or a PR of mine, to its next stage,
                                           as > in the queue: agents --json has the step as next. --step:
-                                          only when that is still the step. Exit 3 as tell's
+                                          only when that, its id or its do, is still the step. Exit 3 as
+                                          tell's
        foreman tell merge-base|threads|ci PR
                                           have the agent on my PR's branch merge its base in, address its
                                           review threads or fix its CI. Exit 3 when no agent is on the

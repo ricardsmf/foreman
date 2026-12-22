@@ -78,7 +78,7 @@ func inProgress(s state.State, items []queue.Item) []Row {
 	rows := []Row{}
 	for _, it := range items {
 		d, ok := s.Dispatched[it.Key]
-		if it.Kind != queue.AgentItem || !ok || it.Group == queue.Closed || it.Stage.Over() && d.PrEnded != "closed" {
+		if it.Kind != queue.AgentItem || !ok || it.Group == queue.Closed || it.Stage.Over() && (d.PrEnded != "closed" || d.Ended != "") {
 			continue
 		}
 		_, what := queue.ItemLabel(it)

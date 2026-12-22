@@ -128,6 +128,11 @@ func TestQueueBlockNext(t *testing.T) {
 		t.Errorf("ran %q:\n%s", h.ran, got)
 	}
 
+	// Its row says the same until its agent reports that it works: a second press isn't a second message.
+	if got := h.press(">"); len(h.ran) != 1 || !strings.Contains(got, "was just told") {
+		t.Errorf("> again ran %q:\n%s", h.ran, got)
+	}
+
 	draft := map[string]any{"key": "app#7", "kind": "pr", "group": "waiting", "title": "A PR", "waitsFor": "draft", "url": "https://x/7", "stage": "PR",
 		"next": step("ready", "mark #7 ready for review", true)}
 	h = queueBlock(t, []map[string]any{draft})

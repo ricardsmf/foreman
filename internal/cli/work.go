@@ -279,6 +279,12 @@ func RunNext(argv []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	// Another run at once would do the step again: resume a closed agent twice in one worktree, say.
+	unlock, err := state.LockFile(paths.StateFile + ".next.lock")
+	defer unlock()
+	if err != nil {
+		return err
+	}
 	prs, err := myPrs()
 	if err != nil {
 		return fmt.Errorf("PRs: %w", err)
@@ -297,7 +303,7 @@ func RunNext(argv []string, out io.Writer) error {
 	}
 	it := items[n]
 	// The list > was pressed on may be minutes older than what GitHub says now.
-	if *step != "" && *step != it.Next.Do {
+	if *step != "" && *step != it.Next.Do && *step != it.Next.ID {
 		return fmt.Errorf("%s has moved on: its next step is now to %s", it.Key, it.Next.Says)
 	}
 	p := cmp.Or(it.Pr, it.OnPr)

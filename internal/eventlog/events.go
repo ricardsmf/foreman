@@ -213,14 +213,18 @@ func NoteReports(s state.State) state.State {
 }
 
 // NotePrs logs, once each, the PR of mine that a ticket's or task's dispatch opened: the one on the
-// branch its worktree has checked out, in its repo. A review's or a fix's PR was there before it.
-func NotePrs(s state.State, prs []github.Pr) state.State {
+// branch its worktree has checked out, in its repo. A review's or a fix's PR was there before it. work
+// is where a dispatch's work is: the repo's checkout here, and the branch.
+func NotePrs(s state.State, prs []github.Pr, work func(key string, d state.Dispatched) (repo, branch string)) state.State {
+	// One closed and opened again is followed again.
+	isNew := func(d state.Dispatched, p github.Pr) bool { return p.Key != d.Pr || d.PrEnded == "closed" }
 	seen := map[string]github.Pr{}
 	for key, d := range s.Dispatched {
 		if strings.Contains(key, "#") {
 			continue
 		}
-		if p, ok := PrOn(prs, d.Dir); ok && p.Key != d.Pr {
+		repo, branch := work(key, d)
+		if p, ok := PrOnBranch(prs, repo, branch); ok && isNew(d, p) {
 			seen[key] = p
 		}
 	}
@@ -230,9 +234,9 @@ func NotePrs(s state.State, prs []github.Pr) state.State {
 	var events []Entry
 	updated, err := state.Update(func(s *state.State) {
 		for key, p := range seen {
-			if d, ok := s.Dispatched[key]; ok && d.Pr != p.Key {
+			if d, ok := s.Dispatched[key]; ok && isNew(d, p) {
 				events = append(events, Entry{Key: key, Dispatch: d.ID, By: ByForeman, Kind: KindPrOpened, Text: p.Key + " " + p.URL})
-				s.Change(key, func(d *state.Dispatched) { d.Pr, d.PrEnded, d.OnMain = p.Key, "", false })
+				s.Change(key, func(d *state.Dispatched) { d.Pr, d.PrEnded, d.OnMain, d.Kept = p.Key, "", false, "" })
 			}
 		}
 	})
@@ -306,7 +310,7 @@ func NoteOwnPrsEnded(gone map[string]state.Dispatched) {
 	for _, key := range slices.Sorted(maps.Keys(gone)) {
 		d := gone[key]
 		_, num, _ := strings.Cut(d.Pr, "#")
-		st, at, err := prEnd(d.Dir, num)
+		st, at, err := prEnd(cmp.Or(d.Repo, d.Dir), num)
 		if err != nil || (st != "MERGED" && st != "CLOSED") {
 			continue
 		}
@@ -346,23 +350,35 @@ func AwaitingMain(events []Entry, since time.Time) []Entry {
 	return out
 }
 
-// NoteOnMain logs that those merges have reached main, and marks the dispatches still here.
+// NoteOnMain logs, once each, that those merges have reached main, and marks the dispatches still here
+// that they are the last PR of. With none logged before, they are from before foreman looked, so each
+// has the time of its merge rather than now, which would have them all done today.
 func NoteOnMain(merges []Entry) {
 	if len(merges) == 0 {
 		return
 	}
-	var events []Entry
-	_, err := state.Update(func(s *state.State) {
+	_, _ = state.Update(func(s *state.State) {
+		// Read and written under the state's lock: two blocks may load the PRs at once.
+		log := Read()
+		first := !slices.ContainsFunc(log, func(e Entry) bool { return e.Kind == KindOnMain })
+		waiting := AwaitingMain(log, time.Time{})
+		var events []Entry
 		for _, m := range merges {
-			events = append(events, Entry{Key: m.Key, Dispatch: m.Dispatch, By: ByForeman, Kind: KindOnMain, Text: PrMerged(m)})
-			if d, ok := s.Dispatched[m.Key]; ok && d.ID == m.Dispatch && (d.PrEnded == "merged" || d.Ended == "merged") {
+			if !slices.ContainsFunc(waiting, func(w Entry) bool { return w.Key == m.Key && w.Dispatch == m.Dispatch && PrMerged(w) == PrMerged(m) }) {
+				continue
+			}
+			e := Entry{Key: m.Key, Dispatch: m.Dispatch, By: ByForeman, Kind: KindOnMain, Text: PrMerged(m)}
+			if first {
+				e.At = m.At
+			}
+			events = append(events, e)
+			d, ok := s.Dispatched[m.Key]
+			if ok && d.ID == m.Dispatch && (d.PrEnded == "merged" && d.Pr == PrMerged(m) || d.Ended == "merged") {
 				s.Change(m.Key, func(d *state.Dispatched) { d.OnMain = true })
 			}
 		}
-	})
-	if err == nil {
 		_ = Write(events...)
-	}
+	})
 }
 
 // MessageLines lists the messages, as foreman report does.

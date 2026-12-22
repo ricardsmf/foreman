@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -168,6 +169,10 @@ func TestHostWorkComesBack(t *testing.T) {
 	pr := github.Pr{Key: "tool#3", Mine: true, Branch: d.Branch, Checkout: repo, Head: head}
 	if stage, on := queue.StageOf("task:tool-1", d, nil, []github.Pr{pr}); stage != queue.InReview || on.Key != "tool#3" {
 		t.Errorf("%s, in %v", stage, on)
+	}
+	keepPrs([]github.Pr{pr}, io.Discard)
+	if got := state.Load().Dispatched["task:tool-1"].Pr; got != pr.Key {
+		t.Errorf("its PR is recorded as %q", got)
 	}
 	it, err := findItem(queue.Items(state.Load(), nil, []github.Pr{pr}), "task:tool-1")
 	if err != nil {

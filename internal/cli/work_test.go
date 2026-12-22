@@ -166,11 +166,13 @@ func TestKeepOnMain(t *testing.T) {
 	testkit.TempState(t)
 	now := time.Now()
 	_, _ = state.Update(func(s *state.State) {
-		s.Dispatched["FLD-1"] = state.Dispatched{ID: "a", PrEnded: "merged"}
+		s.Dispatched["FLD-1"] = state.Dispatched{ID: "a", Pr: "app#1", PrEnded: "merged"}
+		s.Dispatched["FLD-6"] = state.Dispatched{ID: "a", Pr: "app#7", PrEnded: "merged"}
 		s.Dispatched["FLD-2"] = state.Dispatched{ID: "new"}
 	})
 	if err := eventlog.Write(
-		eventlog.Entry{At: now, Key: "FLD-1", Dispatch: "a", Kind: "pr-merged", Text: "app#1"},
+		eventlog.Entry{At: now.Add(-5 * 24 * time.Hour), Key: "FLD-1", Dispatch: "a", Kind: "pr-merged", Text: "app#1"},
+		eventlog.Entry{At: now, Key: "FLD-6", Dispatch: "a", Kind: "pr-merged", Text: "app#6"},
 		eventlog.Entry{At: now, Key: "FLD-2", Dispatch: "old", Kind: "pr-merged", Text: "app#2"},
 		eventlog.Entry{At: now, Key: "fix:app#3", Dispatch: "a", Kind: "pr-merged"},
 		eventlog.Entry{At: now, Key: "app#4", Dispatch: "a", Kind: "pr-merged"},
@@ -182,19 +184,27 @@ func TestKeepOnMain(t *testing.T) {
 	old := onMain
 	onMain = func(keys []string) (map[string]bool, error) {
 		asked = append(asked, strings.Join(keys, " "))
-		return map[string]bool{"app#1": true, "app#2": true}, nil
+		return map[string]bool{"app#1": true, "app#2": true, "app#6": true}, nil
 	}
 	t.Cleanup(func() { onMain = old })
 	keepOnMain(now)
 	keepOnMain(now)
-	if !slices.Equal(asked, []string{"app#1 app#2 app#3", "app#3"}) {
+	if !slices.Equal(asked, []string{"app#1 app#6 app#2 app#3", "app#3"}) {
 		t.Errorf("asked of %q", asked)
 	}
-	if evs := testkit.EventsOf(testkit.LoggedEvents(t), eventlog.KindOnMain); len(evs) != 2 {
-		t.Errorf("logged %v", evs)
+	if evs := testkit.EventsOf(testkit.LoggedEvents(t), eventlog.KindOnMain); len(evs) != 3 || !strings.HasPrefix(evs[0]["at"].(string), now.Add(-5*24*time.Hour).Format("2006-01-02")) {
+		t.Errorf("logged %v; want each once, and the first ever at their merge", evs)
 	}
-	if s := state.Load(); !s.Dispatched["FLD-1"].OnMain || s.Dispatched["FLD-2"].OnMain {
+	// FLD-2 was dispatched again since, and FLD-6's last PR isn't the one that got there.
+	if s := state.Load(); !s.Dispatched["FLD-1"].OnMain || s.Dispatched["FLD-2"].OnMain || s.Dispatched["FLD-6"].OnMain {
 		t.Errorf("marked %+v; want the dispatch that merged alone", s.Dispatched)
+	}
+	// Two blocks may find it at once.
+	late := []eventlog.Entry{{At: now, Key: "fix:app#3", Dispatch: "a", Kind: "pr-merged"}}
+	eventlog.NoteOnMain(late)
+	eventlog.NoteOnMain(late)
+	if evs := testkit.EventsOf(testkit.LoggedEvents(t), eventlog.KindOnMain); len(evs) != 4 {
+		t.Errorf("logged %d; want one more", len(evs))
 	}
 }
 
@@ -234,6 +244,9 @@ func TestNext(t *testing.T) {
 	_, _ = state.Update(func(s *state.State) {
 		s.Change("task:reports-app-1", func(d *state.Dispatched) { d.StartedFrom, d.Scoping = testkit.Git(t, dir, "rev-parse", "HEAD"), true })
 	})
+	if _, err := run(t, next, "--step", "build says something else", "task:reports-app-1"); err == nil || len(fake.Calls) != 0 {
+		t.Errorf("another scope than the one shown: %v, rex %q", err, fake.Calls)
+	}
 	if out, err := run(t, next, "--step", "build", "task:reports-app-1"); err != nil || !strings.Contains(out, "to build its scope") || state.Load().Dispatched["task:reports-app-1"].Scoping {
 		t.Errorf("a scope: %q, %v; still to approve %t", out, err, state.Load().Dispatched["task:reports-app-1"].Scoping)
 	}
@@ -263,8 +276,11 @@ func TestNext(t *testing.T) {
 	p := github.Pr{Key: "reports-app#7", Repo: "o/reports-app", Number: 7, Summary: "x", Mine: true, Draft: true, Branch: "rf/x", Base: "develop", Checkout: dir, Head: testkit.Git(t, dir, "rev-parse", "HEAD")}
 	_, _ = state.Update(func(s *state.State) { s.Change("task:reports-app-1", func(d *state.Dispatched) { d.Pr = p.Key }) })
 	prs = []github.Pr{p}
+	if _, err := run(t, next, "--step", "ready reports-app#6", "task:reports-app-1"); err == nil || !strings.Contains(err.Error(), "moved on") {
+		t.Errorf("shown with another PR: %v", err)
+	}
 	for _, key := range []string{"reports-app#7", "task:reports-app-1"} {
-		if out, err := run(t, next, "--step", "ready", key); err != nil || !strings.Contains(out, "reports-app#7 is ready for review") {
+		if out, err := run(t, next, "--step", map[string]string{"reports-app#7": "ready", "task:reports-app-1": "ready reports-app#7"}[key], key); err != nil || !strings.Contains(out, "reports-app#7 is ready for review") {
 			t.Errorf("ready, from %s: %q, %v", key, out, err)
 		}
 	}
@@ -292,6 +308,14 @@ func TestNext(t *testing.T) {
 	}
 }
 
+// failingSubmit types what it is given, then says that it didn't.
+type failingSubmit struct{ *rextest.Fake }
+
+func (f failingSubmit) Submit(session, block, text string) error {
+	_ = f.Fake.Submit(session, block, text)
+	return errors.New("timed out")
+}
+
 // Failed CI goes back to the ticket's agent that opened the PR, once a commit and twice before it
 // waits on me, and to nobody else.
 func TestKeepCI(t *testing.T) {
@@ -310,7 +334,7 @@ func TestKeepCI(t *testing.T) {
 	dispatched := func(key, dir, start string) {
 		testkit.MarkDispatched(t, key, dir)
 		_, _ = state.Update(func(s *state.State) {
-			s.Change(key, func(d *state.Dispatched) { d.Session, d.StartedFrom, d.Pr = "s1", start, failed.Key })
+			s.Change(key, func(d *state.Dispatched) { d.Session, d.StartedFrom, d.Pr, d.OpensPr = "s1", start, failed.Key, true })
 		})
 	}
 	keep := func(p github.Pr) int {
@@ -336,6 +360,14 @@ func TestKeepCI(t *testing.T) {
 	_, _ = state.Update(func(s *state.State) { delete(s.Dispatched, "task:reports-app-1") })
 
 	dispatched("FLD-1", dir, start)
+	opens := func(is bool) {
+		_, _ = state.Update(func(s *state.State) { s.Change("FLD-1", func(d *state.Dispatched) { d.OpensPr = is }) })
+	}
+	opens(false)
+	if n := keep(failed); n != 0 {
+		t.Errorf("a PR its agent wasn't told to open: sent %d", n)
+	}
+	opens(true)
 	if n := keep(failed); n != 1 {
 		t.Errorf("a ticket's PR: sent %d", n)
 	}
@@ -369,7 +401,41 @@ func TestKeepCI(t *testing.T) {
 	if n := keep(next()); n != 0 {
 		t.Errorf("a working agent: sent %d", n)
 	}
+	fake.Open[0].Panes = []rex.Pane{rextest.Pane("block:9", true)}
+	if n := keep(next()); n != 0 {
+		t.Errorf("a shell left in its session: sent %d", n)
+	}
 	fake.Open[0].Panes = []rex.Pane{rextest.Pane("block:1", true, rex.Record{State: "idle"})}
+	_, _ = state.Update(func(s *state.State) {
+		s.Change("FLD-1", func(d *state.Dispatched) {
+			d.StartedFrom, d.Scoping, d.CIAsks = testkit.Git(t, dir, "rev-parse", "HEAD"), true, 0
+		})
+	})
+	unscoped := failed
+	unscoped.Head = testkit.Git(t, dir, "rev-parse", "HEAD")
+	if n := keep(unscoped); n != 0 {
+		t.Errorf("a scope I haven't approved: sent %d", n)
+	}
+	_, _ = state.Update(func(s *state.State) {
+		s.Change("FLD-1", func(d *state.Dispatched) { d.StartedFrom, d.Scoping = start, false })
+	})
+	// One that arrived though Rex said it failed doesn't go out without end.
+	fake.Calls = nil
+	rex.Client = failingSubmit{fake}
+	for range 5 {
+		keepCI([]github.Pr{unscoped})
+	}
+	rex.Client = fake
+	sent := 0
+	for _, c := range fake.Calls {
+		if strings.HasPrefix(c, "submit ") {
+			sent++
+		}
+	}
+	if sent != ciTries {
+		t.Errorf("a send that fails: sent %d, want %d", sent, ciTries)
+	}
+	_, _ = state.Update(func(s *state.State) { s.Change("FLD-1", func(d *state.Dispatched) { d.CIAsks = 0 }) })
 	shared := next()
 	shared.Branch = "develop"
 	if n := keep(shared); n != 0 {

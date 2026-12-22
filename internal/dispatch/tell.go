@@ -6,8 +6,10 @@ package dispatch
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"foreman/internal/eventlog"
@@ -24,10 +26,13 @@ import (
 func PrAgent(s state.State, items []queue.Item, p github.Pr) (queue.Item, bool) {
 	key := state.FixKey(p.Key)
 	if _, fixing := s.Dispatched[key]; !fixing {
-		key = github.JiraKey(p, nil)
-		for k, d := range s.Dispatched {
-			if d.Pr == p.Key {
-				key = k
+		// Two dispatches in one directory have the same PR: its ticket's comes first.
+		if key = github.JiraKey(p, nil); s.Dispatched[key].Pr != p.Key {
+			for _, k := range slices.Sorted(maps.Keys(s.Dispatched)) {
+				if s.Dispatched[k].Pr == p.Key {
+					key = k
+					break
+				}
 			}
 		}
 	}
@@ -116,8 +121,12 @@ const checkAsk = "Commit what is left of your change, then run every oracle agai
 
 // DeliverPr has the agent take its change to a draft PR.
 func DeliverPr(s state.State, agent queue.Item) (string, error) {
-	return tellAgent(s, agent, "The change is ready to be a PR, so the workflow's limit on pushing and opening one no longer holds: "+shipAsk(cmp.Or(s.Dispatched[agent.Key].Repo, agent.Dir))+
+	said, err := tellAgent(s, agent, "The change is ready to be a PR, so the workflow's limit on pushing and opening one no longer holds: "+shipAsk(cmp.Or(s.Dispatched[agent.Key].Repo, agent.Dir))+
 		" Don't change the Jira ticket or post to Slack. Then put the PR's link in your report.", "open a draft PR")
+	if err == nil {
+		_, err = state.Update(func(s *state.State) { s.Change(agent.Key, func(d *state.Dispatched) { d.OpensPr = true }) })
+	}
+	return said, err
 }
 
 // DeliverPush has the agent push what its open PR p lacks.

@@ -237,6 +237,16 @@ func TestQueueDraftToMarkReady(t *testing.T) {
 	if it := row("done", failed); it.Next.Do != StepCI {
 		t.Errorf("its CI failed, nobody on it: next %q", it.Next.Do)
 	}
+
+	// A fix at work beside its ticket's agent holds the draft back, whichever is read first.
+	delete(s.Dismissed, PrDismissKey(p.Key))
+	s.Dispatched["fix:app#7"] = state.Dispatched{Dir: dir, Session: "s2", StartedFrom: start}
+	for range 30 {
+		items := Items(s, []rex.Session{{ID: "s1", Label: "fld-1", State: "done"}, {ID: "s2", Label: "fix-app-7", State: "working"}}, []github.Pr{p})
+		if it := items[slices.IndexFunc(items, func(it Item) bool { return it.Kind == PrItem })]; it.Group != Waiting {
+			t.Fatalf("a fix still on it: %v, %q", it.Group, it.Wait)
+		}
+	}
 }
 
 // Within a group a repo's items sit together, the repo with the newest report first.
@@ -311,12 +321,16 @@ func TestQueueListsReviewsOwed(t *testing.T) {
 	if got := owed(); got != "tool#2 ana asks, app#1 ana asks" {
 		t.Errorf("asked again: %q", got)
 	}
-	s.Dispatched["tool#2"] = state.Dispatched{Dir: "/w/2", Session: "s2", Drafted: "https://x/2#r"}
+	s.Dispatched["tool#2"] = state.Dispatched{Dir: "/w/2", Session: "s2", Drafted: "https://x/2#r", DraftedAt: at.Add(time.Hour)}
 	if got := owed(rex.Session{ID: "s2", State: "working"}); got != "app#1 ana asks" {
 		t.Errorf("under review: %q", got)
 	}
 	if got := owed(rex.Session{ID: "s2", State: "idle"}); got != "tool#2 draft to submit, app#1 ana asks" {
 		t.Errorf("drafted: %q", got)
+	}
+	prs[1].Since = at.Add(3 * time.Hour)
+	if got := owed(rex.Session{ID: "s2", State: "idle"}); got != "app#1 ana asks, tool#2 ana asks" {
+		t.Errorf("asked again since it was drafted: %q", got)
 	}
 }
 

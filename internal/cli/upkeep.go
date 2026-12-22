@@ -24,6 +24,7 @@ import (
 	"foreman/internal/github"
 	"foreman/internal/jira"
 	"foreman/internal/paths"
+	"foreman/internal/place"
 	"foreman/internal/queue"
 	"foreman/internal/rex"
 	"foreman/internal/state"
@@ -53,7 +54,10 @@ func keepPrs(prs []github.Pr, says io.Writer) {
 	if b, err := json.Marshal(prs); err == nil {
 		_ = state.ReplaceFile(prsFile(), b)
 	}
-	s := eventlog.NotePrs(state.Load(), prs)
+	s := eventlog.NotePrs(state.Load(), prs, func(key string, d state.Dispatched) (string, string) {
+		repo, branch, _ := place.Of(d).Work(key, d)
+		return repo, branch
+	})
 	if stale := queue.StaleDismissals(s, prs); len(stale) > 0 {
 		s, _ = state.Update(func(s *state.State) {
 			for _, k := range stale {
@@ -75,15 +79,16 @@ func keepPrs(prs []github.Pr, says io.Writer) {
 // ciTries is how often foreman sends a PR's failed CI back to its agent by itself before it waits on me.
 const ciTries = 2
 
-// keepCI sends the failed CI of a PR back to the ticket's agent that opened it, once a commit, and
-// returns what it told whom. Only in a repo whose agents may open PRs, and only to one whose session is
-// open and at rest: a closed one I put away, and what it asks comes first.
+// keepCI sends the failed CI of a PR back to the ticket's agent that was told to open it, once a commit,
+// and returns what it told whom. Only in a repo whose agents may open PRs, and only to one whose pane
+// says it is at rest: a closed one I put away, what it asks comes first, and a pane that says nothing
+// may be a shell.
 func keepCI(prs []github.Pr) []string {
 	s := state.Load()
 	failed := map[string]github.Pr{} // by dispatch
 	for key, d := range s.Dispatched {
 		n := slices.IndexFunc(prs, func(p github.Pr) bool { return p.Mine && p.Key == d.Pr })
-		if n < 0 || !state.IsTicket(key) || !config.OpensDraftPrs(git.RepoOf(key, d.Dir)) {
+		if n < 0 || !d.OpensPr || !state.IsTicket(key) || !config.OpensDraftPrs(git.RepoOf(key, d.Dir)) {
 			continue
 		}
 		switch p := prs[n]; {
@@ -105,7 +110,7 @@ func keepCI(prs []github.Pr) []string {
 		p := failed[key]
 		agent, ok := dispatch.BranchAgent(s, items, p)
 		// With commits the PR lacks, it is past what failed.
-		if !ok || agent.Key != key || agent.InPr != p.Key || agent.Next.Do != queue.StepCI || agent.Agent == "" {
+		if !ok || agent.Key != key || agent.InPr != p.Key || agent.Next.Do != queue.StepCI || agent.Agent != "idle" && agent.Agent != "done" {
 			continue
 		}
 		// Two blocks load the PRs at once: the first to record the commit tells it.
@@ -121,10 +126,9 @@ func keepCI(prs []github.Pr) []string {
 		if err != nil || !mine {
 			continue
 		}
+		// The try still counts: a send that fails may have arrived.
 		if _, err := dispatch.ReturnCI(s, agent, p); err != nil {
-			_, _ = state.Update(func(s *state.State) {
-				s.Change(key, func(d *state.Dispatched) { d.CIAsked = ""; d.CIAsks-- })
-			})
+			_, _ = state.Update(func(s *state.State) { s.Change(key, func(d *state.Dispatched) { d.CIAsked = "" }) })
 			continue
 		}
 		said = append(said, fmt.Sprintf("Sent #%d's failed CI back to %s", p.Number, key))

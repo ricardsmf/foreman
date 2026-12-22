@@ -97,7 +97,7 @@ func shipAsk(cwd string) string {
 		docs = "; then bring the docs in line with `fld-docs`, and switch back to this branch"
 	}
 	return review + " and settle what that finds, running every oracle again on what you change; push the branch with a plain `git push`, never with force, and " + open + docs +
-		". Where a skill waits for the author's go to push or to open a PR, this is it. Open every PR as a draft: I mark it ready. " +
+		". With a PR of the branch open already, push to that one, leave it a draft or not as it is, and open no other. Where a skill waits for the author's go to push or to open a PR, this is it. Open every PR as a draft: I mark it ready. " +
 		"With an oracle red, or a finding you can't settle, don't push: ask me in your report."
 }
 

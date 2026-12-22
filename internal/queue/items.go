@@ -249,7 +249,7 @@ func Items(s state.State, sessions []rex.Session, prs []github.Pr) []Item {
 	var items []Item
 	stacks := StackOrder(prs)
 	reviewing := map[string]bool{}
-	// By PR: whether the agent whose work it holds has finished, and the agent now fixing its CI.
+	// By PR: whether every agent whose work it holds has finished, and the agent now fixing its CI.
 	finished, fixing := map[string]bool{}, map[string]string{}
 	for key, d := range s.Dispatched {
 		it := Item{Kind: AgentItem, Key: key, Title: d.Title, Session: d.Session, Dir: d.Dir, Kept: d.Kept, Drafted: d.Drafted, Host: d.Host}
@@ -283,13 +283,16 @@ func Items(s state.State, sessions []rex.Session, prs []github.Pr) []Item {
 		repo, _, head := place.Of(d).Work(key, d)
 		it.Oracles = evidence.ReadOracles(key, repo, head)
 		reviewed := evidence.Told(s.Dismissed[key], it.Sig)
-		if it.Stage, it.OnPr = StageOf(key, d, it.Oracles, prs); it.Stage.inPr() {
+		if it.Stage, it.OnPr = StageOf(key, d, it.Oracles, prs); it.Stage.inPr() && it.OnPr != nil {
 			it.InPr = it.OnPr.Key
 		}
 		if it.OnPr != nil {
-			it.Next = nextOf(it, stacks[it.OnPr.Key].Parent)
+			it.Next = nextOf(it, stacks[it.OnPr.Key].Parent).of(it.OnPr.Key)
 		} else {
-			it.Next = nextOf(it, nil)
+			it.Next = nextOf(it, nil).of("")
+		}
+		if it.Next.Do == StepBuild {
+			it.Next = it.Next.of(it.Sig)
 		}
 		switch {
 		case it.Urgent() && !reviewed:
@@ -305,7 +308,8 @@ func Items(s state.State, sessions []rex.Session, prs []github.Pr) []Item {
 			it.Group = Closed
 		}
 		if it.InPr != "" {
-			finished[it.InPr] = it.Report != "" && it.Asks == "" && !it.Urgent() && it.Agent != "working"
+			before, more := finished[it.InPr]
+			finished[it.InPr] = (before || !more) && it.Report != "" && it.Asks == "" && !it.Urgent() && it.Agent != "working"
 		}
 		if it.OnPr != nil && it.OnPr.CI == "failed" && it.OnPr.Head == d.CIAsked && it.Agent == "working" {
 			fixing[it.OnPr.Key] = key
@@ -316,9 +320,10 @@ func Items(s state.State, sessions []rex.Session, prs []github.Pr) []Item {
 	for _, p := range prs {
 		if asksReview(p) {
 			it := Item{Kind: PrItem, Group: Owed, Key: p.Key, Title: p.Summary, Pr: &p, When: p.Since,
-				Wait: p.Assignee + " asks", Drafted: s.Dispatched[p.Key].Drafted, Sig: "asked " + p.Since.UTC().Format(time.RFC3339)}
-			if it.Drafted != "" {
-				it.Wait = "draft to submit"
+				Wait: p.Assignee + " asks", Sig: "asked " + p.Since.UTC().Format(time.RFC3339)}
+			// A review drafted before I was asked again was for what the PR was then.
+			if d := s.Dispatched[p.Key]; d.Drafted != "" && !p.Since.After(d.DraftedAt) {
+				it.Drafted, it.Wait = d.Drafted, "draft to submit"
 			}
 			// Its agent's row stands for it while that one works or has something for me. Marked, it is
 			// left out until my review is asked for again: it isn't mine to follow.
@@ -333,7 +338,7 @@ func Items(s state.State, sessions []rex.Session, prs []github.Pr) []Item {
 		st := stacks[p.Key]
 		it := Item{Kind: PrItem, Key: p.Key, Title: p.Summary, Pr: &p, When: p.Since, Order: st.Order}
 		it.Group, it.Wait = PrWait(p, st.Parent)
-		it.Next = prNext(p, st.Parent)
+		it.Next = prNext(p, st.Parent).of("")
 		if it.Stage = InReview; p.Draft {
 			it.Stage = PrDraft
 		}

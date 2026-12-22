@@ -31,7 +31,7 @@ func TestTodayLists(t *testing.T) {
 	s := state.State{Dispatched: map[string]state.Dispatched{
 		"FLD-1": {Title: "Working", ID: "a"}, "FLD-2": {Title: "Closed"}, "FLD-3": {Title: "Done", Ended: "done"},
 		"FLD-4": {Title: "Merged", PrEnded: "merged"}, "task:app-1": {Title: "Reported"},
-		"FLD-5": {Title: "Closed unmerged", PrEnded: "closed"},
+		"FLD-5": {Title: "Closed unmerged", PrEnded: "closed"}, "FLD-8": {Title: "Closed, its ticket done", PrEnded: "closed", Ended: "done"},
 	}}
 	items := []queue.Item{
 		{Kind: queue.AgentItem, Key: "FLD-1", Title: "Working", Group: queue.Working, Agent: "working", Repo: "app"},

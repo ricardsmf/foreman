@@ -43,6 +43,8 @@ type Dispatched struct {
 	PrEnded  string    `json:"prEnded,omitempty"`
 	// Scoping is whether a ticket's agent was told to scope it first, until I approve that.
 	Scoping bool `json:"scoping,omitempty"`
+	// OpensPr is whether its agent was told to push its branch and open a draft PR of it.
+	OpensPr bool `json:"opensPr,omitempty"`
 	// OnMain is whether the merge of its PR has reached the repo's main branch.
 	OnMain bool   `json:"onMain,omitempty"`
 	Ended  string `json:"ended,omitempty"`
@@ -57,6 +59,8 @@ type Dispatched struct {
 	// mine, and Drafted that review's page once it has.
 	Drafts  bool   `json:"drafts,omitempty"`
 	Drafted string `json:"drafted,omitempty"`
+	// DraftedAt is when.
+	DraftedAt time.Time `json:"draftedAt,omitzero"`
 	// Host is the agent host it runs on, "" for this machine. Dir is then a path there, and Branch
 	// the branch its worktree is on, Repo the repo's checkout here, which its commits are fetched
 	// into (hostWorkRef), and HostEvidence its evidence directory there.
