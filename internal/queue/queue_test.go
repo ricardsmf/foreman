@@ -78,12 +78,26 @@ func TestQueueItems(t *testing.T) {
 	if got, ok := groups(Items(s, sessions, prs))["FLD-1"]; !ok || got != Closed {
 		t.Errorf("FLD-1 with its session closed = %v (listed %t), want closed", got, ok)
 	}
-	later := time.Now().Add(time.Minute)
-	if err := os.Chtimes(filepath.Join(state.EvidenceDir("FLD-1"), "report.md"), later, later); err != nil {
-		t.Fatal(err)
-	}
-	if got := groups(Items(s, sessions, prs))["FLD-1"]; got != ToReview {
-		t.Errorf("FLD-1 with a new report = %v, want review", got)
+	// Its report written again says nothing new until its outcome or its question does.
+	for _, tc := range []struct {
+		name, report string
+		want         Group
+	}{
+		{"with more to read", "# done\n\nMore of it\n", Closed},
+		{"with a question", "# done\n\n## Question\n\nWhich one?\n", ToReview},
+		{"with another outcome", "# done again\n", ToReview},
+	} {
+		file := filepath.Join(state.EvidenceDir("FLD-1"), "report.md")
+		if err := os.WriteFile(file, []byte(tc.report), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		later := time.Now().Add(time.Minute)
+		if err := os.Chtimes(file, later, later); err != nil {
+			t.Fatal(err)
+		}
+		if got := groups(Items(s, sessions, prs))["FLD-1"]; got != tc.want {
+			t.Errorf("FLD-1 written again %s = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 	// A reviewed PR waits with the rest until what it waits on changes.
 	pr := items[slices.IndexFunc(items, func(it Item) bool { return it.Kind == PrItem && it.Key == "repo#9" })]
@@ -221,9 +235,10 @@ func TestFindSession(t *testing.T) {
 func TestStaleDismissals(t *testing.T) {
 	s := state.State{
 		Dispatched: map[string]state.Dispatched{"FLD-1": {Dir: "/w/1"}},
-		Dismissed:  map[string]string{"FLD-1": "a", "FLD-9": "b", "pr:repo#2": "c", "pr:repo#3": "d", "repo#2": "e"},
+		Dismissed:  map[string]string{"FLD-1": "a", "FLD-9": "b", "pr:repo#2": "c", "pr:repo#3": "d", "pr:repo#4": "f", "repo#2": "e"},
 	}
-	prs := []github.Pr{{Key: "repo#2", Mine: true, Category: "Blocked"}, {Key: "repo#3", Mine: true, Category: "In Progress"}}
+	// A mark on what someone wrote on a PR holds while that is the last word there.
+	prs := []github.Pr{{Key: "repo#2", Mine: true, Category: "Blocked"}, {Key: "repo#3", Mine: true, Category: "In Progress"}, {Key: "repo#4", Mine: true, Category: "To Do", News: "ana commented"}}
 	got := StaleDismissals(s, prs)
 	slices.Sort(got)
 	if !slices.Equal(got, []string{"FLD-9", "pr:repo#3", "repo#2"}) {

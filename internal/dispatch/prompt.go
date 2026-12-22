@@ -269,7 +269,7 @@ var askSection = []string{
 	"",
 	"## Asking",
 	"",
-	"When you need an answer from me to go on, put the question in your report, with the choices you see and the one you would take, and stop to ask me. My answer comes as a message.",
+	"When you need an answer from me to go on, put the question in your report, under a `## Question` heading, with the choices you see and the one you would take, and stop to ask me. My answer comes as a message; once you have it, take that section out.",
 }
 
 // reportSection tells the agent where its report and evidence go and that they are for me alone.
@@ -279,7 +279,7 @@ func reportSection(key string, implementing bool) []string {
 		"",
 		"## Report and evidence",
 		"",
-		"My review queue reads your report from `" + dir + "/report.md`. Write it when you finish, and also before you stop to ask me something, so the question is in it. Start it with a `# ` line that states the outcome in one sentence.",
+		"My review queue reads your report from `" + dir + "/report.md`. Write it when you finish, and also before you stop to ask me something, so the question is in it. Start it with a `# ` line that states the outcome in one sentence. A report I have read comes back to me when that line or your question changes, so when you rewrite it for anything else keep the line as it is.",
 	}
 	if implementing {
 		out = append(out,

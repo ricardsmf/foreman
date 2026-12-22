@@ -424,7 +424,7 @@ foreman stats [--days N] [--by ticket|repo] [--json]
 - `tell` exits 3 when no agent is on the PR's branch, and for `merge-base` prints what a fix would be told.
 - `diff --beside` says so rather than open a pane when nothing changed, and keeps the pane open when
   git's pager quits at once.
-- `reviewed` lasts until the agent or the PR has something new. `close` refuses a working agent
+- `reviewed` lasts until the agent's report has another outcome or question, or the PR has something new. `close` refuses a working agent
   unless `--now`, and a closed one unless `--drop`, which leaves its worktree and report.
 - `wait` gives an agent that isn't working ten seconds to start, so `reply` then `wait` waits for the
   answer rather than returning at once. One just started on an [agent host](#agent-hosts), which
@@ -510,12 +510,12 @@ you**, and the answer holds for that repo.
 ## Questions from agents
 
 An agent on a ticket, a task or a PR to fix is told to ask me in its report: when
-it needs an answer to go on, it puts the question there, with the choices it sees and the one it
+it needs an answer to go on, it puts the question there, under a `## Question` heading, with the choices it sees and the one it
 would take, and stops. The answer goes to it as a message, with `f` or `foreman reply`, and
 starts its next turn.
 
 - Stopped, the agent is done to Rex, so its row comes under **review** with its report, as any
-  finished agent's does; `foreman wait` returns with exit 0 and the report's first line.
+  finished agent's does, and comes back there after `x` when the question is another one; `foreman wait` returns with exit 0 and the report's first line.
 - A question the agent asks in its pane, as Claude Code's own question menu, is a prompt like
   any other: the agent is blocked, under **needs you** (see [Answering a prompt](#answering-a-prompt)).
 - What `m` and `T` in the queue type into an agent's pane goes in the [event log](#state), and the
@@ -703,7 +703,9 @@ rest** the idle and closed agents.
 1. **needs you**: agents that wait on a prompt or failed (`●` red); then your PRs with failed CI (the
    row names the check, `✗ Tests (2/4) +1`), changes requested, a review thread to answer or a
    conflict (`✗`).
-2. **review**: agents that finished with a report you haven't marked reviewed (`✓`), newest first. An agent whose worktree is on
+2. **review**: agents that finished with a report you haven't marked reviewed (`✓`), newest first. A marked
+   one comes back when its report states another outcome, in its first line, or [asks](#questions-from-agents)
+   something else; an agent that rewrites the rest of its report, as one asked to push does, stays put. An agent whose worktree is on
    the head commit of an open PR of yours isn't among them: its work is in the PR to review, so
    its row reads `in #1395` and sits under idle or closed, until a commit there isn't pushed yet; then your approved PRs whose CI
    passed or has no checks (`✓`), ready to merge. One stacked on another open PR of yours isn't

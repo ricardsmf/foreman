@@ -72,7 +72,8 @@ type State struct {
 	// holds. A session without one gets its oldest pane that reports a status.
 	Panes map[string]string `json:"panes,omitempty"`
 	// Dismissed maps a queue item to what it showed when marked reviewed: an agent item, by its key,
-	// moves up again when its report is newer; a PR item, by "pr:" and its key, when its status changes.
+	// moves up again when its report has another outcome or question; a PR item, by "pr:" and its key,
+	// when its status changes.
 	Dismissed map[string]string `json:"dismissed,omitempty"`
 	// TaskSeq holds the last task number used in each repo, by the repo's directory name.
 	TaskSeq map[string]int `json:"taskSeq,omitempty"`

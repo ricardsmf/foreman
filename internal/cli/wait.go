@@ -6,10 +6,9 @@ import (
 	"cmp"
 	"fmt"
 	"io"
-	"os"
-	"strings"
 	"time"
 
+	"foreman/internal/evidence"
 	"foreman/internal/place"
 	"foreman/internal/queue"
 	"foreman/internal/shell"
@@ -72,28 +71,12 @@ func writeStopped(out io.Writer, it queue.Item, capture func(queue.Item) (string
 		return waitBlocked
 	}
 	fmt.Fprintf(out, "%s %s\n", it.Key, cmp.Or(it.Agent, "closed"))
-	if line := reportLine(it.Report); line != "" {
+	if line, _ := evidence.Outcome(it.Report); line != "" {
 		fmt.Fprintln(out, "done: "+line)
 	} else {
 		fmt.Fprintln(out, "done: no report")
 	}
 	return waitDone
-}
-
-// reportLine is the report's first non-blank line without its heading marks: the outcome, as the
-// agent is told to start it. Empty when there is no report.
-func reportLine(path string) string {
-	if path == "" {
-		return ""
-	}
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return ""
-	}
-	if lines := queue.NonBlank(string(b)); len(lines) > 0 {
-		return strings.TrimSpace(strings.TrimLeft(lines[0], "#"))
-	}
-	return ""
 }
 
 const (

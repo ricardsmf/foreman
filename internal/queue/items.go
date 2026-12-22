@@ -81,7 +81,9 @@ type Item struct {
 	Order int
 	// Oracles are the checks the agent recorded with foreman oracle, as each stands.
 	Oracles []evidence.Oracle
-	// Sig is what the item showed; marking it reviewed holds until this changes.
+	// Asks is what its report asks me, "" for nothing.
+	Asks string
+	// Sig is what the item showed; marking it reviewed holds until it shows something else.
 	Sig string
 }
 
@@ -274,10 +276,17 @@ func Items(s state.State, sessions []rex.Session, prs []github.Pr) []Item {
 			}
 		}
 		it.Shots += len(captures)
-		// Not the state itself: closing a finished agent's session shouldn't bring its report back.
-		it.Sig = fmt.Sprintf("%t %d", it.Urgent(), it.When.Unix())
+		headline, asks := evidence.Outcome(it.Report)
+		it.Asks = asks
+		// Not the state itself: closing a finished agent's session shouldn't bring its report back. Nor
+		// the report's time, which every rewrite moves, but for an agent stopped on a prompt: what its
+		// pane asks isn't in the report.
+		it.Sig = evidence.OutcomeSig(headline, asks)
+		if it.Urgent() {
+			it.Sig = fmt.Sprintf("stopped %d", it.When.Unix())
+		}
 		it.Oracles = evidence.ReadOracles(key)
-		reviewed := s.Dismissed[key] == it.Sig
+		reviewed := evidence.Told(s.Dismissed[key], it.Sig)
 		if !it.Review() {
 			it.InPr = PrHolding(prs, key, d)
 		}
@@ -402,13 +411,13 @@ func SessionFixes(s state.State, sessions []rex.Session) map[string]string {
 }
 
 // StaleDismissals are the dismissed keys that can't show again: neither a dispatched ticket or
-// review nor one of my PRs still blocked on me or approved, nor one that asks for my review. Without pruning, every PR I ever dismissed stays
+// review nor one of my PRs still blocked on me, approved or with news, nor one that asks for my review. Without pruning, every PR I ever dismissed stays
 // in the state file. Called only after a successful PR load, so a failed one prunes nothing.
 func StaleDismissals(s state.State, prs []github.Pr) []string {
 	var out []string
 	for key := range s.Dismissed {
 		if pr, ok := strings.CutPrefix(key, "pr:"); ok {
-			if slices.ContainsFunc(prs, func(p github.Pr) bool { return p.Key == pr && (queuedPr(p) || asksReview(p)) }) {
+			if slices.ContainsFunc(prs, func(p github.Pr) bool { return p.Key == pr && (queuedPr(p) || p.News != "" || asksReview(p)) }) {
 				continue
 			}
 		} else if _, ok := s.Dispatched[key]; ok {
