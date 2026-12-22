@@ -1,7 +1,7 @@
 package cli
 
-// foreman open: the Rex session foreman lives in, one pane running the board and the queue. A key
-// binding in Rex only runs this.
+// foreman open: the Rex session foreman lives in, one pane of foreman's block, or of the
+// board and the queue. A key binding in Rex only runs this.
 
 import (
 	"errors"
@@ -18,12 +18,16 @@ import (
 // homeSession is the label of foreman's own Rex session, and of its pane.
 const homeSession = "foreman"
 
+// homeBlock is the block rex/foreman_queue.lua declares, which that session holds.
+const homeBlock = "com.ricardsmf.foremanqueue.queue"
+
 const openUsage = `usage: foreman open [--print | SESSION]
 
-Go to the foreman Rex session, starting it when it isn't running: one pane with the board and the
-queue. --print prints the session's ID instead of showing it in the Rex app, for a key binding
-that selects it in the app the key was pressed in. SESSION, an ID or a label, goes to that session
-instead, or to foreman's while it isn't open: what a click on foreman's notification runs.`
+Go to the foreman Rex session, starting it when it isn't running: one pane of foreman's block, or
+where Rex's config doesn't declare that, of the board and the queue. --print prints the session's
+ID instead of showing it in the Rex app, for a key binding that selects it in the app the key was
+pressed in. SESSION, an ID or a label, goes to that session instead, or to foreman's while it isn't
+open: what a click on foreman's notification runs.`
 
 func RunOpen(argv []string, out io.Writer) error {
 	if len(argv) == 1 && (argv[0] == "--help" || argv[0] == "-h") {
@@ -61,5 +65,10 @@ func openHome(exe string) (string, error) {
 	if n := slices.IndexFunc(sessions, func(s rex.Session) bool { return s.Label == homeSession }); n >= 0 {
 		return sessions[n].ID, nil
 	}
-	return rex.Client.CreateSession(homeSession, homeSession, rex.PaneLayout(homeSession, paths.Home, []string{exe}))
+	layout := rex.PaneLayout(homeSession, paths.Home, []string{exe})
+	// A Rex whose config doesn't declare the block gets the board that foreman draws itself.
+	if flavors, err := rex.Client.Flavors(); err == nil && slices.Contains(flavors, homeBlock) {
+		layout = rex.BlockLayout(homeSession, homeBlock)
+	}
+	return rex.Client.CreateSession(homeSession, homeSession, layout)
 }

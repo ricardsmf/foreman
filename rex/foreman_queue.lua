@@ -1,6 +1,6 @@
 -- foreman as a block Rex draws: the queue, every dispatched agent and every open PR of mine by what
--- it waits on, with what the selected one holds beside them, and the board's two views, which
--- foreman_board.lua has. rex/foreman.lua declares it where the server has block types in Lua. The
+-- it waits on, with what the selected one holds beside them; the board's two views, which
+-- foreman_board.lua has; today and the stats, in foreman_day.lua; and the menus of foreman_menu.lua. rex/foreman.lua declares it where the server has block types in Lua. The
 -- engine is foreman's commands; README's "The queue block" says what the keys and the methods do.
 --
 -- A block handles one key, timer or call at a time, so nothing here waits for foreman to read: each
@@ -16,23 +16,29 @@ local plain = style{}
 local bold, dim = style{ bold = true }, style{ fg = "bright_black" }
 local red, yellow, green = style{ fg = "red" }, style{ fg = "yellow" }, style{ fg = "green" }
 
-local Queue = rex.block_type{ name = "com.ricardsmf.foremanqueue.queue", title = "Foreman: Queue and Board" }
+local Queue = rex.block_type{ name = "com.ricardsmf.foremanqueue.queue", title = "Foreman" }
 
 local HELP = {
   queue = {
     "enter        go to its session, resuming a closed one", "y n          answer the prompt it waits on: enter, or esc",
     "f            type a reply to the agent", "x            mark reviewed",
     "K twice      close its session, or drop a closed one", "c            list or fold the closed agents",
+    "d            its diff beside", "r            its diff in codiff, beside the agent", "v            its screenshots and video",
+    "p            the port it serves on, in a browser beside", "m            have a conflicting PR's base merged in",
+    "T            have a PR's review threads addressed",
   },
   board = {
     "enter        dispatch an agent on it", "s            go to its agent's session",
     "/            filter: every word must match; esc clears it", "m            mine, or on PRs: my review requested, mine, all",
     "a            one assignee's or author's, then the next",
+    "ctrl+w       change a ticket's status", "ctrl+y       change its assignee",
   },
+  today = { "enter        go to its agent, dispatch one on a ticket up next, or open what is done", "s            go to its agent's session" },
+  stats = { "← →          today, 7 days, 30 days", "g            by ticket, or by repo" },
   all = {
-    "tab          the queue, the tickets, the PRs", "↑ ↓  j k     pick; pageup pagedown by ten",
+    "tab          the queue, the tickets, the PRs, today, the stats", "↑ ↓  j k     pick; pageup pagedown by ten",
     "space →      read it; ← or esc puts it away", "ctrl+u ctrl+d  scroll what you read",
-    "o            its page in a browser beside", "t            a new task", "ctrl+r       read everything again", "?            these keys",
+    "o            its page in a browser beside", "t            a new task", "ctrl+x       clean up finished worktrees", "ctrl+r       read everything again", "?            these keys",
   },
 }
 
@@ -57,7 +63,8 @@ local function job_dir(self) return JOBS .. "/" .. self.id:gsub("[^%w-]", "-") e
 -- A job still running after this long is a hung network call; a dispatch has its own limit.
 local GIVE_UP, DISPATCH = 300, 660 -- seconds
 
--- Runs command through the login shell, and hands what it printed to done(out, err) at a later tick.
+-- Runs command through the login shell, and hands what it printed to done(out, err, more) at a later
+-- tick: more has its exit code, and out and err whatever that was.
 -- One job a name: a newer one replaces the older, whose result is dropped.
 local function load(self, name, command, env, done, limit)
   env = env or {}
@@ -66,7 +73,7 @@ local function load(self, name, command, env, done, limit)
   env.JOB_DIR = job_dir(self)
   env.JOB = env.JOB_DIR .. "/" .. self.cache.job_count
   local r, err = rex.exec({ "/bin/sh", "-c", DETACH, os.getenv("SHELL") or "/bin/sh", command }, { env = env, timeout = 5 })
-  if not r or not r.ok then done(nil, r and r.stderr or tostring(err)) return end
+  if not r or not r.ok then done(nil, r and r.stderr or tostring(err), {}) return end
   local old = self.cache.jobs[name]
   if old then old.done = nil self.cache.jobs[old.file] = old end
   self.cache.jobs[name] = { file = env.JOB, done = done, at = rex.time.monotonic(), limit = limit or GIVE_UP }
@@ -93,9 +100,10 @@ local function collect(self)
     self.cache.jobs[name] = nil
     local out, err = take(job.file .. ".out"), take(job.file .. ".err")
     if job.done then
-      if not job.code then job.done(nil, "no answer after " .. job.limit .. " seconds")
-      elseif tonumber(job.code) == 0 then job.done(out or "")
-      else job.done(nil, err and err:match("%S") and err or "foreman failed") end
+      local more = { code = tonumber(job.code), out = out or "", err = err or "" }
+      if not job.code then job.done(nil, "no answer after " .. job.limit .. " seconds", more)
+      elseif more.code == 0 then job.done(more.out, nil, more)
+      else job.done(nil, more.err:match("%S") and err or "foreman failed", more) end
       self:redraw()
     end
   end
@@ -105,7 +113,8 @@ end
 
 local GROUPS = { "needs you", "review", "working", "waiting", "idle", "closed" }
 
-local function id_of(it) return it.kind .. " " .. it.key end
+-- Today may list two dispatches of one key.
+local function id_of(it) return it.kind .. " " .. it.key .. (it.dispatch and " " .. it.dispatch or "") end
 
 -- The rows: the agents as last listed and the PRs as last loaded, by group. An agent whose work is
 -- in a PR is known only with the PRs, so what they said of it holds until its report changes.
@@ -131,14 +140,24 @@ local function arrange(self)
   self.cache.items = items
 end
 
-local board -- foreman_board.lua's, made below of what the two share
+local board, day, menu -- foreman_board.lua's, foreman_day.lua's and foreman_menu.lua's, made below of what they share
 
-local function on_board(self) return self.state.view == "tickets" or self.state.view == "prs" end
+local VIEWS = { { "queue", "Queue" }, { "tickets", "Tickets" }, { "prs", "PRs" }, { "today", "Today" }, { "stats", "Stats" } }
 
-local function rows(self) return on_board(self) and board.rows(self) or self.cache.items or {} end
+local function on_board(self) return board.views[self.state.view] ~= nil end
+
+-- What has the view, nil for the queue's own.
+local function side_of(view) return board.views[view] and board or day.views[view] and day or nil end
+local function side(self) return side_of(self.state.view) end
+
+local function rows(self)
+  local other = side(self)
+  if other then return other.rows(self) end
+  return self.cache.items or {}
+end
 
 -- Each view keeps its own cursor.
-local function at_of(self) return on_board(self) and "at_" .. self.state.view or "at" end
+local function at_of(self) return side(self) and "at_" .. self.state.view or "at" end
 
 local function current(self)
   local items = rows(self)
@@ -162,8 +181,8 @@ end
 -- What the reading pane shows of the row: what a blocked agent's pane asks, a finished one's
 -- report, else the end of the screen; a PR as gh prints it.
 local function read(self, again)
-  if on_board(self) then
-    if not again then board.read(self) end
+  if side(self) then
+    if not again then side(self).read(self) end
     return
   end
   local it = current(self)
@@ -204,9 +223,15 @@ local function decode(out)
   return list
 end
 
+-- Says what foreman did on the side of a read.
+local function noted(self, more)
+  local what = more.err and more.err:match("upkeep: ([^\n]+)")
+  if what then say(self, what) end
+end
+
 local function list_agents(self)
   if self.cache.jobs.agents then return end
-  load(self, "agents", '"$FOREMAN_BIN" agents --json', nil, function(out, err)
+  load(self, "agents", '"$FOREMAN_BIN" agents --json --upkeep', nil, function(out, err)
     self.cache.listed = rex.time.monotonic()
     local list = out and decode(out)
     if not list then self.cache.err = "foreman agents: " .. first_line(err or "it printed no list") return end
@@ -218,7 +243,7 @@ end
 
 local function list_prs(self)
   if self.cache.jobs.prs then return end
-  load(self, "prs", '"$FOREMAN_BIN" agents --json --prs', nil, function(out, err)
+  load(self, "prs", '"$FOREMAN_BIN" agents --json --prs --upkeep', nil, function(out, err, more)
     self.cache.prs_at = rex.time.monotonic()
     local list = out and decode(out)
     if not list then say(self, "PRs: " .. first_line(err or "foreman printed no list")) return end
@@ -229,6 +254,7 @@ local function list_prs(self)
     end
     self.cache.prs, self.cache.held = prs, held
     if self.cache.agents then arrange(self) read(self) end
+    noted(self, more)
   end)
 end
 
@@ -242,6 +268,7 @@ local function start(self)
     if now - (self.cache.listed or -POLL) >= POLL then list_agents(self) end
     if now - (self.cache.prs_at or -PRS) >= PRS then list_prs(self) end
     board.tick(self, now)
+    day.tick(self, now)
     collect(self)
     if self.cache.said and now - self.cache.said_at >= SAID then
       self.cache.said, self.cache.confirm = nil, nil
@@ -295,22 +322,36 @@ local function dispatch(self, want)
   end, DISPATCH)
 end
 
-board = require("foreman_board"){
-  load = load, say = say, first_line = first_line, decode = decode, text = text, read = read, pick = pick,
-  current = current, id_of = id_of, dispatch = dispatch, show = agents.show,
+local function age(at)
+  local t = at and rex.time.parse(at)
+  if not t then return "" end
+  local m = (rex.time.now() - t) / 60
+  if m < 1 then return "now" elseif m < 60 then return math.floor(m) .. "m"
+  elseif m < 60 * 24 then return math.floor(m / 60) .. "h" end
+  return math.floor(m / 60 / 24) .. "d"
+end
+
+local kit = {
+  load = load, say = say, noted = noted, first_line = first_line, decode = decode, text = text, read = read, pick = pick,
+  current = current, id_of = id_of, dispatch = dispatch, show = agents.show, age = age, list_agents = list_agents,
 }
+board = require("foreman_board")(kit)
+kit.fit, kit.mark, kit.read_text, kit.replace = board.fit, board.mark, board.read, board.replace
+day = require("foreman_day")(kit)
+menu = require("foreman_menu")(kit)
 
 -- Keys ---------------------------------------------------------------------------------------------
 
 local keys = {}
--- A key on the queue's row, when there is one that isn't the fold, and on the board's, when it does
--- something there.
-local function on_row(name, run, on_boards)
+-- A key on the queue's row, when there is one that isn't the fold, and on the board's and on today's,
+-- when it does something there.
+local function on_row(name, run, on_boards, on_days)
   keys[name] = function(self)
     if name ~= "K" then self.cache.confirm = nil end
     local it = current(self)
-    if on_board(self) then
-      if it and on_boards then on_boards(self, it) end
+    if side(self) then
+      local there = on_board(self) and on_boards or not on_board(self) and on_days
+      if it and there then there(self, it) end
     elseif it and it.kind ~= "fold" and run then run(self, it) end
   end
 end
@@ -323,14 +364,20 @@ local function show_view(self, view)
   self:redraw()
 end
 
-local NEXT = { queue = "tickets", tickets = "prs", prs = "queue" }
-local BACK = { queue = "prs", tickets = "queue", prs = "tickets" }
-keys["tab"] = function(self) self.state.query = nil show_view(self, NEXT[self.state.view or "queue"]) end
-keys["shift+tab"] = function(self) self.state.query = nil show_view(self, BACK[self.state.view or "queue"]) end
-for name, run in pairs{ ["/"] = "find", m = "only", a = "next_person" } do
+local function turn(by)
+  return function(self)
+    local at = 1
+    for i, v in ipairs(VIEWS) do if v[1] == self.state.view then at = i end end
+    self.state.query = nil
+    show_view(self, VIEWS[(at - 1 + by) % #VIEWS + 1][1])
+  end
+end
+keys["tab"], keys["shift+tab"] = turn(1), turn(-1)
+for name, run in pairs{ ["/"] = "find", a = "next_person" } do
   keys[name] = function(self) if on_board(self) then board[run](self) end end
 end
-on_row("s", nil, function(self, it) board.show_agent(self, it) end)
+local function show_agent(self, it) board.show_agent(self, it) end
+on_row("s", nil, show_agent, show_agent)
 keys["t"] = function(self) board.open_form(self, nil) end
 
 local function step(by)
@@ -345,7 +392,7 @@ local function fold(self)
   local _, i = current(self)
   pick(self, i)
 end
-keys["c"] = function(self) if not on_board(self) then fold(self) end end
+keys["c"] = function(self) if not side(self) then fold(self) end end
 
 local function scroll(by)
   return function(self) self.cache.scroll = math.max(0, (self.cache.scroll or 0) + by) self:redraw() end
@@ -355,9 +402,13 @@ keys["ctrl+d"], keys["ctrl+u"] = scroll(10), scroll(-10)
 local function open_reading(self)
   if self.state.reading then scroll(10)(self) else self.state.reading, self.cache.scroll = true, 0 self:redraw() end
 end
-keys["space"], keys["right"] = open_reading, open_reading
+keys["space"] = open_reading
+keys["right"] = function(self) if self.state.view == "stats" then day.period(self, 1) else open_reading(self) end end
+keys["g"] = function(self) if self.state.view == "stats" then day.group(self) end end
 local function close_reading(self) self.state.reading, self.cache.help, self.cache.scroll = false, false, 0 self:redraw() end
-keys["left"] = close_reading
+keys["left"] = function(self)
+  if self.state.view == "stats" and not self.state.reading then day.period(self, -1) else close_reading(self) end
+end
 keys["esc"] = function(self)
   if self.cache.help or self.state.reading or not on_board(self) or not board.clear(self) then close_reading(self) end
 end
@@ -366,7 +417,8 @@ keys["ctrl+r"] = function(self)
   self.cache.detail, self.cache.texts = nil, nil
   list_agents(self)
   list_prs(self)
-  if on_board(self) then board.load(self, self.state.view) end
+  board.load(self, "tickets")
+  if side(self) then side(self).load(self, self.state.view) end
   say(self, "Reading everything again…")
 end
 
@@ -390,18 +442,13 @@ local function browse(self, it)
     act(self, "reviewed", '"$FOREMAN_BIN" reviewed --pr "$KEY"', { KEY = it.key }, true)
   end
 end
-on_row("o", browse, browse)
+local function browse_day(self, it)
+  if it.url then browse(self, it) elseif it.kind ~= "stat" then say(self, it.key .. " has no ticket or PR to open") end
+end
+on_row("o", browse, browse, browse_day)
 
-keys["enter"] = function(self)
-  local it = current(self)
-  if not it then return end
-  if on_board(self) then board.open_form(self, it) return end
-  if it.kind == "fold" then fold(self) return end
-  if it.kind == "pr" then
-    local on = agent_on(self, it)
-    if not on then browse(self, it) return end
-    it = on
-  end
+-- Shows the agent's session, resuming a closed one.
+local function go(self, it)
   if it.state ~= "closed" then
     local err = agents.show(self, it.session, it.key)
     if err then say(self, err) end
@@ -414,6 +461,78 @@ keys["enter"] = function(self)
     list_agents(self)
   end)
 end
+
+keys["enter"] = function(self)
+  local it = current(self)
+  if not it or it.kind == "stat" then return end
+  if on_board(self) or it.kind == "issue" then board.open_form(self, it) return end
+  if it.kind == "fold" then fold(self) return end
+  if it.kind == "day" then
+    local on
+    for _, a in ipairs(self.cache.agents or {}) do if a.key == it.key and not it.what then on = a end end
+    if on then go(self, on) else browse_day(self, it) end
+    return
+  end
+  if it.kind == "pr" then
+    local on = agent_on(self, it)
+    if not on then browse(self, it) return end
+    it = on
+  end
+  go(self, it)
+end
+
+-- Has foreman do something with the agent's work, in a pane or a browser beside this block or beside
+-- the agent, and says how that went.
+local function on_work(name, doing, command, done)
+  on_row(name, function(self, it)
+    if it.kind == "pr" then say(self, "A PR has no worktree of its own: enter goes to its agent") return end
+    say(self, doing .. " " .. it.key .. "…")
+    load(self, "work", '"$FOREMAN_BIN" ' .. command .. ' "$KEY"', { KEY = it.key, REX_BLOCK = self.id }, function(out, err)
+      say(self, out and done and done(self, it, out) or first_line(out or err))
+    end)
+  end)
+end
+on_work("d", "Opening the diff of", "diff --beside")
+on_work("v", "Opening the evidence of", "evidence")
+on_work("r", "Opening codiff on", "codiff", function(self, it, out)
+  return agents.show(self, out:match("%S*session:%S+"), it.key) or "Opened codiff beside " .. it.key .. ": m there sends it your comments"
+end)
+
+on_row("p", function(self, it)
+  local ports = it.ports or {}
+  if #ports == 0 then say(self, "Nothing in " .. it.key .. "'s session listens on a port") return end
+  -- One port a press, in turn: which of several is the app, only I can tell.
+  self.cache.ports = self.cache.ports or {}
+  local n = (self.cache.ports[it.key] or 0) % #ports + 1
+  self.cache.ports[it.key] = n
+  browse(self, { key = ports[n].url, url = ports[n].url })
+end)
+
+-- Tells the agent on a PR's branch what the PR needs, or with none there opens the form on a fix.
+local function tell(what, doing)
+  return function(self, it)
+    if it.kind ~= "pr" then say(self, "That is for a PR of yours; " .. it.key .. " isn't one") return end
+    say(self, doing .. " " .. it.key .. "…")
+    load(self, "tell", '"$FOREMAN_BIN" tell ' .. what .. ' "$KEY"', { KEY = it.key }, function(out, err, more)
+      if more.code == 3 and not self.cache.form and not self.cache.menu then
+        board.open_form(self, { kind = "pull", key = it.key, title = it.title }, { fix = true, text = more.out:match("[^\n]+") })
+      end
+      say(self, first_line(out or err))
+      list_agents(self)
+    end)
+  end
+end
+on_row("m", tell("merge-base", "Having the base merged into"), function(self) board.only(self) end)
+on_row("T", tell("threads", "Having the review threads addressed on"))
+
+local function on_ticket(open)
+  return function(self, it)
+    if it.kind == "issue" then open(self, it) else say(self, "Status and assignee are changed on tickets, not PRs") end
+  end
+end
+on_row("ctrl+w", nil, on_ticket(menu.status), function(self, it) if it.kind == "issue" then menu.status(self, it) end end)
+on_row("ctrl+y", nil, on_ticket(menu.assign), function(self, it) if it.kind == "issue" then menu.assign(self, it) end end)
+keys["ctrl+x"] = function(self) menu.cleanup(self) end
 
 on_row("x", function(self, it)
   if it.group ~= "needs you" and it.group ~= "review" then say(self, it.key .. " has nothing waiting for you") return end
@@ -478,18 +597,20 @@ on_row("n", press("escape", "esc"))
 -- Methods ------------------------------------------------------------------------------------------
 
 -- What scripts and other blocks may do. None presses a key in a pane: y and n are mine.
+local NO_VIEW = "the views are queue, tickets, prs, today and stats"
+
 Queue.methods.list = {
-  description = "List what the block shows: the queue's agents and PRs with their group, key, title and state, or with view, tickets or prs, that view's rows as last loaded, before its filters.",
+  description = "List what the block shows: the queue's agents and PRs with their group, key, title and state, or with view, tickets, prs, today or stats, that view's rows as last loaded, before its filters.",
   args = { view = "string?" },
   run = function(self, args)
     local out = {}
     if args.view and args.view ~= "queue" then
-      if not board.views[args.view] then error("the views are queue, tickets and prs", 0) end
+      if not side_of(args.view) then error(NO_VIEW, 0) end
       local list = (self.cache.lists or {})[args.view]
-      if not list then board.load(self, args.view) error("the " .. args.view .. " are loading: ask again in a few seconds", 0) end
+      if not list then side_of(args.view).load(self, args.view) error("the " .. args.view .. " are loading: ask again in a few seconds", 0) end
       for _, it in ipairs(list.all) do
-        out[#out + 1] = { key = it.key, kind = args.view == "prs" and "pr" or "ticket", group = it.group, title = it.title,
-          status = it.status, who = it.assignee or it.author, mine = it.mine }
+        out[#out + 1] = { key = it.key, kind = it.sort or it.kind == "pull" and "pr" or it.kind == "stat" and "stat" or "ticket", group = it.group, title = it.title,
+          status = it.status or it.state or it.what, who = it.assignee or it.author, mine = it.mine }
       end
       return { items = rex.json.array(out) }
     end
@@ -503,11 +624,11 @@ Queue.methods.list = {
 }
 
 Queue.methods.select = {
-  description = "Put the cursor on the row with this key, in the view shown, and read it. With view, queue, tickets or prs, show that one first.",
+  description = "Put the cursor on the row with this key, in the view shown, and read it. With view, queue, tickets, prs, today or stats, show that one first.",
   args = { key = "string", view = "string?" },
   run = function(self, args)
     if args.view and args.view ~= (self.state.view or "queue") then
-      if not NEXT[args.view] then error("the views are queue, tickets and prs", 0) end
+      if args.view ~= "queue" and not side_of(args.view) then error(NO_VIEW, 0) end
       self.state.query = nil
       show_view(self, args.view)
     end
@@ -553,15 +674,6 @@ Queue.methods.refresh = {
 }
 
 -- Drawing ------------------------------------------------------------------------------------------
-
-local function age(at)
-  local t = at and rex.time.parse(at)
-  if not t then return "" end
-  local m = (rex.time.now() - t) / 60
-  if m < 1 then return "now" elseif m < 60 then return math.floor(m) .. "m"
-  elseif m < 60 * 24 then return math.floor(m / 60) .. "h" end
-  return math.floor(m / 60 / 24) .. "d"
-end
 
 -- The row's mark, what it says of itself, and their colour.
 local function label(it)
@@ -638,7 +750,7 @@ end
 
 local function draw_list(self, frame, w, h)
   local _, at = current(self)
-  local lines = on_board(self) and board.lines(self, w, at) or list_lines(self)
+  local lines = side(self) and side(self).lines(self, w, at) or list_lines(self)
   local first, last
   for n, line in ipairs(lines) do
     if line.row == at then first, last = first or n, n end
@@ -659,7 +771,7 @@ local function draw_reading(self, frame, x, w, h)
   local it, detail = current(self), self.cache.detail
   if not it then return end
   put(frame, x, 1, w, { { bold, it.kind == "fold" and "Closed agents" or it.key }, { dim, "  " .. (it.title or "") } })
-  if on_board(self) then put(frame, x, 2, w, { { board.fact(self, it) } }) end
+  if side(self) then put(frame, x, 2, w, { { side(self).fact(self, it) } }) end
   if not detail or detail.id ~= id_of(it) then return end
   local lines = {}
   for _, line in ipairs(detail.lines) do
@@ -680,25 +792,27 @@ local function draw_header(self, frame, w)
   local view, cache = self.state.view or "queue", self.cache
   local mine = 0
   for _, it in ipairs(cache.items or {}) do if it.group == "needs you" or it.group == "review" then mine = mine + 1 end end
-  local pieces = {}
-  for _, v in ipairs{ { "queue", "Queue" .. (mine > 0 and " " .. mine or "") }, { "tickets", "Tickets" }, { "prs", "PRs" } } do
-    pieces[#pieces + 1] = { v[1] == view and bold or dim, v[2] }
+  local pieces, taken = {}, 0
+  for _, v in ipairs(VIEWS) do
+    local name = v[2] .. (v[1] == "queue" and mine > 0 and " " .. mine or "")
+    pieces[#pieces + 1] = { v[1] == view and bold or dim, name }
     pieces[#pieces + 1] = { plain, "   " }
+    taken = taken + rex.text.width(name) + 3
   end
   put(frame, 1, 1, w, pieces)
-  local right = on_board(self) and board.summary(self) or ""
+  local right = side(self) and side(self).summary(self) or ""
   if (cache.starting or 0) > 0 then right = "dispatching " .. cache.starting .. "…  " .. right end
   local used = rex.text.width(right)
-  if used > 0 and used < w - 28 then put(frame, w - used + 1, 1, used, { { dim, right } }) end
+  if used > 0 and used <= w - taken then put(frame, w - used + 1, 1, used, { { dim, right } }) end
 end
 
 function Queue:draw(frame)
   local w, h, cache = frame.width, frame.height, self.cache
   cache.shown, cache.reads = nil, false
-  local lists = on_board(self)
+  local lists = side(self) ~= nil
   if cache.help then
     local y = 0
-    for _, part in ipairs{ lists and HELP.board or HELP.queue, HELP.all } do
+    for _, part in ipairs{ HELP[self.state.view] or on_board(self) and HELP.board or HELP.queue, HELP.all } do
       for _, line in ipairs(part) do
         y = y + 1
         if y < h then put(frame, 1, y, w, { { plain, line } }) end
@@ -713,6 +827,8 @@ function Queue:draw(frame)
   local body = h - 2
   if cache.form then
     for y, line in ipairs(board.form_lines(self, w)) do if y <= body then put(under, 1, y, w, line) end end
+  elseif cache.menu then
+    for y, line in ipairs(menu.lines(self, w, body)) do if y <= body then put(under, 1, y, w, line) end end
   elseif not lists and not cache.items then
     put(under, 1, 1, w, { cache.err and { red, cache.err } or { dim, "Reading the agents…" } })
     return
@@ -728,7 +844,10 @@ function Queue:draw(frame)
   local foot
   if cache.said then foot = { yellow, cache.said }
   elseif cache.form then foot = { dim, board.form_foot(self) }
+  elseif cache.menu then foot = { dim, menu.foot(self) }
   elseif cache.err then foot = { red, cache.err }
+  elseif self.state.view == "stats" then foot = { dim, "←→ days  g by repo or ticket  tab views  ? keys" }
+  elseif self.state.view == "today" then foot = { dim, (it and "enter go  o open  space read  " or "") .. "tab views  ? keys" }
   elseif lists then foot = { dim, (it and "enter dispatch  o open  space read  " or "") .. "/ filter  m mine  tab views  ? keys" }
   elseif not it or it.kind == "fold" then foot = { dim, "enter lists them  tab views  ? keys" }
   else
@@ -738,10 +857,10 @@ function Queue:draw(frame)
   put(frame, 1, h, w, { foot })
 end
 
--- The form takes every key while it is open, and e in it alone.
+-- The form and a menu take every key while one is open, and e is the form's alone.
 keys["e"] = function() end
 for name, run in pairs(keys) do
   Queue.keys[name] = function(self)
-    if self.cache.form then board.form_key(self, name) else run(self) end
+    if self.cache.form then board.form_key(self, name) elseif self.cache.menu then menu.key(self, name) else run(self) end
   end
 end

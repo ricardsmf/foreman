@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
+	"time"
 
 	"foreman/internal/eventlog"
 	"foreman/internal/github"
@@ -20,9 +21,11 @@ import (
 
 // A Glance is the part of the queue a status line shows.
 type Glance struct {
-	// Pid is the foreman whose queue wrote it. Once that one is gone nothing keeps the file, and
-	// it is read as no glance at all.
-	Pid int `json:"pid"`
+	// Pid is the foreman whose queue wrote it, or At when the block's upkeep did, which has no
+	// process that stays. Once that one is gone, or At is older than GlanceKept, nothing keeps the
+	// file, and it is read as no glance at all.
+	Pid int       `json:"pid,omitempty"`
+	At  time.Time `json:"at,omitzero"`
 	// Needs and Review are the items under needs you and under review, by dismissKey.
 	Needs  []string `json:"needs,omitempty"`
 	Review []string `json:"review,omitempty"`
@@ -36,6 +39,14 @@ type GlancePr struct {
 	// Says is what the PR waits on, or what someone else last did on it.
 	Says  string `json:"says"`
 	Group Group  `json:"group"`
+}
+
+// GlanceKept is how long a glance with no process behind it is believed: many polls of the block.
+const GlanceKept = 2 * time.Minute
+
+// Kept is whether something still keeps the glance.
+func (g Glance) Kept(now time.Time) bool {
+	return g.Pid != 0 && PidRuns(g.Pid) || now.Sub(g.At) < GlanceKept
 }
 
 func GlanceFile() string { return filepath.Join(filepath.Dir(paths.StateFile), "glance.json") }

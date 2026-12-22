@@ -8,7 +8,8 @@ import (
 	"foreman/internal/config"
 )
 
-// Jira writes: a ticket's status and assignee, changed only from the board's ^w and ^y. The
+// Jira writes: a ticket's status and assignee, changed from the board's ^w and ^y and by
+// foreman status and assign. The
 // MCP's own tools take them (transitionJiraIssue, editJiraIssue); the lists to pick from are
 // operations behind its executeRead tool, named by its discover tool.
 

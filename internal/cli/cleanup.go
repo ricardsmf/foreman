@@ -20,9 +20,13 @@ import (
 func RunCleanup(argv []string, out io.Writer) error {
 	fs := newFlags("cleanup")
 	dryRun := fs.Bool("dry-run", false, "")
+	asJSON := fs.Bool("json", false, "")
 	keys, err := parseFlags(fs, argv, -1)
 	if err != nil {
 		return err
+	}
+	if *asJSON && len(keys) > 0 {
+		return usageError(errors.New("--json lists every candidate, and takes no KEY"))
 	}
 	keys, onlyHosts, err := cleanup.OnHosts(keys, *dryRun, out)
 	if err != nil || onlyHosts {
@@ -39,6 +43,9 @@ func RunCleanup(argv []string, out io.Writer) error {
 	found := cleanup.Candidates(ctx, jira, state.Load(), states)
 	if found.Err != nil {
 		return found.Err
+	}
+	if *asJSON {
+		return printJSON(out, candidatesOf(found))
 	}
 	for _, f := range found.Failed {
 		fmt.Fprintln(os.Stderr, "couldn't check "+f)
@@ -68,6 +75,27 @@ func RunCleanup(argv []string, out io.Writer) error {
 	return nil
 }
 
+// A candidateInfo is a dispatch cleanup can remove, as --json lists it.
+type candidateInfo struct {
+	Key    string   `json:"key"`
+	Dir    string   `json:"dir"`
+	Notes  []string `json:"notes"`  // why it is over, and what speaks against removing it
+	Picked bool     `json:"picked"` // cleanup with no KEY removes it
+}
+
+type candidateList struct {
+	Candidates []candidateInfo `json:"candidates"`
+	Failed     []string        `json:"failed,omitempty"` // those that couldn't be checked, and why
+}
+
+func candidatesOf(found cleanup.Msg) candidateList {
+	list := candidateList{Candidates: []candidateInfo{}, Failed: found.Failed}
+	for _, c := range found.Candidates {
+		list.Candidates = append(list.Candidates, candidateInfo{c.Key, paths.Tilde(c.Dir), candidateNotes(c), cleanup.DefaultPicked(c)})
+	}
+	return list
+}
+
 // pickCandidates is the candidates named by keys, or with none named, those ^x ticks unasked.
 func pickCandidates(all []cleanup.Candidate, keys []string) ([]cleanup.Candidate, error) {
 	var picked []cleanup.Candidate
@@ -95,6 +123,9 @@ func candidateNotes(c cleanup.Candidate) []string {
 	notes := []string{c.Reason}
 	if c.Main {
 		notes = append(notes, "checkout stays")
+	}
+	if c.Scratch {
+		notes = append(notes, "no repo: its scratch directory")
 	}
 	if c.Dirty {
 		notes = append(notes, "uncommitted changes")

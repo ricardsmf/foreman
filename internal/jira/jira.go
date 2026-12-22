@@ -15,6 +15,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"foreman/internal/config"
+	"foreman/internal/platform"
 )
 
 type Issue struct {
@@ -64,6 +65,9 @@ func (j *Jira) conn(ctx context.Context) (*Mcp, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if j.Mcp == nil {
+		if platform.Offline {
+			return nil, errors.New("Jira is offline")
+		}
 		// Connecting may run the browser sign-in, which outlasts a single call's timeout.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 6*time.Minute)
 		defer cancel()

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"foreman/internal/queue"
 	"foreman/internal/state"
@@ -52,7 +53,7 @@ func ReadGlance() *queue.Glance {
 		return nil
 	}
 	var g queue.Glance
-	if json.Unmarshal(b, &g) != nil || g.Pid == 0 || !queue.PidRuns(g.Pid) {
+	if json.Unmarshal(b, &g) != nil || !g.Kept(time.Now()) {
 		return nil
 	}
 	return &g

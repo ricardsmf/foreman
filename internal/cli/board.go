@@ -37,7 +37,8 @@ var (
 	openPrs = github.OpenPrs
 )
 
-func newJira() *jira.Jira {
+// newJira is a connection to Jira, made at its first call; tests put a fake here.
+var newJira = func() *jira.Jira {
 	return &jira.Jira{Log: func(l string) { fmt.Fprintln(os.Stderr, l) }}
 }
 
@@ -53,6 +54,11 @@ type ticketInfo struct {
 	Type     string   `json:"type,omitempty"`
 	Priority string   `json:"priority,omitempty"`
 	URL      string   `json:"url"`
+}
+
+func ticketInfoOf(i jira.Issue) ticketInfo {
+	return ticketInfo{i.Key, tui.DisplayTitle(i.Summary), tui.TitleTags(i.Summary), i.Status, i.Category,
+		i.Assignee, i.Mine, i.Type, i.Priority, config.Site + "/browse/" + i.Key}
 }
 
 type prInfo struct {
@@ -79,6 +85,7 @@ func printJSON(out io.Writer, v any) error {
 func RunTickets(argv []string, out io.Writer) error {
 	fs := newFlags("tickets")
 	asJSON := fs.Bool("json", false, "")
+	upkeep := fs.Bool("upkeep", false, "")
 	args, err := parseFlags(fs, argv, -1)
 	if err != nil {
 		return err
@@ -88,10 +95,16 @@ func RunTickets(argv []string, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("Jira: %w", err)
 	}
+	if *upkeep {
+		ctx, cancel := context.WithTimeout(context.Background(), jira.Timeout)
+		defer cancel()
+		jc := newJira()
+		defer jc.Close()
+		keepTickets(ctx, jc, issues, os.Stderr)
+	}
 	infos := []ticketInfo{}
 	for _, i := range issues {
-		infos = append(infos, ticketInfo{i.Key, tui.DisplayTitle(i.Summary), tui.TitleTags(i.Summary), i.Status, i.Category,
-			i.Assignee, i.Mine, i.Type, i.Priority, config.Site + "/browse/" + i.Key})
+		infos = append(infos, ticketInfoOf(i))
 	}
 	if *asJSON {
 		return printJSON(out, struct {

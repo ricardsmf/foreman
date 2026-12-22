@@ -198,6 +198,30 @@ func (c rexCLI) CreateSession(label, window string, layout Layout) (string, erro
 	return made.ID, err
 }
 
+func (rexCLI) Flavors() ([]string, error) {
+	out, err := shell.Run("", "rex", "block", "types", "--json")
+	if err != nil {
+		return nil, err
+	}
+	var types struct {
+		Creators []struct {
+			Flavors []struct {
+				Flavor string `json:"flavor"`
+			} `json:"flavors"`
+		} `json:"creators"`
+	}
+	if err := json.Unmarshal([]byte(out), &types); err != nil {
+		return nil, err
+	}
+	var flavors []string
+	for _, c := range types.Creators {
+		for _, f := range c.Flavors {
+			flavors = append(flavors, f.Flavor)
+		}
+	}
+	return flavors, nil
+}
+
 func (rexCLI) Kill(session string) error {
 	host, id := SplitSession(session)
 	_, err := shell.Run("", "rex", rexOn(host, "kill", id)...)

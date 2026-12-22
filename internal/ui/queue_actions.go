@@ -6,21 +6,16 @@ package ui
 import (
 	"cmp"
 	"fmt"
-	"os"
 	"os/exec"
-	"path/filepath"
-	"slices"
 
 	tea "charm.land/bubbletea/v2"
 
 	"foreman/internal/agents"
 	"foreman/internal/browser"
 	"foreman/internal/dispatch"
-	"foreman/internal/eventlog"
 	"foreman/internal/evidence"
 	"foreman/internal/github"
 	"foreman/internal/place"
-	"foreman/internal/platform"
 	"foreman/internal/queue"
 	"foreman/internal/rex"
 	"foreman/internal/shell"
@@ -54,18 +49,7 @@ func (q *Queue) open(it queue.Item) tea.Cmd {
 // its title or branch.
 // One I dropped from the queue isn't listed, but it is closed, so it is built from the state.
 func (q *Queue) prAgent(p github.Pr) (queue.Item, bool) {
-	key := state.FixKey(p.Key)
-	if _, fixing := q.State.Dispatched[key]; !fixing {
-		key = github.JiraKey(p, nil)
-	}
-	d, ok := q.State.Dispatched[key]
-	if key == "" || !ok {
-		return queue.Item{}, false
-	}
-	if n := slices.IndexFunc(q.all, func(it queue.Item) bool { return it.Kind == queue.AgentItem && it.Key == key }); n >= 0 {
-		return q.all[n], true
-	}
-	return queue.Item{Kind: queue.AgentItem, Key: key, Title: d.Title, Session: d.Session, Dir: d.Dir}, true
+	return dispatch.PrAgent(q.State, q.all, p)
 }
 
 // mergeBase has the agent on a conflicting PR's branch merge the PR's base in: the one fixing the
@@ -89,7 +73,7 @@ func (q *Queue) mergeBase(it queue.Item) tea.Cmd {
 	state := q.State
 	q.say(fmt.Sprintf("Telling %s to merge %s into #%d…", agent.Key, p.Base, p.Number), tui.Subtext)
 	return tea.Sequence(func() tea.Msg {
-		said, err := deliverConflict(state, agent, p)
+		said, err := dispatch.DeliverConflict(state, agent, p)
 		if err != nil {
 			return queueStatusMsg{text: fmt.Sprintf("Merging %s into #%d: %s", p.Base, p.Number, shell.FirstLine(err.Error())), color: tui.Red}
 		}
@@ -117,7 +101,7 @@ func (q *Queue) fixThreads(it queue.Item) tea.Cmd {
 	state := q.State
 	q.say(fmt.Sprintf("Telling %s to address #%d's review threads…", agent.Key, p.Number), tui.Subtext)
 	return tea.Sequence(func() tea.Msg {
-		said, err := deliverThreads(state, agent, p)
+		said, err := dispatch.DeliverThreads(state, agent, p)
 		if err != nil {
 			return queueStatusMsg{text: fmt.Sprintf("Review threads of #%d: %s", p.Number, shell.FirstLine(err.Error())), color: tui.Red}
 		}
@@ -128,15 +112,7 @@ func (q *Queue) fixThreads(it queue.Item) tea.Cmd {
 // branchAgent is the agent on the PR's branch: the one fixing the PR, else its ticket's, while its
 // worktree is on that branch.
 func (q *Queue) branchAgent(p github.Pr) (queue.Item, bool) {
-	agent, ok := q.prAgent(p)
-	if !ok {
-		return queue.Item{}, false
-	}
-	d := q.dispatchOf(agent)
-	if _, branch, _ := place.Of(d).Work(agent.Key, d); branch != p.Branch {
-		return queue.Item{}, false
-	}
-	return agent, true
+	return dispatch.BranchAgent(q.State, q.all, p)
 }
 
 // dispatchOf is the item's dispatch as the state has it, in the directory its row names.
@@ -144,64 +120,6 @@ func (q *Queue) dispatchOf(it queue.Item) state.Dispatched {
 	d := q.State.Dispatched[it.Key]
 	d.Dir = it.Dir
 	return d
-}
-
-func deliverConflict(s state.State, agent queue.Item, p github.Pr) (string, error) {
-	return tellAgent(s, agent, dispatch.ConflictAsk(p), fmt.Sprintf("merge %s into #%d", p.Base, p.Number))
-}
-
-// threadsFile is where a PR's review threads are written for the agent on its branch to read.
-func threadsFile(key string) string { return filepath.Join(state.EvidenceDir(key), "threads.md") }
-
-// threadsAsk is what the agent on a PR's branch is told when the PR has review threads to answer,
-// which file holds. One line, as a pane takes it.
-func threadsAsk(p github.Pr, file string) string {
-	address := fmt.Sprintf("PR #%d, on this branch, has review threads to answer: they are in %s, with the PR's reviews and conversation. "+
-		"Address each unresolved thread, and each review comment that asks for a change, keeping to the PR's scope; one you think is wrong or already handled, leave the code as it is and say why. "+
-		"Then build, run the tests and linters that cover what you touched, and commit. ", p.Number, file)
-	if !dispatch.PublishesFix(p.Mine, p.Branch) {
-		return address + "Don't push, reply to or resolve comments. Say in your report what you did about each thread."
-	}
-	return address + "Once they are green, push the branch with a plain `git push`, never with force; reply on each thread you addressed with what changed, or why you left the code as it is; resolve the threads you fixed; and update the PR description where your change makes it wrong (`gh api graphql` has `addPullRequestReviewThreadReply` and `resolveReviewThread`). " +
-		"With one still red, don't push, reply or resolve, and say in your report which one and why. " + dispatch.AskFirst + " Say in your report what you did about each thread, and what you pushed and posted."
-}
-
-// deliverThreads writes the PR's discussion, as a fix's prompt has it, beside the agent's report,
-// and tells the agent to address its threads.
-func deliverThreads(s state.State, agent queue.Item, p github.Pr) (string, error) {
-	d, err := github.Discussion(p)
-	if err != nil {
-		return "", err
-	}
-	file := threadsFile(agent.Key)
-	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
-		return "", err
-	}
-	text := fmt.Sprintf("# Review threads on %s#%d\n\n%s", p.Repo, p.Number, github.DiscussionMarkdown(d))
-	if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
-		return "", err
-	}
-	on := s.Dispatched[agent.Key]
-	if file, err = place.Of(on).Hand(on, file); err != nil {
-		return "", err
-	}
-	return tellAgent(s, agent, threadsAsk(p, file), fmt.Sprintf("address #%d's review threads", p.Number))
-}
-
-// tellAgent types the ask into the agent's pane, or resumes a closed agent on it, and logs what it
-// was told.
-func tellAgent(s state.State, agent queue.Item, ask, what string) (string, error) {
-	said := "✓ Told " + agent.Key + " to " + what
-	if agent.Agent == "" {
-		if _, err := dispatch.Resume(s, agent.Key, agent.Title, agent.Dir, ask); err != nil {
-			return "", err
-		}
-		said = "✓ Resumed " + agent.Key + " to " + what
-	} else if err := rex.SendToAgent(agent.Session, agent.Block, ask); err != nil {
-		return "", err
-	}
-	_ = eventlog.Append(agent.Key, eventlog.Entry{By: eventlog.ByMe, Kind: eventlog.KindReply, Text: what})
-	return said, nil
 }
 
 // requestForm asks the board to open its dispatch form on the PR's ticket. A PR that names no
@@ -308,38 +226,14 @@ func (q *Queue) openDiff(it queue.Item) tea.Cmd {
 	}, show)
 }
 
-// showEvidence writes the key's evidence page and opens it: in a new tab of the browser already in
-// this Rex tab, or else in a browser split right of the board's pane. Outside Rex, or without
-// terminal-browser, the media open in their default apps.
+// showEvidence opens the key's evidence beside the board.
 func showEvidence(key, title string, media []string) tea.Msg {
-	dir := state.EvidenceDir(key)
-	page := filepath.Join(dir, evidence.PageName)
-	fallback := func() tea.Msg {
-		if len(media) == 0 {
-			return queueStatusMsg{text: "No screenshots or video for " + key + ", and no terminal-browser to show its captures", color: tui.Overlay}
-		}
-		if err := platform.OpenFiles(media...); err != nil {
-			return queueStatusMsg{text: "Opening " + key + "'s evidence: " + err.Error(), color: tui.Red}
-		}
+	said, err := evidence.Show(key, title, media)
+	if err != nil {
+		return queueStatusMsg{text: err.Error(), color: tui.Red}
+	}
+	if said == "" {
 		return nil
 	}
-	block, ls, ok := browser.BesideBoard()
-	if !ok {
-		return fallback()
-	}
-	html, err := evidence.Page(dir, key, title)
-	if err == nil {
-		err = os.WriteFile(page, []byte(html), 0o644)
-	}
-	if err != nil {
-		return queueStatusMsg{text: "Writing " + key + "'s evidence page: " + err.Error(), color: tui.Red}
-	}
-	newTab, err := browser.ShowBeside(block, ls, page)
-	if err != nil {
-		return queueStatusMsg{text: "Opening " + key + "'s evidence: " + shell.FirstLine(err.Error()), color: tui.Red}
-	}
-	if newTab {
-		return queueStatusMsg{text: "✓ Opened " + key + "'s evidence in a new tab of the browser beside", color: tui.Green}
-	}
-	return queueStatusMsg{text: "✓ Opened " + key + "'s evidence beside the board", color: tui.Green}
+	return queueStatusMsg{text: said, color: tui.Green}
 }

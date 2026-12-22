@@ -11,7 +11,7 @@ foreman queue               # the same, opened on the queue alone
 foreman OO                  # another project
 foreman 'assignee = currentUser() AND statusCategory != Done'
 foreman --logout            # forget the Atlassian sign-in
-foreman open                # go to the foreman Rex session, starting it when it isn't running
+foreman open                # go to the foreman Rex session, starting it when it isn't running, on foreman's block
 foreman dispatch --repo foreman 'Add a --verbose flag'   # a task, no ticket
 foreman dispatch 'What does Rex do on cmd+k?'             # a task with no repo
 foreman repos               # the repos a dispatch takes, each with the agent it starts on
@@ -40,7 +40,9 @@ The board draws on the terminal its output goes to. Where that is no terminal, i
 agent's shell, foreman starts no board: a word that isn't a command would have been read as a Jira
 project or a search, so a misspelt command fails there, named, with the list of commands.
 
-`foreman open` goes to the `foreman` Rex session, starting it if it isn't running. In Rex,
+`foreman open` goes to the `foreman` Rex session, starting it if it isn't running: one pane of
+foreman's [block](#the-queue-block), or, where Rex's config doesn't declare that, of the board and the
+queue. In Rex,
 `cmd+alt+j` (the `foreman` action in `~/.config/rex/init.lua`) runs `foreman open --print`, which
 prints the session's ID instead of showing it, and selects that session in the app the key was
 pressed in.
@@ -147,8 +149,9 @@ reading pane's place. Type to filter, `↑↓` pick, `enter` set, `esc` back.
 - After the change the board reads the ticket back and its row shows the new status or assignee
   where it is; the next reload sorts it. A failure is shown on the status line and the picker stays
   open.
-- These are the only Jira writes foreman makes, and only from these keys: no command does them, so
-  agents can't. They go through the MCP's `transitionJiraIssue` and `editJiraIssue`; the
+- These are the only Jira writes foreman makes. `foreman status KEY STATUS` and `foreman assign KEY WHO`
+  make them too, which is how the [block](#the-queue-block)'s `^w` and `^y` do: an agent could run
+  them, and what it is dispatched with tells it to leave the ticket alone. They go through the MCP's `transitionJiraIssue` and `editJiraIssue`; the
   sign-in's `write:jira:agent-interface` scope covers them.
 
 ## Dispatching
@@ -322,21 +325,33 @@ What the queue shows and does, as commands. KEY is a dispatch's key (`FLD-1700`,
 Options go before or after KEY, except `reply`'s, which go before it.
 
 ```
-foreman agents [--json] [--prs]     every agent by queue group; --prs adds my open PRs
+foreman agents [--json] [--prs] [--upkeep]
+                                    every agent by queue group; --prs adds my open PRs
 foreman report KEY                  the report and the paths of its evidence; fails when there is none
 foreman screen [--lines N] KEY      the end of the agent's pane, 40 lines (0: all), and its seen token
 foreman reply [--now] [--seen TOKEN] KEY TEXT|-
                                     paste TEXT in the agent's pane and press enter, as the queue's f
 foreman wait [--timeout D] KEY      block until the agent stops working or asks (default 30m), say why
-foreman tickets [--json] [PROJECT | JQL]
+foreman tickets [--json] [--upkeep] [PROJECT | JQL]
                                     the tickets the board opens on, or that project's or search's
 foreman prs [--json]                the open PRs of the repos checked out here, as the board lists them
 foreman show KEY|REPO#N             a ticket, or a PR, as the markdown an agent gets
+foreman status [--json] KEY [STATUS]
+                                    the statuses Jira lets the ticket take now, or move it to STATUS
+foreman assign [--json] [--find TEXT] KEY [me | none | WHO]
+                                    who the ticket can go to, or assign it
+foreman diff [--beside] KEY         the agent's work in git's pager, here or in a pane beside this one
+foreman codiff KEY                  that work in codiff beside the agent's pane, as the queue's r
+foreman evidence KEY                its screenshots, videos and captures in a browser beside this pane
+foreman log [--dispatch ID] KEY     what the event log has of KEY's last dispatch, or of ID
+foreman tell merge-base|threads PR  have the agent on my PR's branch merge its base in, or address its
+                                    review threads, as the queue's m and t
 foreman reviewed [--pr] KEY         take the agent, or my PR, out of what waits on me, as the queue's x
 foreman resume KEY                  reopen a closed agent on its latest conversation, print its session
 foreman close [--now] KEY           close the agent's session, as the queue's K
 foreman close --drop KEY            take a closed agent off the queue
-foreman cleanup [--dry-run] [KEY…]  list finished dispatches and remove what ^x ticks, or only KEY…
+foreman cleanup [--dry-run | --json] [KEY…]
+                                    list finished dispatches and remove what ^x ticks, or only KEY…
 foreman oracle [--stays-green] NAME red|green [NOTE]
                                     from an agent: record the result of running an oracle
 foreman today [--json]              the dispatches in progress, my tickets no agent is on yet, what got done
@@ -373,6 +388,17 @@ foreman stats [--days N] [--by ticket|repo] [--json]
   `category`, `assignee`, `mine`, `type`, `priority` and `url`; `prs --json` gives `prs`, each with its
   `key`, `title`, `status`, `category`, `author`, `requested` (my review is), `mine`, `branch`,
   `failing` checks, `since` and `url`. `truncated` says there were more than the 500 the board loads.
+- `--upkeep` has a read do what the queue does as it polls, and say on stderr, after `upkeep: `, what
+  came of it. With `agents` it logs new reports, records sessions found by their label and keeps the
+  [status line](#an-agents-status-line)'s glance; with `--prs` it also logs the PRs that opened or ended
+  and [removes the worktrees](#cleaning-up) of those that ended; with `tickets` it logs the dispatched
+  tickets that are Done and drops from the queue the closed agents whose work is over.
+- `status` takes a status, a transition's name or its id, and `assign` a name, an e-mail or an account
+  id; a name two share is refused. With `--json`, a list is `choices`, each with its `id`, `name` and
+  `note`, and a change is `said` and the `ticket` as Jira has it after.
+- `tell` exits 3 when no agent is on the PR's branch, and for `merge-base` prints what a fix would be told.
+- `diff --beside` says so rather than open a pane when nothing changed, and keeps the pane open when
+  git's pager quits at once.
 - `reviewed` lasts until the agent or the PR has something new. `close` refuses a working agent
   unless `--now`, and a closed one unless `--drop`, which leaves its worktree and report.
 - `wait` gives an agent that isn't working ten seconds to start, so `reply` then `wait` waits for the
@@ -382,11 +408,12 @@ foreman stats [--days N] [--by ticket|repo] [--json]
   done or closed), then the report's first line; 2 blocked (blocked or error), then what its pane
   asks, the lines a seen token covers reaching up to the top of a taller prompt, and the seen token
   as `screen` prints it; 4 still working when the timeout ran out. 1 is a failure to wait, as for an unknown KEY.
-- `cleanup` never forces: git refuses a worktree with changes, and branches stay.
+- `cleanup` never forces: git refuses a worktree with changes, and branches stay. `--json` removes nothing:
+  it gives `candidates`, each with its `key`, `dir`, `notes` and whether it would be `picked`, and `failed`.
 - `today` prints the queue's [today](#today) view, and with `--json` gives `since`, the start of
   yesterday, and `inProgress`, `upNext` and `done`: rows with a `key`, `kind`, `title`, `repo` and
   `url`, and a dispatch in progress its `state`, a ticket its `status`, one done `what` ended it
-  and `at` when. It is there for a script that sums the day up. It reads Rex's sessions, the
+  and `at` when, with the `dispatch` that `log` takes. It is there for a script that sums the day up. It reads Rex's sessions, the
   event log and Jira, for the default project's open tickets; when Jira doesn't answer, `upNext`
   is empty and stderr says why.
 - `stats` prints the queue's [stats](#stats) view, and with `--json` gives `days`, `since`, `by`,
@@ -880,8 +907,8 @@ FLD-1704 · #1395 conflicts with develop · elsewhere 2 need you, 1 to review
   every 10 seconds.
 - The command calls neither Rex nor GitHub. It reads the dispatch from `state.json`, by the pane
   it runs in (`REX_BLOCK`), else by the directory Claude Code started in, and the rest from
-  `glance.json` beside it, which the board rewrites when its queue changes. With no board
-  running, the line is the dispatch alone.
+  `glance.json` beside it, which the board or the [block](#the-queue-block) rewrites when its queue
+  changes. With neither open, the line is the dispatch alone.
 - An agent dispatched before this has no line until the queue resumes it.
 
 ## Cleaning up
@@ -905,7 +932,8 @@ It goes with `git worktree remove`, never `--force`, its reports and evidence wi
 finished agent's Rex session is closed, as `^x` does. The branch is deleted only when its tip is
 the PR's head on GitHub, so nothing is lost; otherwise it stays, and a ticket's next dispatch goes
 back to it. The status line names what went and, once each, what stayed and why. Nothing runs in
-the background: with no board or queue open, nothing is removed until one loads the PRs again.
+the background: with no board, queue or [block](#the-queue-block) open, nothing is removed until one
+loads the PRs again.
 
 `^x` lists the dispatches whose ticket is Done, whose PR is merged or closed (a ticket's or a
 task's own PR too), or whose task's session is closed. Those with
@@ -985,26 +1013,26 @@ rex block new --split below --ratio 25 com.ricardsmf.needsyou.strip
 
 ### The queue block
 
-**Foreman: Queue and Board** (`com.ricardsmf.foremanqueue.queue`) is foreman drawn by Rex itself,
-with no foreman running in the pane. It has three views, which `tab` goes through:
+**Foreman** (`com.ricardsmf.foremanqueue.queue`) is foreman drawn by Rex itself, with no foreman
+running in the pane; `foreman open` starts it. It has five views, which `tab` goes through:
 [the queue](#queue), the agents and my open PRs by what they wait on; the board's tickets, under
-their statuses; and its PRs, my review requests, mine and others'. What the selected row holds is
-beside the list from 100 columns; below that `space` swaps the list for it.
+their statuses; its PRs, my review requests, mine and others'; [today](#today); and the
+[stats](#stats). What the selected row holds is beside the list from 100 columns; below that
+`space` swaps the list for it.
 
 ```
 rex block new com.ricardsmf.foremanqueue.queue
 ```
 
-It is on its way to being all of foreman's screen. Until then `foreman` and `foreman open` stay as
-they are, and these are only there: a ticket's status and assignee, which [no command
-sets](#changing-a-ticket) and so a block can't, the cleanup list (`^x`), the diff, codiff, pausing an
-agent's notifications, Today, Stats, `$EDITOR` and more than one line in the form, and what the queue
-does on its own as it polls (noting reports and PRs for the log, passing a PR's news to the agent on
-it, cleaning up).
+It has what the board and the queue do, less two things. Rex's prompt gives one line, so the
+form's text is one line, with no `$EDITOR`; and a Lua block has no program status, so nothing marks
+its session in the session picker. `foreman` still draws the board and the queue in a terminal.
 
-Agents are read every 5 seconds, and my PRs in the queue every 5 minutes, as the tickets or the PRs
-are while their view shows. `^r` reads everything again. A view that failed to load waits for
-`^r`, since Jira's failure may be a sign-in, which opens the browser.
+Agents are read every 5 seconds, my PRs in the queue and the tickets every 5 minutes, as the PRs
+are while their view shows, and today and the stats every minute while theirs does. The first
+three do the [upkeep](#reading-and-steering-agents) too, so it goes on while a block is open, and the
+last line says what it removed. `^r` reads everything again. A view of the board that failed to load
+waits for `^r`, since Jira's failure may be a sign-in, which opens the browser.
 
 In every view:
 
@@ -1016,6 +1044,7 @@ In every view:
 | `^d` `^u` | scroll what you read |
 | `o` | open its PR or ticket in a browser beside the block |
 | `t` | a new [task](#tasks) |
+| `^x` | the finished worktrees, to [clean up](#cleaning-up): `space` ticks, `a` all, `enter` removes the ticked |
 | `^r`, `?` | read everything again; list the keys |
 
 On tickets and PRs:
@@ -1027,6 +1056,7 @@ On tickets and PRs:
 | `/` | filter by words, as the board's; `esc` clears it |
 | `m` | mine; on PRs, my review requested, mine, all |
 | `a` | one assignee's, or author's, then the next |
+| `^w` `^y` | [change](#changing-a-ticket) a ticket's status or its assignee, in a menu; `/` there finds someone |
 
 The form has the [board's](#dispatching) fields and defaults: `↑``↓` pick one, `←``→` or `space` change it,
 `/` finds a repo by name, `e` writes the context or the task, `enter` dispatches and `esc` leaves. A
@@ -1043,12 +1073,24 @@ On the queue:
 | `x` | mark reviewed (`foreman reviewed`) |
 | `K` twice | close the session (`foreman close`), or drop a closed agent |
 | `c` | list the closed agents, or fold them |
+| `d` | its diff, in git's pager in a pane beside the block (`foreman diff`) |
+| `r` | that diff in [codiff beside the agent](#reviewing-work-before-its-pr) |
+| `v` | its [screenshots, videos and captures](#reports-and-evidence) |
+| `p` | a [port](#ports) its session listens on; again, the next |
+| `m` | have the agent on a PR that [conflicts](#a-pr-that-conflicts) merge its base in |
+| `T` | have the agent on a PR with [review threads](#a-pr-with-review-threads) address them |
+
+With no agent on the PR's branch, `m` and `T` open the form on a fix.
+
+On today, `enter` goes to the agent of a dispatch in progress, opens the form on a ticket up next and
+the page of what is done; `s` goes to the agent. On the stats, `←``→` turn to today, 7 days or 30
+days, and `g` counts by repo or by ticket.
 
 Scripts and other blocks can call it, as `rex block call -b BLOCK METHOD JSON`:
 
 | Method | Arguments | |
 | --- | --- | --- |
-| `list` | `view` | what the queue shows, or with `tickets` or `prs` that view's rows |
+| `list` | `view` | what the queue shows, or with `tickets`, `prs`, `today` or `stats` that view's rows |
 | `select` | `key`, `view` | put the cursor on a row of the view shown, or of `view` |
 | `dispatch` | `task`, `ticket`, `pr`, `repo`, `agent` | start an agent; answers at once, and a notification says how it ended |
 | `reply` | `key`, `text`, `seen` | reply to an agent; refused on a prompt it knows of |
@@ -1059,7 +1101,8 @@ None of them presses a key in a pane: answering a prompt takes `y` or `n`, typed
 ### Block types in Lua
 
 The strip is `rex/needs_you.lua` and the queue block `rex/foreman_queue.lua`, with its board in
-`rex/foreman_board.lua`, over what they share in `rex/foreman_agents.lua`. Block types written in Lua take Rex server 1.1.0-preview.2;
+`rex/foreman_board.lua`, today and the stats in `rex/foreman_day.lua` and its menus in
+`rex/foreman_menu.lua`, over what they share in `rex/foreman_agents.lua`. Block types written in Lua take Rex server 1.1.0-preview.2;
 `rex/foreman.lua` declares both beside `foreman rex-plugin`, and an older server goes without. Rex
 calls that API experimental and doesn't document it yet. What it took to find out:
 
@@ -1075,8 +1118,8 @@ calls that API experimental and doesn't document it yet. What it took to find ou
   among them. The blocks look up the client that owns them with `rex api call session.list_blocks`,
   since a plugin isn't attached to the session that takes, and ask it with `client.perform`.
 - Rex restarts a Lua plugin when its own module changes, not one that module requires: after an edit
-  to `rex/foreman_agents.lua` or `rex/foreman_board.lua`, `touch` those that require it before
-  `rex config reload`.
+  to another file of `rex/`, `touch` `rex/foreman_queue.lua`, and `rex/needs_you.lua` for
+  `rex/foreman_agents.lua`, before `rex config reload`.
 - `self:input` takes a `title` and the `text` it starts with, and gives one line.
 
 ## Config
@@ -1114,7 +1157,9 @@ the directories whose checkouts are the repos, `~/work/code` and `~/projects` by
 - `~/.local/state/foreman/glance.json` is what [an agent's status line](#an-agents-status-line)
   reads of the queue: the keys under **needs you** and **review**, and for each dispatch the PR on
   its branch with what it waits on. The board writes it, with its own pid, when its queue
-  changes; one whose pid no longer runs is read as none.
+  changes, and `agents --upkeep` with the time, `at`; one whose pid no longer runs, or whose `at` is two
+  minutes old, is read as none. `prs.json` beside it has my PRs as `agents --prs --upkeep` last loaded
+  them, for the glances in between.
 - What happens in each dispatch is appended to `~/.local/state/foreman/events.jsonl`, one JSON
   line per event, which nothing rewrites or removes: a cleanup or the key's next dispatch keeps it.
 
@@ -1179,7 +1224,8 @@ holds. A package imports only packages below it here:
 
 Tests sit beside their package. What several packages' tests share is in `testkit`, and each fake
 is in a `*test` package under the one it fakes (`rex/rextest`, `jira/jiratest`, …). Every test
-package's `TestMain` calls `testkit.Main`, which gives the run a state file of its own.
+package's `TestMain` calls `testkit.Main`, which gives the run a state file of its own and keeps it from
+signing in to Jira.
 
 Every call to Rex goes through `rex.Client`; `rexCLI` (`internal/rex/cli.go`, and `hosts_cli.go`
 for an agent host) is the only code that runs `rex`, and the tests put `rextest`'s fake in its

@@ -46,6 +46,12 @@ func TestOpenHome(t *testing.T) {
 	if strings.Contains(f.Calls[0], "split") {
 		t.Errorf("the session has a split: %s", f.Calls[0])
 	}
+	// Where Rex's config declares foreman's block, that.
+	f = rextest.Use(t)
+	f.Types = []string{homeBlock}
+	if _, err := openHome("/bin/foreman"); err != nil || len(f.Calls) != 1 || !strings.Contains(f.Calls[0], `"flavor":"`+homeBlock+`"`) || strings.Contains(f.Calls[0], "/bin/foreman") {
+		t.Errorf("with the block: %v, calls %v", err, f.Calls)
+	}
 	f = rextest.Use(t, rex.Session{ID: "s1", Label: "foreman"})
 	if id, err := openHome("/bin/foreman"); err != nil || id != "s1" || len(f.Calls) != 0 {
 		t.Errorf("running: openHome = %q, %v, calls %v; want its ID and no call", id, err, f.Calls)

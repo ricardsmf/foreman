@@ -12,8 +12,8 @@ Rex. `README.md` is the spec: a change in behaviour updates its section in the s
   `testkit.Main`, or its tests write the real `~/.local/state/foreman/state.json`.
 - `~/.config/rex/init.lua` loads `rex/foreman.lua`, which declares `rex/needs_you.lua` and
   `rex/foreman_queue.lua`, from the main checkout: an edit to any of them is live at the next
-  `rex config reload`, with no install; for one to `rex/foreman_agents.lua` or
-  `rex/foreman_board.lua`, `touch` the files that require it first. `internal/cli/lua_test.go`, `needs_you_test.go` and
+  `rex config reload`, with no install; for one to a file those two
+  require (`rex/foreman_*.lua`), `touch` `rex/foreman_queue.lua` and `rex/needs_you.lua` first. `internal/cli/lua_test.go`, `needs_you_test.go` and
   `foreman_queue_test.go` run them in Rex's Lua (gopher-lua) against a stand-in `rex` table.
 - `go build -o /dev/null .` checks a build. Installing to `~/.local/bin` replaces the foreman in
   use, so it waits for the user to ask.

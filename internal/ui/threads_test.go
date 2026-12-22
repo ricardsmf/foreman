@@ -64,8 +64,8 @@ func TestThreadsGoToTheAgentOnTheBranch(t *testing.T) {
 	_, _ = state.Update(func(s *state.State) {
 		s.Change("FLD-1", func(d *state.Dispatched) { d.Session, d.Agent = "s1", agents.Claude })
 	})
-	file := threadsFile("FLD-1")
-	ask := threadsAsk(p, file)
+	file := dispatch.ThreadsFile("FLD-1")
+	ask := dispatch.ThreadsAsk(p, file)
 	for _, want := range []string{"PR #7, on this branch, has review threads to answer", file, "Address each unresolved thread",
 		"Once they are green, push the branch with a plain `git push`, never with force", "reply on each thread you addressed", "resolve the threads you fixed",
 		"update the PR description where your change makes it wrong", "With one still red, don't push, reply or resolve", dispatch.AskFirst} {
@@ -78,7 +78,7 @@ func TestThreadsGoToTheAgentOnTheBranch(t *testing.T) {
 	}
 	// Someone else's PR, or a shared branch, waits for me to push, reply and resolve.
 	for _, other := range []github.Pr{{Number: 7, Branch: p.Branch}, {Number: 7, Branch: "release/3.1", Mine: true}} {
-		if ask := threadsAsk(other, file); !strings.Contains(ask, "Don't push, reply to or resolve") || strings.Contains(ask, "git push") {
+		if ask := dispatch.ThreadsAsk(other, file); !strings.Contains(ask, "Don't push, reply to or resolve") || strings.Contains(ask, "git push") {
 			t.Errorf("mine %t on %s: %s", other.Mine, other.Branch, ask)
 		}
 	}
@@ -148,7 +148,7 @@ func TestThreadsGoToTheFixAgentFirst(t *testing.T) {
 	if said := deliverNow(t, send); said != "✓ Told fix:app#7 to address #7's review threads" || !strings.HasPrefix(fake.Calls[0], "submit s2 b2 PR #7") {
 		t.Errorf("said %q, typed %q", said, fake.Calls)
 	}
-	if _, err := os.Stat(threadsFile("fix:app#7")); err != nil {
+	if _, err := os.Stat(dispatch.ThreadsFile("fix:app#7")); err != nil {
 		t.Errorf("the threads aren't beside the fix's report: %v", err)
 	}
 }

@@ -13,7 +13,7 @@ return function(kit)
   local B = {}
 
   local VIEWS = {
-    tickets = { kind = "issue", command = '"$FOREMAN_BIN" tickets --json', name = "Tickets", none = "no tickets" },
+    tickets = { kind = "issue", command = '"$FOREMAN_BIN" tickets --json --upkeep', name = "Tickets", none = "no tickets" },
     prs = { kind = "pull", command = '"$FOREMAN_BIN" prs --json', name = "PRs", none = "no open PRs" },
   }
   B.views = VIEWS
@@ -29,7 +29,7 @@ return function(kit)
 
   function B.load(self, view)
     if self.cache.jobs[view] then return end
-    kit.load(self, view, VIEWS[view].command, nil, function(out, err)
+    kit.load(self, view, VIEWS[view].command, nil, function(out, err, more)
       local got = out and kit.decode(out)
       local list = got and got[view]
       self.cache.loaded = self.cache.loaded or {}
@@ -43,13 +43,16 @@ return function(kit)
       self.cache.lists = self.cache.lists or {}
       self.cache.lists[view] = { all = list, truncated = got.truncated }
       B.filter(self)
-      kit.read(self)
+      if shown(self) == view then kit.read(self) end
+      kit.noted(self, more)
     end)
   end
 
+  -- The tickets load whatever shows: a dispatched one found Done leaves the queue.
   function B.tick(self, now)
-    local view = shown(self)
-    if VIEWS[view] and now - ((self.cache.loaded or {})[view] or -LOAD) >= LOAD then B.load(self, view) end
+    for view in pairs(VIEWS) do
+      if (view == "tickets" or view == shown(self)) and now - ((self.cache.loaded or {})[view] or -LOAD) >= LOAD then B.load(self, view) end
+    end
     if self.cache.settle and now >= self.cache.settle then
       self.cache.settle = nil
       B.fetch(self)
@@ -77,6 +80,27 @@ return function(kit)
   end
 
   function B.rows(self) return self.cache.rows or {} end
+
+  -- The ticket as Jira has it now, in its row, beside the others of its status.
+  function B.replace(self, ticket)
+    local list = (self.cache.lists or {}).tickets
+    for i, it in ipairs(list and list.all or {}) do
+      if it.key == ticket.key then
+        ticket.kind = "issue"
+        ticket.group = group_of(ticket)
+        table.remove(list.all, i)
+        local to = i
+        if ticket.group ~= it.group then
+          for n, other in ipairs(list.all) do if other.group == ticket.group then to = n + 1 end end
+        end
+        table.insert(list.all, to, ticket)
+        if self.cache.texts then self.cache.texts[kit.id_of(ticket)] = nil end
+        break
+      end
+    end
+    B.filter(self)
+    kit.read(self)
+  end
 
   -- Everyone the view's rows are assigned to, or written by, nobody first.
   local function people(self)
@@ -107,6 +131,8 @@ return function(kit)
     return "◆", plain, "its agent is idle"
   end
 
+  function B.mark(self, key) return mark(agent_of(self, key)) end
+
   -- What the header says of the view: how many rows pass, and through which filters.
   function B.summary(self)
     local view = shown(self)
@@ -124,6 +150,7 @@ return function(kit)
     text = rex.text.truncate(text, w)
     return text .. (" "):rep(w - rex.text.width(text))
   end
+  B.fit = fit
 
   -- The view as lines of { style, text } pieces, with the row each belongs to, w columns wide.
   function B.lines(self, w, at)
@@ -191,9 +218,11 @@ return function(kit)
 
   function B.fetch(self)
     local it = kit.current(self)
-    if not it or not VIEWS[shown(self)] then return end
+    if not it or not (VIEWS[shown(self)] or shown(self) == "today") then return end
     local id = kit.id_of(it)
-    kit.load(self, "detail", '"$FOREMAN_BIN" show "$KEY"', { KEY = it.key }, function(out, err)
+    -- A dispatch of today's is what the log has of it.
+    local command = it.kind == "day" and 'log --dispatch "$RUN" "$KEY"' or 'show "$KEY"'
+    kit.load(self, "detail", '"$FOREMAN_BIN" ' .. command, { KEY = it.key, RUN = it.dispatch }, function(out, err)
       local lines = kit.text(out or kit.first_line(err)).lines
       -- Its title is over the pane already.
       if out and (lines[1] or ""):match("^# ") then
@@ -238,8 +267,9 @@ return function(kit)
   end
 
   -- Opens the form on a row, or with none on a task, in the repo the row's project last used.
-  function B.open_form(self, it)
-    local form = { kind = it and it.kind or "task", row = it, worktree = true, text = "", field = "agent", loading = true }
+  function B.open_form(self, it, preset)
+    preset = preset or {}
+    local form = { kind = it and it.kind or "task", row = it, worktree = true, text = preset.text or "", fix = preset.fix, field = "agent", loading = true }
     local near = kit.current(self)
     self.cache.form = form
     load_repos(self, function(got)

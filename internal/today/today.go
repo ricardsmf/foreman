@@ -37,7 +37,7 @@ type Row struct {
 	At     *time.Time `json:"at,omitempty"`
 	URL    string     `json:"url,omitempty"`
 	// Dispatch is the dispatch's id in the event log.
-	Dispatch string `json:"-"`
+	Dispatch string `json:"dispatch,omitempty"`
 }
 
 type List struct {

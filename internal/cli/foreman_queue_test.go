@@ -35,6 +35,14 @@ func (h *stripHost) press(keys ...string) string {
 	return h.draw()
 }
 
+// show has foreman tickets or prs print board from the next load, and waits for it.
+func (h *stripHost) show(board string) *stripHost {
+	h.t.Helper()
+	h.board, h.loads = board, 0
+	h.now += 301
+	return h.settle()
+}
+
 func (h *stripHost) method(name string, args map[string]string) (*lua.LTable, error) {
 	h.t.Helper()
 	tbl := h.L.NewTable()
@@ -185,4 +193,240 @@ func TestQueueBlockFailure(t *testing.T) {
 	h.now += 6
 	h.settle()
 	wantHas(t, h.draw(), "FLD-1", "foreman agents: listing Rex sessions: no server")
+}
+
+const boardTickets = `{"tickets":[
+	{"key":"FLD-1","title":"Trim the syncs","tags":["Airtable"],"status":"In Progress","assignee":"Ana","mine":true},
+	{"key":"FLD-2","title":"Fix the login","status":"To Do","assignee":"Rui"},
+	{"key":"FLD-3","title":"Trim the logs","status":"To Do"}]}`
+
+const boardPrs = `{"prs":[
+	{"key":"app#7","title":"Trim the syncs","status":"requested","author":"ana","requested":true},
+	{"key":"app#8","title":"Fix the login","status":"in review","author":"me","mine":true}]}`
+
+// boardBlock is the block on its tickets, with agents dispatched.
+func boardBlock(t *testing.T, agents ...map[string]any) *stripHost {
+	t.Helper()
+	h := queueBlock(t, nil, agents...)
+	h.show(boardTickets).press("tab")
+	h.now++
+	h.settle()
+	return h
+}
+
+// The tickets show under their statuses, with the agent on each, and the row picked is read once
+// the cursor rests on it.
+func TestBoardLists(t *testing.T) {
+	h := boardBlock(t, queued("FLD-2", "needs you", "blocked"))
+	h.w = 160 // from which each row has room for its assignee
+	got := h.draw()
+	wantHas(t, got, "3 of 3", "In progress  1", "To do  2", "◆ Fix the login", "unassigned", "What FLD-1 says")
+	loads := h.loads
+	h.press("down", "down")
+	if h.loads != loads {
+		t.Error("it read a row the cursor passed over")
+	}
+	h.now++
+	h.settle()
+	wantHas(t, h.draw(), "What FLD-3 says")
+	h.press("up", "up")
+	h.now++
+	if h.settle(); h.loads != loads+1 {
+		t.Errorf("loaded %d times, want a row read before to be kept", h.loads-loads)
+	}
+}
+
+func TestBoardFilters(t *testing.T) {
+	h := boardBlock(t)
+	h.typed = "TRIM airtable"
+	wantHas(t, h.press("/"), "1 of 3", "FLD-1")
+	wantHas(t, h.press("esc"), "3 of 3")
+	wantHas(t, h.press("m"), "mine  ·  1 of 3")
+	wantHas(t, h.press("a"), "unassigned  ·  1 of 3", "FLD-3")
+	wantHas(t, h.press("a"), "Ana  ·  1 of 3")
+	h.typed = "nothing like it"
+	wantHas(t, h.press("/"), "nothing passes the filters")
+	h.show(boardPrs)
+	wantHas(t, h.press("tab"), "2 of 2", "Review requested", "Yours", "in review")
+	wantHas(t, h.press("m"), "requested  ·  1 of 2", "app#7")
+	wantHas(t, h.press("m"), "mine  ·  1 of 2", "app#8")
+	wantHas(t, h.press("tab", "tab", "tab"), "Nothing waits on you.")
+}
+
+// A load that failed isn't tried again on its own: it may have been a sign-in in the browser.
+func TestBoardLoadFails(t *testing.T) {
+	h := queueBlock(t, nil)
+	h.fails = "Jira: signed out"
+	h.show("")
+	h.self.RawGetString("cache").(*lua.LTable).RawSetString("lists", lua.LNil)
+	wantHas(t, h.press("tab"), "Jira: signed out", "^r tries again")
+	h.fails = ""
+	h.show(boardTickets)
+	if h.loads != 0 {
+		t.Error("it tried again")
+	}
+	wantHas(t, h.press("ctrl+r"), "3 of 3")
+}
+
+func TestBoardDispatches(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		board string
+		agent string // the state of FLD-1's agent, if it has one
+		typed string
+		keys  []string
+		want  []string
+	}{
+		{"a ticket, in its project's repo on that repo's agent", boardTickets, "", "", []string{"enter", "enter"},
+			[]string{"dispatch --notify --ticket FLD-1 --repo /w/app --agent Claude (auto)"}},
+		{"the options", boardTickets, "", "mind $X", []string{"enter", "right", "down", "space", "down", "space", "e", "enter"},
+			[]string{"dispatch --notify --ticket FLD-1 --repo /w/app --agent Claude --poteto --no-worktree -- mind $X"}},
+		{"the agent follows the repo", boardTickets, "", "", []string{"enter", "up", "up", "right", "enter"},
+			[]string{"dispatch --notify --ticket FLD-1 --repo /p/foreman --agent Claude"}},
+		{"esc dispatches nothing", boardTickets, "", "", []string{"enter", "esc"}, nil},
+		{"an open session asks first", boardTickets, "idle", "", []string{"enter", "enter"}, nil},
+		{"and takes a second enter", boardTickets, "idle", "", []string{"enter", "enter", "enter"},
+			[]string{"dispatch --notify --ticket FLD-1 --repo /w/app --agent Claude (auto) --again"}},
+		{"a closed one doesn't", boardTickets, "closed", "", []string{"enter", "enter"},
+			[]string{"dispatch --notify --ticket FLD-1 --repo /w/app --agent Claude (auto)"}},
+		{"a PR's review", boardPrs, "", "", []string{"enter", "enter"}, []string{"dispatch --notify --pr app#7 --agent Claude (auto)"}},
+		{"a PR's fix", boardPrs, "", "", []string{"enter", "down", "space", "enter"}, []string{"dispatch --notify --pr app#7 --agent Claude (auto) --fix"}},
+		{"a task needs its text", boardTickets, "", "", []string{"t", "enter"}, nil},
+		{"a task", boardTickets, "", "look at it", []string{"t", "enter", "enter"},
+			[]string{"dispatch --notify --repo /w/app --agent Claude (auto) -- look at it"}},
+		{"a task with no repo", boardTickets, "", "look at it", []string{"t", "enter", "up", "right", "enter"},
+			[]string{"dispatch --notify --agent Claude -- look at it"}},
+	} {
+		var agents []map[string]any
+		if tc.agent != "" {
+			agents = append(agents, queued("FLD-1", "idle", tc.agent))
+		}
+		h := queueBlock(t, nil, agents...)
+		h.typed = tc.typed
+		h.show(tc.board).press("tab")
+		if tc.board == boardPrs {
+			h.press("tab")
+		}
+		h.press(tc.keys...)
+		if !slices.Equal(h.ran, tc.want) {
+			t.Errorf("%s: ran %q, want %q\n%s", tc.name, h.ran, tc.want, h.draw())
+		}
+	}
+}
+
+// The queue's keys do nothing on the board.
+func TestBoardLeavesTheQueue(t *testing.T) {
+	h := boardBlock(t, queued("FLD-1", "needs you", "blocked"))
+	h.panes["FLD-1"], h.typed = stripPrompt, "go on"
+	h.press("y", "n", "f", "x", "K", "K")
+	if len(h.ran) != 0 {
+		t.Errorf("ran %q", h.ran)
+	}
+	h.press("s")
+	if want := "client.perform client:app session.select session:FLD-1"; !slices.Equal(h.calls, []string{want}) {
+		t.Errorf("s called %q, want %q", h.calls, want)
+	}
+}
+
+const dayLists = `{"inProgress":[{"key":"FLD-2","kind":"ticket","title":"Fix the login","state":"working","dispatch":"b","url":"https://jira/FLD-2"}],
+	"upNext":[{"key":"FLD-3","kind":"ticket","title":"Trim the logs","status":"To Do","url":"https://jira/FLD-3"}],
+	"done":[{"key":"FLD-1","kind":"ticket","title":"Trim the syncs","what":"ticket done","at":"2026-12-21T10:00:00Z","dispatch":"a","url":"https://jira/FLD-1"}]}`
+
+const dayStats = `{"days":DAYS,"by":"BY","ticketsDone":1,"prsMerged":2,
+	"total":{"in":1000,"out":81200,"cacheRead":48200000,"cacheWrite":0,"cost":12.5,"agentSeconds":11520},
+	"rows":[{"name":"FLD-1","title":"Trim the syncs","in":10,"out":940,"cacheRead":0,"cacheWrite":0,"cost":0.001,"agentSeconds":20}]}`
+
+// Today lists what goes on, what is next and what got done, and enter does with each what it is for.
+func TestTodayView(t *testing.T) {
+	h := queueBlock(t, nil, queued("FLD-2", "working", "working"))
+	h.today = dayLists
+	h.show(boardTickets).press("tab", "tab", "tab")
+	h.settle()
+	wantHas(t, h.draw(), "1 in progress  ·  1 up next  ·  1 done", "In progress", "◆ Fix the login", "Up next", "to do", "Done since yesterday", "✓ Trim the syncs", "ticket done")
+	h.now++
+	h.settle()
+	wantHas(t, h.draw(), "run b of FLD-2")
+	h.press("enter")
+	if want := []string{"client.perform client:app session.select session:FLD-2"}; !slices.Equal(h.calls, want) {
+		t.Errorf("enter on an agent called %q, want %q", h.calls, want)
+	}
+	wantHas(t, h.press("down", "enter"), "Dispatch FLD-3")
+	h.press("esc", "down", "enter")
+	if want := []string{"page https://jira/FLD-1 beside block:strip"}; !slices.Equal(h.ran, want) {
+		t.Errorf("enter on what is done ran %q, want %q", h.ran, want)
+	}
+}
+
+func TestStatsView(t *testing.T) {
+	h := queueBlock(t, nil)
+	h.stats = dayStats
+	h.press("shift+tab")
+	h.settle()
+	wantHas(t, h.draw(), "by ticket", "$12.50", "48.3M tokens", "3h 12m worked", "1 ticket done, 2 PRs merged", "<$0.01", "950", "<1m", "Tokens: 950")
+	h.press("right", "right", "right", "g")
+	h.settle()
+	wantHas(t, h.draw(), "by repo")
+	if got := h.self.RawGetString("state").(*lua.LTable).RawGetString("days").String(); got != "30" {
+		t.Errorf("→ stopped at %s days, want 30", got)
+	}
+}
+
+func TestTicketMenus(t *testing.T) {
+	h := boardBlock(t)
+	wantHas(t, h.press("ctrl+w"), "Status of FLD-1", "▌ In Progress", "(now)", "via Send to review")
+	if got := h.press("esc"); strings.Contains(got, "Status of") || len(h.ran) != 0 {
+		t.Errorf("esc changed something, %q, or left the menu:\n%s", h.ran, got)
+	}
+	wantHas(t, h.press("ctrl+w", "down", "enter"), "✓ FLD-1 is In Review", "In review  1")
+	h.typed = "lopes"
+	wantHas(t, h.press("ctrl+y"), "Me Myself", "unassigned")
+	h.press("/", "down", "down", "enter", "ctrl+y", "enter", "ctrl+y", "down", "enter")
+	want := []string{"status FLD-1 101", "assign FLD-1 acc-lopes Ana lopes", "assign FLD-1 me", "assign FLD-1 none"}
+	if !slices.Equal(h.ran, want) {
+		t.Errorf("ran %q, want %q", h.ran, want)
+	}
+	// PRs have neither.
+	h.show(boardPrs)
+	wantHas(t, h.press("tab", "ctrl+w"), "changed on tickets, not PRs")
+}
+
+func TestCleanupMenu(t *testing.T) {
+	h := queueBlock(t, nil)
+	wantHas(t, h.press("ctrl+x"), "[x] FLD-7", "[ ] FLD-8", "uncommitted changes")
+	wantHas(t, h.press("space", "enter"), "Nothing is ticked")
+	if len(h.ran) != 0 {
+		t.Fatalf("ran %q", h.ran)
+	}
+	wantHas(t, h.press("a", "enter"), "Removed 1 worktrees")
+	if want := []string{"cleanup FLD-7 FLD-8"}; !slices.Equal(h.ran, want) {
+		t.Errorf("ran %q, want %q", h.ran, want)
+	}
+}
+
+// What the old queue did with an agent's work, each a key on its row.
+func TestQueueBlockWork(t *testing.T) {
+	agent := queued("FLD-1", "idle", "idle")
+	agent["ports"] = []map[string]any{{"port": 3000, "url": "http://localhost:3000"}, {"port": 5173, "url": "http://localhost:5173"}}
+	pr := map[string]any{"key": "app#7", "kind": "pr", "group": "needs you", "title": "Other", "status": "conflict"}
+	h := queueBlock(t, []map[string]any{pr}, agent)
+	h.press("m")
+	h.press("down", "d", "v", "r", "p", "p", "m")
+	want := []string{"tell merge-base app#7", "diff FLD-1 beside block:strip", "evidence FLD-1 beside block:strip", "codiff FLD-1",
+		"page http://localhost:3000 beside block:strip", "page http://localhost:5173 beside block:strip"}
+	if !slices.Equal(h.ran, want) {
+		t.Errorf("ran %q, want %q", h.ran, want)
+	}
+	if want := []string{"client.perform client:app session.select session:FLD-1"}; !slices.Equal(h.calls, want) {
+		t.Errorf("r called %q, want the agent's session shown", h.calls)
+	}
+	// With no agent on the branch, the form opens on a fix told the same.
+	h.nobody = true
+	wantHas(t, h.press("up", "m"), "Dispatch app#7", "fix it", "merge it in", "no agent is on the branch")
+}
+
+// What the upkeep did is said on the last line.
+func TestQueueBlockSaysUpkeep(t *testing.T) {
+	h := queueBlock(t, nil)
+	h.board, h.notes = boardTickets, "upkeep: Dropped FLD-9 from the queue\n"
+	wantHas(t, h.press("ctrl+r"), "Dropped FLD-9 from the queue")
 }

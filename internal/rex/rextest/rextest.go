@@ -49,6 +49,7 @@ type Fake struct {
 	// ShowFails is a session show fails on, as on one that closed.
 	ShowFails string
 	Stream    chan rex.Event
+	Types     []string // the types of block it makes
 	// Run answers hostRun in place of this process's foreman host.
 	Run func(host string, argv []string) (string, error)
 }
@@ -144,6 +145,8 @@ func (f *Fake) CreateSession(label, window string, layout rex.Layout) (string, e
 	f.note("create %s %s %s", label, window, b)
 	return "session:" + label, nil
 }
+
+func (f *Fake) Flavors() ([]string, error) { return f.Types, nil }
 
 func (f *Fake) Kill(session string) error { f.note("kill %s", session); return nil }
 

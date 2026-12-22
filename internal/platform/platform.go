@@ -74,6 +74,9 @@ func startDetached(cmd []string, args ...string) error {
 	return nil
 }
 
+// Offline keeps foreman from signing in to anything as me: a test's run sets it.
+var Offline bool
+
 // Notify shows a notification on this machine: a dispatch's --notify. On macOS a click on it
 // shows the Rex session, by ID or label, or foreman's own when session is "". Elsewhere it goes
 // through notify-send, where a desktop has it, and a click does nothing.

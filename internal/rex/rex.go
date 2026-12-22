@@ -184,6 +184,11 @@ func PaneLayout(label, cwd string, cmd []string) Layout {
 	}}
 }
 
+// BlockLayout is a window of one block of the flavor, a type a plugin or the config declared.
+func BlockLayout(label, flavor string) Layout {
+	return Layout{"block": map[string]any{"flavor": flavor, "label": label}}
+}
+
 // rexAPI is everything foreman asks of Rex. Sessions are given by ID or label, panes by ID.
 type rexAPI interface {
 	// Sessions lists the open sessions with their panes; no agent's pane is picked yet.
@@ -193,6 +198,8 @@ type rexAPI interface {
 	NewSession(host, label, cwd, window string, cmd []string) (id, block string, err error)
 	// CreateSession makes a session with one window laid out as layout.
 	CreateSession(label, window string, layout Layout) (id string, err error)
+	// Flavors lists the types of block this machine's server can make.
+	Flavors() ([]string, error)
 	Kill(session string) error
 	// Move puts session right after another in Rex's session order, which the sidebar shows.
 	Move(session, after string) error

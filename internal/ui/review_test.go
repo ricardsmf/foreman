@@ -130,7 +130,7 @@ func TestReviewInCodiff(t *testing.T) {
 	}
 
 	// No commit to diff from, codiff shows the uncommitted changes.
-	if got := reviewCmd(dir, "b1", ""); slices.Contains(got, "--branch") || got[len(got)-1] != dir {
+	if got := cli.ReviewCmd(dir, "b1", ""); slices.Contains(got, "--branch") || got[len(got)-1] != dir {
 		t.Errorf("no from: %q", got)
 	}
 

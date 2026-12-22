@@ -16,24 +16,27 @@ import (
 // stripHost is the rex table a block type in rex/ sees, and the one block of its type: what it runs is
 // answered from agents and panes, and the lines it draws are kept.
 type stripHost struct {
-	t      *testing.T
-	L      *lua.LState
-	block  *lua.LTable // the type, whose keys and handlers are called with self
-	self   *lua.LTable
-	agents []map[string]any
-	prs    []map[string]any
-	panes  map[string]string // by key: what foreman screen prints
-	typed  string            // what self:input answers
-	asked  int               // how many times it asked
-	ran    []string          // the replies and key presses, their variables put in
-	calls  []string          // rex.call: the method, client, action and session
-	tick   lua.LValue        // what self:every runs
-	now    float64           // rex.time.monotonic
-	fails  string            // what foreman's own commands say on stderr, "" while they work
-	board  string            // what foreman tickets and prs print
-	loads  int               // how often the board ran one of them, or show
-	owner  string            // the client that owns the block, as session.list_blocks says
-	w, h   int
+	t            *testing.T
+	L            *lua.LState
+	block        *lua.LTable // the type, whose keys and handlers are called with self
+	self         *lua.LTable
+	agents       []map[string]any
+	prs          []map[string]any
+	panes        map[string]string // by key: what foreman screen prints
+	typed        string            // what self:input answers
+	asked        int               // how many times it asked
+	ran          []string          // the replies and key presses, their variables put in
+	calls        []string          // rex.call: the method, client, action and session
+	tick         lua.LValue        // what self:every runs
+	now          float64           // rex.time.monotonic
+	fails        string            // what foreman's own commands say on stderr, "" while they work
+	board        string            // what foreman tickets and prs print
+	loads        int               // how often the board ran one of them, or show
+	notes        string            // what the tickets are printed with on stderr
+	today, stats string            // what foreman today and stats print
+	nobody       bool              // no agent is on a PR branch, for tell
+	owner        string            // the client that owns the block, as session.list_blocks says
+	w, h         int
 }
 
 const stripPrompt = "I'll push it now.\n" +
@@ -107,8 +110,11 @@ func newLuaBlock(t *testing.T, file string, agents ...map[string]any) *stripHost
 			case len(argv) == 5: // a job: the login shell, the command, and what it printed in files
 				out, errs := h.run([]string{argv[3], "-lc", argv[4]}, env)
 				code := "0\n"
-				if errs != "" {
+				if errs != "" && errs != h.notes {
 					code = "1\n"
+				}
+				if h.nobody && strings.Contains(argv[4], " tell ") {
+					code = "3\n"
 				}
 				if err := os.MkdirAll(env["JOB_DIR"], 0o755); err != nil {
 					t.Fatal(err)
@@ -167,9 +173,45 @@ func (h *stripHost) run(argv []string, env map[string]string) (stdout, stderr st
 		return "✓ dispatched\n", ""
 	}
 	switch argv[2] {
-	case `"$FOREMAN_BIN" tickets --json`, `"$FOREMAN_BIN" prs --json`:
-		h.loads++
-		return h.board, ""
+	case `"$FOREMAN_BIN" tickets --json --upkeep`, `"$FOREMAN_BIN" prs --json`:
+		if strings.Contains(h.board, strings.Fields(argv[2])[1]) {
+			h.loads++
+			return h.board, h.notes
+		}
+		return `{"tickets":[],"prs":[]}`, ""
+	case `"$FOREMAN_BIN" today --json`:
+		return h.today, ""
+	case `"$FOREMAN_BIN" stats --json --days "$DAYS" --by "$BY"`:
+		return strings.NewReplacer("DAYS", env["DAYS"], "BY", env["BY"]).Replace(h.stats), ""
+	case `"$FOREMAN_BIN" log --dispatch "$RUN" "$KEY"`:
+		return "## Timeline\n\n- run " + env["RUN"] + " of " + env["KEY"] + "\n", ""
+	case `"$FOREMAN_BIN" status --json "$KEY"`:
+		return `{"choices":[{"id":"21","name":"In Progress"},{"id":"101","name":"In Review","note":"via Send to review"}]}`, ""
+	case `"$FOREMAN_BIN" assign --json --find "$FIND" "$KEY"`:
+		return `{"choices":[{"id":"acc-me","name":"Me Myself","note":"me"},{"id":"","name":"unassigned"},{"id":"acc-` + env["FIND"] + `","name":"Ana ` + env["FIND"] + `"}]}`, ""
+	case `"$FOREMAN_BIN" status --json "$KEY" "$TO"`:
+		h.ran = append(h.ran, "status "+env["KEY"]+" "+env["TO"])
+		return `{"said":"✓ FLD-1 is In Review","ticket":{"key":"FLD-1","title":"Trim the syncs","status":"In Review","assignee":"Ana","mine":true}}`, ""
+	case `"$FOREMAN_BIN" assign --json --find "$FIND" "$KEY" "$TO"`:
+		h.ran = append(h.ran, strings.TrimSpace("assign "+env["KEY"]+" "+env["TO"]+" "+env["FIND"]))
+		return `{"said":"✓ assigned"}`, ""
+	case `"$FOREMAN_BIN" cleanup --json`:
+		return `{"candidates":[{"key":"FLD-7","dir":"~/w/7","notes":["done"],"picked":true},{"key":"FLD-8","dir":"~/w/8","notes":["merged","uncommitted changes"],"picked":false}]}`, ""
+	case `"$FOREMAN_BIN" cleanup "$KEY_1"`, `"$FOREMAN_BIN" cleanup "$KEY_1" "$KEY_2"`:
+		h.ran = append(h.ran, strings.TrimSpace("cleanup "+env["KEY_1"]+" "+env["KEY_2"]))
+		return "✓ FLD-7  ~/w/7  done\nRemoved 1 worktrees, forgot 0 dispatches without one\n", ""
+	case `"$FOREMAN_BIN" diff --beside "$KEY"`, `"$FOREMAN_BIN" evidence "$KEY"`:
+		h.ran = append(h.ran, strings.Fields(argv[2])[1]+" "+env["KEY"]+" beside "+env["REX_BLOCK"])
+		return "✓ Opened it\n", ""
+	case `"$FOREMAN_BIN" codiff "$KEY"`:
+		h.ran = append(h.ran, "codiff "+env["KEY"])
+		return "session:" + env["KEY"] + "\n", ""
+	case `"$FOREMAN_BIN" tell merge-base "$KEY"`, `"$FOREMAN_BIN" tell threads "$KEY"`:
+		h.ran = append(h.ran, strings.Join(strings.Fields(argv[2])[1:3], " ")+" "+env["KEY"])
+		if h.nobody {
+			return "merge it in\n", "no agent is on the branch"
+		}
+		return "✓ Told FLD-1\n", ""
 	case `"$FOREMAN_BIN" show "$KEY"`:
 		h.loads++
 		return "# " + env["KEY"] + ": title\n\nWhat " + env["KEY"] + " says\n", ""
@@ -178,8 +220,8 @@ func (h *stripHost) run(argv []string, env map[string]string) (stdout, stderr st
 			"agents":[{"label":"Claude","note":""},{"label":"Claude (auto)","note":""}],"noRepoAgent":"Claude","projects":{"FLD":"/w/app"}}`, ""
 	case `rex api call -s "$BLOCK" session.list_blocks`:
 		return `{"blocks":[{"block_id":"block:other","owner":"client:cli"},{"block_id":"` + env["BLOCK"] + `","owner":"` + h.owner + `"}]}`, ""
-	case `"$FOREMAN_BIN" agents --json --prs`:
-		b, _ := json.Marshal(append(slices.Clone(h.agents), h.prs...))
+	case `"$FOREMAN_BIN" agents --json --prs --upkeep`:
+		b, _ := json.Marshal(slices.Concat([]map[string]any{}, h.agents, h.prs))
 		return string(b), ""
 	case `"$FOREMAN_BIN" report "$KEY"`:
 		return "# Report of " + env["KEY"] + "\n\nBody\n", ""
@@ -195,8 +237,8 @@ func (h *stripHost) run(argv []string, env map[string]string) (stdout, stderr st
 		return "session:new\n", ""
 	case `"$FOREMAN_BIN" reply --now "$KEY" "$TEXT"`:
 		h.ran = append(h.ran, "reply now "+env["KEY"]+" "+env["TEXT"])
-	case `"$FOREMAN_BIN" agents --json`:
-		b, _ := json.Marshal(h.agents)
+	case `"$FOREMAN_BIN" agents --json`, `"$FOREMAN_BIN" agents --json --upkeep`:
+		b, _ := json.Marshal(append([]map[string]any{}, h.agents...))
 		return string(b), ""
 	case `"$FOREMAN_BIN" screen --lines 60 "$KEY"`:
 		pane := h.panes[env["KEY"]]

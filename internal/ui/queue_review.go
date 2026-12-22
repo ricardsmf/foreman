@@ -5,6 +5,7 @@ package ui
 import (
 	tea "charm.land/bubbletea/v2"
 
+	"foreman/internal/cli"
 	"foreman/internal/paths"
 	"foreman/internal/place"
 	"foreman/internal/queue"
@@ -38,7 +39,7 @@ func (q *Queue) openReview(it queue.Item) tea.Cmd {
 	q.say("Opening "+it.Key+"'s diff in codiff beside its agent; m there sends the agent your comments", tui.Subtext)
 	session, block, dir, started := it.Session, it.Block, it.Dir, q.State.Dispatched[it.Key].StartedFrom
 	return func() tea.Msg {
-		if err := rex.Client.Split(block, reviewCmd(dir, block, place.DiffFrom(dir, false, started))); err != nil {
+		if err := rex.Client.Split(block, cli.ReviewCmd(dir, block, place.DiffFrom(dir, false, started))); err != nil {
 			return queueStatusMsg{text: "codiff: " + shell.FirstLine(err.Error()), color: tui.Red}
 		}
 		if err := rex.Client.Show(session); err != nil {
@@ -46,16 +47,4 @@ func (q *Queue) openReview(it queue.Item) tea.Cmd {
 		}
 		return nil
 	}
-}
-
-// reviewCmd is codiff's terminal review of dir's work: from the merge base with from to the working
-// tree, untracked files too, which is what d shows; with no from, the uncommitted changes alone.
-// --from-block names the agent's pane, which codiff sends the comments to. A bare commit would be
-// read as that one commit, hence --branch.
-func reviewCmd(dir, block, from string) []string {
-	cmd := []string{shell.Which("codiff"), "--tui", "--here", "--from-block", block}
-	if from != "" {
-		cmd = append(cmd, "--branch", from)
-	}
-	return append(cmd, dir)
 }

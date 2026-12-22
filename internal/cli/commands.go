@@ -26,7 +26,10 @@ import (
 	"foreman/internal/today"
 )
 
-const CommandsUsage = `usage: foreman agents [--json] [--prs]   every dispatched agent, by queue group
+const CommandsUsage = `usage: foreman agents [--json] [--prs] [--upkeep]
+                                          every dispatched agent, by queue group. --upkeep: do what the
+                                          queue does as it reads, too: log new reports and, with --prs,
+                                          the PRs that opened or ended, and clean up after those
        foreman repos [--json] [--in DIR] [--origin URL]
                                           the repos a dispatch takes, each with the agent it starts
                                           on; the one DIR is in (default: this directory) reads here,
@@ -48,11 +51,28 @@ const CommandsUsage = `usage: foreman agents [--json] [--prs]   every dispatched
                                             token reply --seen takes, as screen prints it
                                           4 timeout: still working after D, on stderr
                                           1 wait failed, as for an unknown KEY
-       foreman cleanup [--dry-run] [KEY…] remove finished worktrees, as ^x on the board
-       foreman tickets [--json] [PROJECT | JQL]
-                                          the tickets the board opens on, or the project's or the search's
+       foreman cleanup [--dry-run | --json] [KEY…]
+                                          remove finished worktrees, as ^x on the board. --json lists what
+                                          it could remove, and removes nothing
+       foreman tickets [--json] [--upkeep] [PROJECT | JQL]
+                                          the tickets the board opens on, or the project's or the search's.
+                                          --upkeep: log the dispatched ones that are Done, and drop from the
+                                          queue the closed agents whose work is over
        foreman prs [--json]               the open PRs of the repos checked out here, as the board lists them
        foreman show KEY|REPO#N            a ticket, or a PR, as markdown
+       foreman status [--json] KEY [STATUS]
+                                          the statuses Jira lets the ticket take now, or move it to STATUS
+                                          (a status, a transition's name or its id)
+       foreman assign [--json] [--find TEXT] KEY [me | none | WHO]
+                                          who can be assigned the ticket, or assign it to WHO (a name, an
+                                          e-mail or an account id)
+       foreman tell merge-base|threads PR have the agent on my PR's branch merge its base in, or address its
+                                          review threads. Exit 3 when no agent is on the branch
+       foreman diff [--beside] KEY        the agent's work since its dispatch, in git's pager; --beside: in a
+                                          pane right of this one
+       foreman codiff KEY                 that diff in codiff, right of the agent's pane
+       foreman evidence KEY               its screenshots, videos and captures in a browser beside this pane
+       foreman log [--dispatch ID] KEY    what the event log has of KEY's last dispatch, or of ID
        foreman reviewed [--pr] KEY        take the agent, or with --pr my PR, out of what waits on me until
                                           it has something new, as x in the queue
        foreman resume KEY                 reopen a closed agent on its latest conversation; print its session
@@ -190,6 +210,7 @@ func RunAgents(argv []string, out io.Writer) error {
 	fs := newFlags("agents")
 	asJSON := fs.Bool("json", false, "")
 	withPrs := fs.Bool("prs", false, "")
+	upkeep := fs.Bool("upkeep", false, "")
 	if _, err := parseFlags(fs, argv, 0); err != nil {
 		return err
 	}
@@ -202,6 +223,13 @@ func RunAgents(argv []string, out io.Writer) error {
 	if *withPrs {
 		if prs, _, err = github.OpenPrs(); err != nil {
 			return fmt.Errorf("PRs: %w", err)
+		}
+	}
+	if *upkeep {
+		keepAgents(sessions)
+		if *withPrs {
+			// After the list is printed: a worktree that goes takes git a while.
+			defer keepPrs(prs, os.Stderr)
 		}
 	}
 	s := state.Load()
