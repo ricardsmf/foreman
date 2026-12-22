@@ -30,6 +30,8 @@ type stripHost struct {
 	tick   lua.LValue        // what self:every runs
 	now    float64           // rex.time.monotonic
 	fails  string            // what foreman's own commands say on stderr, "" while they work
+	board  string            // what foreman tickets and prs print
+	loads  int               // how often the board ran one of them, or show
 	owner  string            // the client that owns the block, as session.list_blocks says
 	w, h   int
 }
@@ -160,7 +162,20 @@ func (h *stripHost) run(argv []string, env map[string]string) (stdout, stderr st
 	if strings.HasPrefix(argv[2], `"$FOREMAN_BIN"`) && h.fails != "" {
 		return "", h.fails
 	}
+	if strings.Contains(argv[2], " dispatch --notify") {
+		h.ran = append(h.ran, os.Expand(strings.ReplaceAll(strings.TrimPrefix(argv[2], `"$FOREMAN_BIN" `), `"`, ""), func(k string) string { return env[k] }))
+		return "✓ dispatched\n", ""
+	}
 	switch argv[2] {
+	case `"$FOREMAN_BIN" tickets --json`, `"$FOREMAN_BIN" prs --json`:
+		h.loads++
+		return h.board, ""
+	case `"$FOREMAN_BIN" show "$KEY"`:
+		h.loads++
+		return "# " + env["KEY"] + ": title\n\nWhat " + env["KEY"] + " says\n", ""
+	case `"$FOREMAN_BIN" repos --json`:
+		return `{"repos":[{"name":"foreman","path":"/p/foreman","agent":"Claude"},{"name":"app","path":"/w/app","agent":"Claude (auto)"}],
+			"agents":[{"label":"Claude","note":""},{"label":"Claude (auto)","note":""}],"noRepoAgent":"Claude","projects":{"FLD":"/w/app"}}`, ""
 	case `rex api call -s "$BLOCK" session.list_blocks`:
 		return `{"blocks":[{"block_id":"block:other","owner":"client:cli"},{"block_id":"` + env["BLOCK"] + `","owner":"` + h.owner + `"}]}`, ""
 	case `"$FOREMAN_BIN" agents --json --prs`:
@@ -178,8 +193,6 @@ func (h *stripHost) run(argv []string, env map[string]string) (stdout, stderr st
 	case `"$FOREMAN_BIN" resume "$KEY"`:
 		h.ran = append(h.ran, "resume "+env["KEY"])
 		return "session:new\n", ""
-	case `"$FOREMAN_BIN" dispatch --notify --repo "$FOREMAN_REPO" -- "$FOREMAN_TASK"`:
-		h.ran = append(h.ran, "dispatch "+env["FOREMAN_REPO"]+": "+env["FOREMAN_TASK"])
 	case `"$FOREMAN_BIN" reply --now "$KEY" "$TEXT"`:
 		h.ran = append(h.ran, "reply now "+env["KEY"]+" "+env["TEXT"])
 	case `"$FOREMAN_BIN" agents --json`:

@@ -265,7 +265,8 @@ ticket or PR whose agent session is still open needs `--again`, like the board's
   form each URL has (`forgejo:o/r.git`, `ssh://git@host:2222/o/r.git`, `https://…/o/r`): a
   clone on another host.
   `--json` gives `repos` (each one's `name`, `path`, `agent` and `here`), `agents` (each
-  one's `label` and `note`) and `noRepoAgent`, the agent a task with no repo starts on.
+  one's `label` and `note`), `noRepoAgent`, the agent a task with no repo starts on, and
+  `projects`, the last repo each Jira project's tickets went to.
 
 ### From Rex's command palette
 
@@ -327,6 +328,10 @@ foreman screen [--lines N] KEY      the end of the agent's pane, 40 lines (0: al
 foreman reply [--now] [--seen TOKEN] KEY TEXT|-
                                     paste TEXT in the agent's pane and press enter, as the queue's f
 foreman wait [--timeout D] KEY      block until the agent stops working or asks (default 30m), say why
+foreman tickets [--json] [PROJECT | JQL]
+                                    the tickets the board opens on, or that project's or search's
+foreman prs [--json]                the open PRs of the repos checked out here, as the board lists them
+foreman show KEY|REPO#N             a ticket, or a PR, as the markdown an agent gets
 foreman reviewed [--pr] KEY         take the agent, or my PR, out of what waits on me, as the queue's x
 foreman resume KEY                  reopen a closed agent on its latest conversation, print its session
 foreman close [--now] KEY           close the agent's session, as the queue's K
@@ -364,6 +369,10 @@ foreman stats [--days N] [--by ticket|repo] [--json]
   before typing and refuses when the token no longer matches, so an answer to a prompt that was
   answered meanwhile isn't typed as a message; `screen` again shows what is there now. A working
   agent's spinner and timer sit in those lines, so its token rarely holds for `--now`.
+- `tickets --json` gives `tickets`, each with its `key`, `title` and the `tags` cut from it, `status`,
+  `category`, `assignee`, `mine`, `type`, `priority` and `url`; `prs --json` gives `prs`, each with its
+  `key`, `title`, `status`, `category`, `author`, `requested` (my review is), `mine`, `branch`,
+  `failing` checks, `since` and `url`. `truncated` says there were more than the 500 the board loads.
 - `reviewed` lasts until the agent or the PR has something new. `close` refuses a working agent
   unless `--now`, and a closed one unless `--drop`, which leaves its worktree and report.
 - `wait` gives an agent that isn't working ten seconds to start, so `reply` then `wait` waits for the
@@ -976,41 +985,71 @@ rex block new --split below --ratio 25 com.ricardsmf.needsyou.strip
 
 ### The queue block
 
-**Foreman: Queue** (`com.ricardsmf.foremanqueue.queue`) is [the queue](#queue) drawn by Rex itself,
-with no foreman running in the pane: the agents and my open PRs by what they wait on, and the
-selected one's prompt, report or screen beside them. From 100 columns the two sit side by side;
-below that `space` swaps the list for what you read.
+**Foreman: Queue and Board** (`com.ricardsmf.foremanqueue.queue`) is foreman drawn by Rex itself,
+with no foreman running in the pane. It has three views, which `tab` goes through:
+[the queue](#queue), the agents and my open PRs by what they wait on; the board's tickets, under
+their statuses; and its PRs, my review requests, mine and others'. What the selected row holds is
+beside the list from 100 columns; below that `space` swaps the list for it.
 
 ```
 rex block new com.ricardsmf.foremanqueue.queue
 ```
 
-It is on its way to being all of foreman's screen. Until then the board, its queue tab and
-`foreman open` stay as they are, and these are only there: the diff, codiff, pausing an agent's
-notifications, Today, Stats, and what the queue does on its own as it polls (noting reports and PRs
-for the log, passing a PR's news to the agent on it, cleaning up). PRs are read every 5 minutes and on
-`^r`, agents every 5 seconds.
+It is on its way to being all of foreman's screen. Until then `foreman` and `foreman open` stay as
+they are, and these are only there: a ticket's status and assignee, which [no command
+sets](#changing-a-ticket) and so a block can't, the cleanup list (`^x`), the diff, codiff, pausing an
+agent's notifications, Today, Stats, `$EDITOR` and more than one line in the form, and what the queue
+does on its own as it polls (noting reports and PRs for the log, passing a PR's news to the agent on
+it, cleaning up).
+
+Agents are read every 5 seconds, and my PRs in the queue every 5 minutes, as the tickets or the PRs
+are while their view shows. `^r` reads everything again. A view that failed to load waits for
+`^r`, since Jira's failure may be a sign-in, which opens the browser.
+
+In every view:
 
 | Key | What it does |
 | --- | --- |
-| `↑` `↓` `j` `k` | select |
-| `enter` | go to the agent's session, resuming a closed one; on a PR, to the agent on it, else its page |
+| `tab` `shift+tab` | the next view, the one before |
+| `↑` `↓` `j` `k`, `pageup` `pagedown` | select, or by ten |
 | `space` `→`, `←` `esc` | read the selected row, and put that away |
 | `^d` `^u` | scroll what you read |
+| `o` | open its PR or ticket in a browser beside the block |
+| `t` | a new [task](#tasks) |
+| `^r`, `?` | read everything again; list the keys |
+
+On tickets and PRs:
+
+| Key | What it does |
+| --- | --- |
+| `enter` | the dispatch form |
+| `s` | go to the session of the agent on it, which `◆` marks |
+| `/` | filter by words, as the board's; `esc` clears it |
+| `m` | mine; on PRs, my review requested, mine, all |
+| `a` | one assignee's, or author's, then the next |
+
+The form has the [board's](#dispatching) fields and defaults: `↑``↓` pick one, `←``→` or `space` change it,
+`/` finds a repo by name, `e` writes the context or the task, `enter` dispatches and `esc` leaves. A
+row whose agent session is still open takes `enter` twice. The dispatch goes on without the form or
+the block: the header counts those under way, and a notification says how each ended.
+
+On the queue:
+
+| Key | What it does |
+| --- | --- |
+| `enter` | go to the agent's session, resuming a closed one; on a PR, to the agent on it, else its page |
 | `y` `n` | answer the prompt the agent waits on, by the strip's rules: all of it in view, and still in the pane |
 | `f` | reply, held to what the pane showed unless the agent is working; refused on a prompt |
 | `x` | mark reviewed (`foreman reviewed`) |
-| `o` | open its PR or ticket in a browser beside the block |
 | `K` twice | close the session (`foreman close`), or drop a closed agent |
 | `c` | list the closed agents, or fold them |
-| `^r`, `?` | read everything again; list the keys |
 
 Scripts and other blocks can call it, as `rex block call -b BLOCK METHOD JSON`:
 
 | Method | Arguments | |
 | --- | --- | --- |
-| `list` | | what the queue shows |
-| `select` | `key` | put the cursor on an agent or PR |
+| `list` | `view` | what the queue shows, or with `tickets` or `prs` that view's rows |
+| `select` | `key`, `view` | put the cursor on a row of the view shown, or of `view` |
 | `dispatch` | `task`, `ticket`, `pr`, `repo`, `agent` | start an agent; answers at once, and a notification says how it ended |
 | `reply` | `key`, `text`, `seen` | reply to an agent; refused on a prompt it knows of |
 | `refresh` | | read everything again |
@@ -1019,8 +1058,8 @@ None of them presses a key in a pane: answering a prompt takes `y` or `n`, typed
 
 ### Block types in Lua
 
-The strip is `rex/needs_you.lua` and the queue block `rex/foreman_queue.lua`, over what they share in
-`rex/foreman_agents.lua`. Block types written in Lua take Rex server 1.1.0-preview.2;
+The strip is `rex/needs_you.lua` and the queue block `rex/foreman_queue.lua`, with its board in
+`rex/foreman_board.lua`, over what they share in `rex/foreman_agents.lua`. Block types written in Lua take Rex server 1.1.0-preview.2;
 `rex/foreman.lua` declares both beside `foreman rex-plugin`, and an older server goes without. Rex
 calls that API experimental and doesn't document it yet. What it took to find out:
 
@@ -1036,7 +1075,9 @@ calls that API experimental and doesn't document it yet. What it took to find ou
   among them. The blocks look up the client that owns them with `rex api call session.list_blocks`,
   since a plugin isn't attached to the session that takes, and ask it with `client.perform`.
 - Rex restarts a Lua plugin when its own module changes, not one that module requires: after an edit
-  to `rex/foreman_agents.lua`, `touch` the other two before `rex config reload`.
+  to `rex/foreman_agents.lua` or `rex/foreman_board.lua`, `touch` those that require it before
+  `rex config reload`.
+- `self:input` takes a `title` and the `text` it starts with, and gives one line.
 
 ## Config
 

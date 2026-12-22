@@ -49,7 +49,9 @@ func RunRepos(argv []string, out io.Writer) error {
 			Agents []agents.Agent `json:"agents"`
 			// NoRepoAgent is the agent a task with no repo starts on.
 			NoRepoAgent string `json:"noRepoAgent"`
-		}{infos, agents.All, agents.Default(s, "")})
+			// Projects gives each Jira project's last repo, the one a ticket of it goes to.
+			Projects map[string]string `json:"projects,omitempty"`
+		}{infos, agents.All, agents.Default(s, ""), s.RepoByProject})
 	}
 	for _, r := range infos {
 		note := ""

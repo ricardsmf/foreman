@@ -149,12 +149,19 @@ func resolveAgent(name string) (string, error) {
 	return "", fmt.Errorf("no agent %q: claude, auto or yolo", name)
 }
 
-// findPr reads the PR named by repo#n from GitHub, with the checkout the review starts from.
+// findPr is the PR named by repo#n, with the checkout the review starts from.
 func findPr(key string) (github.Pr, error) {
+	pr, _, err := viewPr(key)
+	return pr, err
+}
+
+// viewPr reads the PR named by repo#n from GitHub.
+func viewPr(key string) (github.Pr, github.PrView, error) {
+	none := github.PrView{}
 	name, num, ok := strings.Cut(key, "#")
 	n, err := strconv.Atoi(num)
 	if !ok || err != nil || name == "" {
-		return github.Pr{}, fmt.Errorf("--pr %q: want REPO#N, e.g. reports-app#1185", key)
+		return github.Pr{}, none, fmt.Errorf("%q names no PR: want REPO#N, e.g. reports-app#1185", key)
 	}
 	for full, dir := range github.Checkouts() {
 		_, repo, _ := strings.Cut(full, "/")
@@ -164,14 +171,14 @@ func findPr(key string) (github.Pr, error) {
 		pr := github.Pr{Repo: full, Number: n, Checkout: dir}
 		v, err := github.ViewPr(pr)
 		if err != nil {
-			return github.Pr{}, fmt.Errorf("%s: %w", key, err)
+			return github.Pr{}, none, fmt.Errorf("%s: %w", key, err)
 		}
 		// The board keys a PR by GitHub's name for the repo, in its case; the checkout map is lower case.
 		pr.Key = fmt.Sprintf("%s#%d", githubName(v.URL, repo), n)
 		pr.Summary, pr.URL, pr.Branch = v.Title, v.URL, v.HeadRefName
-		return pr, nil
+		return pr, v, nil
 	}
-	return github.Pr{}, fmt.Errorf("no GitHub checkout of %s under %s", name, strings.Join(paths.MapTilde(config.PrRoots), " or "))
+	return github.Pr{}, none, fmt.Errorf("no GitHub checkout of %s under %s", name, strings.Join(paths.MapTilde(config.PrRoots), " or "))
 }
 
 // githubName is the repo's name in a PR's URL, github.com/<owner>/<name>/pull/<n>, else fallback.

@@ -162,11 +162,11 @@ func TestQueueBlockMethods(t *testing.T) {
 	}
 	wantHas(t, h.draw(), "Report of FLD-2")
 	task := `fix the "quoted" $HOME`
-	if _, err := h.method("dispatch", map[string]string{"repo": "app", "task": task}); err != nil || !slices.Equal(h.ran, []string{"dispatch app: " + task}) {
+	if _, err := h.method("dispatch", map[string]string{"repo": "app", "task": task}); err != nil || !slices.Equal(h.ran, []string{"dispatch --notify --repo app -- " + task}) {
 		t.Errorf("dispatch: %v, ran %q", err, h.ran)
 	}
 	for name, args := range map[string]map[string]string{
-		"dispatch": {}, "select": {"key": "FLD-9"},
+		"dispatch": {}, "select": {"key": "FLD-9"}, "list": {"view": "nope"},
 		"reply": {"key": "FLD-1", "text": "yes"}, // it waits on a prompt, which the text would answer
 	} {
 		if _, err := h.method(name, args); err == nil {

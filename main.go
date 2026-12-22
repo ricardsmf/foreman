@@ -35,6 +35,7 @@ const usage = `usage: foreman [PROJECT | JQL]   the board of tickets and PRs bes
        foreman dispatch   start an agent on a task, a ticket or a PR
        foreman agents | repos | report | screen | reply | reviewed | resume | close | wait | cleanup
                           read and steer the agents from scripts
+       foreman tickets | prs | show   what the board lists, and one of its rows whole
        foreman today | stats   what is in progress, up next and done; what the agents used
        foreman stack sync PR   merge each PR of PR's stack into the one on top of it, and push
        foreman --logout   forget the Atlassian sign-in`
@@ -102,6 +103,12 @@ func run() error {
 			return cli.RunToday(rest, os.Stdout)
 		case "stats":
 			return cli.RunStats(rest, os.Stdout)
+		case "tickets":
+			return cli.RunTickets(rest, os.Stdout)
+		case "prs":
+			return cli.RunPrs(rest, os.Stdout)
+		case "show":
+			return cli.RunShow(rest, os.Stdout)
 		case "reviewed":
 			return cli.RunReviewed(rest, os.Stdout)
 		case "resume":

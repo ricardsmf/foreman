@@ -49,6 +49,10 @@ const CommandsUsage = `usage: foreman agents [--json] [--prs]   every dispatched
                                           4 timeout: still working after D, on stderr
                                           1 wait failed, as for an unknown KEY
        foreman cleanup [--dry-run] [KEY…] remove finished worktrees, as ^x on the board
+       foreman tickets [--json] [PROJECT | JQL]
+                                          the tickets the board opens on, or the project's or the search's
+       foreman prs [--json]               the open PRs of the repos checked out here, as the board lists them
+       foreman show KEY|REPO#N            a ticket, or a PR, as markdown
        foreman reviewed [--pr] KEY        take the agent, or with --pr my PR, out of what waits on me until
                                           it has something new, as x in the queue
        foreman resume KEY                 reopen a closed agent on its latest conversation; print its session
