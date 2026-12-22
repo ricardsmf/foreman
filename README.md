@@ -214,6 +214,10 @@ list: `↑↓` pick, `enter` sets, `esc` goes back.
   follow it. The workflow still wins: no push, no PR. The skill's path comes from
   `~/.claude/plugins/installed_plugins.json`, so the dispatch fails if pstack isn't installed
   there. It is off each time the form opens.
+- A ticket's images (PNG, JPEG, GIF and WebP, up to 20 MB each) are downloaded through foreman's own
+  Jira sign-in to `ticket/` in the agent's evidence directory. The prompt names each, and has the
+  agent open them first and report what in them doesn't match the ticket's text. One that can't be
+  downloaded is named as missing, and the dispatch goes on. They don't count as the agent's evidence.
 - The agent's prompt is written to `prompt.md` in its evidence directory and read by a shell in
   the new session, so its size doesn't depend on the request Rex takes: 64 KB before server
   0.1.0-preview.22, 1 MiB since.
@@ -468,7 +472,8 @@ the last), one still running counting as use, and the next one opens it again. T
   `~/<path under home>` there, as here; a host without it clones it from the repo's origin. Then the
   worktree is made as it would be here, on the host's own fetch, and the agent's evidence
   directory there emptied.
-- The prompt names the host's paths: its worktree and its evidence directory. The repo's skills
+- The prompt names the host's paths: its worktree and its evidence directory, where the ticket's
+  images are copied too. The repo's skills
   are read from the checkout here. The agent runs the host's `claude`, from its PATH, with no
   status line or MCP config of this machine's, and knows its dispatch by `FOREMAN_KEY`, which
   `foreman oracle` reads, since foreman there keeps no state.

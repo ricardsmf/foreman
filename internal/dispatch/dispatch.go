@@ -58,6 +58,13 @@ func Ticket(ctx context.Context, jira *jira.Jira, d Dispatch, progress func(stri
 			return "", err
 		}
 	}
+	tmp, err := os.MkdirTemp("", "foreman-images-")
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
+	section, images := ticketImages(ctx, jira, issue.Key, tmp, progress)
+	ticket += section
 	spec := place.WorktreeSpec{Kind: "ticket", Repo: d.Repo, Key: issue.Key, Summary: issue.Summary,
 		Last: s.Branches[issue.Key], Worktree: d.Worktree}
 	at, w, note, err := place.PrepareAt(at, byRule, spec, progress)
@@ -66,7 +73,7 @@ func Ticket(ctx context.Context, jira *jira.Jira, d Dispatch, progress func(stri
 	}
 	return startLaunch(place.Launch{
 		Agent: d.Agent, Effort: d.Effort, Key: issue.Key, Title: issue.Summary, Label: state.SessionLabel(issue.Key, issue.Summary), Repo: d.Repo, At: w,
-		Prompt: ticketPromptIn(w.Skills, d, w.Dir, w.Branch, ticket, skill),
+		Prompt: ticketPromptIn(w.Skills, d, w.Dir, w.Branch, ticket, skill), Images: images,
 	}, at, note, progress)
 }
 

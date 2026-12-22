@@ -75,6 +75,14 @@ func (h onHost) Start(l Launch, progress func(string)) (state.Dispatched, string
 	if err := rex.Client.HostCopy(host, true, file, remoteFile); err != nil {
 		return state.Dispatched{}, "", err
 	}
+	if err := l.addImages(); err != nil {
+		return state.Dispatched{}, "", err
+	}
+	if l.Images != "" {
+		if err := rex.Client.HostCopy(host, true, filepath.Join(state.EvidenceDir(l.Key), ImagesDir), path.Join(p.Evidence, ImagesDir)); err != nil {
+			return state.Dispatched{}, "", err
+		}
+	}
 	progress(fmt.Sprintf("Starting %s on %s…", l.Agent, host))
 	session, name, err := rex.NewSession(host, l.Label, p.Dir, l.Agent, hostAgentCommand(l.Agent, l.Effort, l.Key, remoteFile, p.EvidenceRoot, ""))
 	if err != nil {

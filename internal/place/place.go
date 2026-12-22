@@ -8,6 +8,8 @@ package place
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -99,8 +101,21 @@ type Launch struct {
 	Effort            string // "" for the level saved for its model
 	Label             string // its Rex session's
 	Prompt            string
+	Images            string // a directory of the ticket's images, "" for none
 	Repo              string // the repo's main checkout on this machine
 	At                Prepared
+}
+
+// ImagesDir is where in the evidence directory the ticket's images go: one below it, so they
+// don't count as the agent's evidence.
+const ImagesDir = "ticket"
+
+// addImages copies the launch's images into its evidence directory on this machine.
+func (l Launch) addImages() error {
+	if l.Images == "" {
+		return nil
+	}
+	return os.CopyFS(filepath.Join(state.EvidenceDir(l.Key), ImagesDir), os.DirFS(l.Images))
 }
 
 // A workDiff shows an agent's work: git, run with args. fetch, when there is one, brings the work
@@ -174,6 +189,9 @@ func (Here) Prepare(spec WorktreeSpec, progress func(string)) (Prepared, error) 
 }
 
 func (Here) Start(l Launch, progress func(string)) (state.Dispatched, string, error) {
+	if err := l.addImages(); err != nil {
+		return state.Dispatched{}, "", err
+	}
 	id, name, err := agents.Start(l.Agent, l.Effort, l.Key, l.Prompt, l.At.Dir, l.Label, progress)
 	return state.Dispatched{Dir: l.At.Dir, Session: id, Agent: l.Agent, Effort: l.Effort, Title: l.Title, StartedFrom: l.At.From}, name, err
 }

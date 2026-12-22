@@ -41,7 +41,7 @@ func New(t *testing.T, reply func(tool string, args map[string]any) (string, boo
 	t.Helper()
 	f := &fakeAtlassian{reply: reply}
 	server := mcp.NewServer(&mcp.Implementation{Name: "fake-atlassian"}, nil)
-	for _, name := range []string{"executeRead", "transitionJiraIssue", "editJiraIssue", "searchJiraIssuesUsingJql"} {
+	for _, name := range []string{"executeRead", "getJiraIssue", "transitionJiraIssue", "editJiraIssue", "searchJiraIssuesUsingJql"} {
 		server.AddTool(&mcp.Tool{Name: name, InputSchema: map[string]any{"type": "object"}},
 			func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 				raw := string(req.Params.Arguments)
