@@ -189,6 +189,56 @@ func TestQueueGroupOfAnAgent(t *testing.T) {
 	}
 }
 
+// A draft waits on me once the agent whose work it holds is done with it, until I mark it.
+func TestQueueDraftToMarkReady(t *testing.T) {
+	testkit.TempState(t)
+	dir := t.TempDir()
+	testkit.Git(t, dir, "init", "-q", "-b", "rf/fld-1-x")
+	testkit.Git(t, dir, "commit", "-q", "--allow-empty", "-m", "base")
+	start := testkit.Git(t, dir, "rev-parse", "HEAD")
+	testkit.Git(t, dir, "commit", "-q", "--allow-empty", "-m", "work")
+	p := github.Pr{Key: "app#7", Mine: true, Draft: true, Branch: "rf/fld-1-x", Checkout: dir, Head: testkit.Git(t, dir, "rev-parse", "HEAD")}
+	testkit.MarkDispatched(t, "FLD-1", dir)
+	if err := os.WriteFile(filepath.Join(state.EvidenceDir("FLD-1"), "report.md"), []byte("# done\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := state.State{Dispatched: map[string]state.Dispatched{"FLD-1": {Dir: dir, Session: "s1", StartedFrom: start, Pr: p.Key}}, Dismissed: map[string]string{}}
+	row := func(agent string, p github.Pr) Item {
+		items := Items(s, []rex.Session{{ID: "s1", Label: "fld-1", State: agent}}, []github.Pr{p})
+		return items[slices.IndexFunc(items, func(it Item) bool { return it.Kind == PrItem })]
+	}
+	if it := row("working", p); it.Group != Waiting {
+		t.Errorf("while its agent works: %v, %q", it.Group, it.Wait)
+	}
+	it := row("done", p)
+	if it.Group != ToReview || it.Wait != "draft to mark ready" || it.Next.Do != StepReady {
+		t.Errorf("its agent done: %v, %q, next %q", it.Group, it.Wait, it.Next.Do)
+	}
+	s.Dismissed[PrDismissKey(p.Key)] = it.Sig
+	if it := row("done", p); it.Group != Waiting {
+		t.Errorf("marked: %v", it.Group)
+	}
+	if stale := StaleDismissals(s, []github.Pr{p}); len(stale) != 0 {
+		t.Errorf("its mark is dropped: %q", stale)
+	}
+	news := p
+	news.News, news.NewsAt = "a comment", time.Now()
+	if it := row("done", news); it.Group != ToReview || it.News == "" {
+		t.Errorf("with news: %v, %q", it.Group, it.News)
+	}
+
+	// Its CI sent back to the agent, it waits on that one while it works.
+	failed := p
+	failed.CI = "failed"
+	s.Change("FLD-1", func(d *state.Dispatched) { d.CIAsked = p.Head })
+	if it := row("working", failed); it.Group != Waiting || it.Next.Do != "" || !strings.HasSuffix(it.Wait, "FLD-1 is on it") {
+		t.Errorf("its CI being fixed: %v, %q, next %q", it.Group, it.Wait, it.Next.Do)
+	}
+	if it := row("done", failed); it.Next.Do != StepCI {
+		t.Errorf("its CI failed, nobody on it: next %q", it.Next.Do)
+	}
+}
+
 // Within a group a repo's items sit together, the repo with the newest report first.
 func TestQueueGroupsByRepo(t *testing.T) {
 	old := paths.EvidenceRoot

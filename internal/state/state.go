@@ -46,6 +46,10 @@ type Dispatched struct {
 	// OnMain is whether the merge of its PR has reached the repo's main branch.
 	OnMain bool   `json:"onMain,omitempty"`
 	Ended  string `json:"ended,omitempty"`
+	// CIAsked is the head of its PR whose failed CI its agent was last told to fix, and CIAsks how many
+	// times foreman told it so by itself since the PR's CI last passed.
+	CIAsked string `json:"ciAsked,omitempty"`
+	CIAsks  int    `json:"ciAsks,omitempty"`
 	// Kept is why its worktree stayed when its PR ended, which cleanup.Auto would have removed:
 	// "uncommitted changes", "agent working"…
 	Kept string `json:"kept,omitempty"`

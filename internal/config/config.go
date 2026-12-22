@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"foreman/internal/paths"
@@ -49,6 +50,10 @@ type config struct {
 	// PrRoots replaces those of them whose checkouts' PRs the board lists.
 	PrRoots *[]string `json:"prRoots"`
 }
+
+// OpensDraftPrs is whether agents may push and open draft PRs in the repo, by its checkout's directory
+// name.
+func OpensDraftPrs(repo string) bool { return slices.Contains(DraftPrs, repo) }
 
 // LoadConfig applies the config file, if there is one, over the defaults.
 func LoadConfig() error {

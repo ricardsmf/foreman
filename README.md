@@ -182,7 +182,8 @@ list: `↑↓` pick, `enter` sets, `esc` goes back.
 - Claude's prompt names the repo's skills it can invoke (those without
   `disable-model-invocation`) and tells it to use them for the steps they cover, minus any part
   that pushes or posts. A review gets the same; a [fix that publishes](#fixing-a-pr) keeps a
-  skill's push and thread replies, and leaves out only opening a PR and posting to Jira or Slack.
+  skill's push and thread replies, and leaves out only opening a PR and posting to Jira or Slack. One that
+  [ends in a draft PR](#from-a-ticket-to-a-draft-pr) leaves out only posting to Jira or Slack.
 - The worktree is `<repo>-<key>`. The most recently committed `origin/` branch containing the
   ticket key is checked out; a local branch of the same name is used as is, unpushed commits and
   all. With none on origin, the most recently committed local branch containing the key that was
@@ -210,10 +211,11 @@ list: `↑↓` pick, `enter` sets, `esc` goes back.
   waiting for you or failed, grey idle or done. `◇` means its session is closed.
 - The agent gets the ticket as markdown, your extra context, and a workflow: understand, name an
   oracle for each acceptance criterion and see it red, implement, verify until every oracle is
-  green, commit. It is told not to push, open a PR or touch the ticket.
+  green, commit. It is told not to push, open a PR or touch the ticket, but for a repo whose tickets
+  [end in a draft PR](#from-a-ticket-to-a-draft-pr).
 - It [scopes the ticket first](#scoping-a-ticket), unless **Scope first** is off in the form.
 - With poteto-mode on, the prompt also tells the agent to read pstack's poteto-mode skill and
-  follow it. The workflow still wins: no push, no PR. The skill's path comes from
+  follow it. The workflow still wins, on pushing and opening a PR too. The skill's path comes from
   `~/.claude/plugins/installed_plugins.json`, so the dispatch fails if pstack isn't installed
   there. It is off each time the form opens.
 - A ticket's images (PNG, JPEG, GIF and WebP, up to 20 MB each) are downloaded through foreman's own
@@ -243,6 +245,32 @@ its session.
 **Scope first** in the form, or `foreman dispatch --no-scope`, skips it. It is on each time the form opens. Tasks and fixes
 start on the work at once. Only the prompt keeps the agent from changing something while it scopes; a commit made
 then shows as the stage **built**.
+
+### From a ticket to a draft PR
+
+In the repos [`draftPrs`](#config) names, a ticket's agent goes on past its commits, once every oracle is green on them:
+
+1. It reviews its branch, with the repo's `fld-review` skill, settles what that finds, and runs the
+   oracles again on what it changed.
+2. It pushes the branch, plainly, and opens a **draft** PR, with `fld-pr`.
+3. It brings the docs in line, with `fld-docs`, whose docs-only PR is a draft too.
+4. It reports, with the PR's link.
+
+A repo without one of those skills has the agent do the first two steps by itself, and skips the third. With an oracle red, or a finding
+it can't settle, it doesn't push, and asks in its report. A task's agent stops at its commits; `>` on its row has it
+do the same from there.
+
+The PR's row then comes under **review** as `draft to mark ready`, and `>` twice marks it ready: that, merging
+and the ticket stay yours.
+
+When CI fails on a PR its ticket's agent opened, foreman sends that back to the agent, as `>` would,
+each time a block loads the PRs:
+
+- once for a commit, and twice in a row at most: failing a third time, it waits on you. It counts afresh once CI passes;
+- only to an agent whose session is open and at rest, on the PR's branch with nothing left to push, and that asks you nothing. For any other, the row waits on you as before;
+- while the agent is on it, the PR waits with the others, `FLD-1700 is on it`.
+
+The block's foot says when it did, and the agent's report lists it under **Messages**. A repo whose CI skips draft PRs has none to fail until you mark it ready.
 
 ## Tasks
 
@@ -441,7 +469,8 @@ foreman stats [--days N] [--by ticket|repo] [--json]
   `failing` checks, `since` and `url`. `truncated` says there were more than the 500 a load takes.
 - `--upkeep` is the block's: it has a read also keep foreman's records, and say on stderr, after `upkeep: `, what
   came of it. With `agents` it logs new reports, records sessions found by their label and keeps the
-  [status line](#an-agents-status-line)'s glance; with `--prs` it also logs the PRs that opened or ended
+  [status line](#an-agents-status-line)'s glance; with `--prs` it also logs the PRs that opened, ended or reached main,
+  [sends failed CI back](#from-a-ticket-to-a-draft-pr) to the agent that opened the PR
   and [removes the worktrees](#cleaning-up) of those that ended; with `tickets` it logs the dispatched
   tickets that are Done and drops from the queue the closed agents whose work is over.
 - `status` takes a status, a transition's name or its id, and `assign` a name, an e-mail or an account
@@ -614,7 +643,7 @@ context names.
 - On someone else's PR, or one whose head branch is shared (`main`, `master`, `develop`,
   `release/*`, `hotfix/*` and the like), it leaves pushing, replying to and resolving comments,
   and the PR and ticket, to you. A review of a PR stays read-only, and a ticket's or a task's agent
-  still doesn't push or open its PR.
+  still doesn't push or open its PR, but where [`draftPrs`](#from-a-ticket-to-a-draft-pr) lets it.
 - In the queue, `enter` on one of your PRs goes to its fix agent when there is one, before the
   ticket's.
 
@@ -694,7 +723,8 @@ foreman stack sync [--repo NAME] [--dry-run] PR     # PR: 1634, #1634 or reports
 
 ### Reviewing work before its PR
 
-An agent commits on its branch and stops there, so its work has no PR to review yet. Two ways to
+Outside the repos where a ticket [ends in a draft PR](#from-a-ticket-to-a-draft-pr), an agent commits on its
+branch and stops there, so its work has no PR to review yet. Two ways to
 review it first:
 
 - `r` on its row in the queue opens the diff `d` shows in codiff's terminal review
@@ -736,7 +766,8 @@ rest** the idle and closed agents.
    its row reads `in #1395` and sits under idle or closed, until a commit there isn't pushed yet or it asks
    something. The row says `has a question`, else the [stage](#stages), `built` or `checked`; then your approved PRs whose CI
    passed or has no checks (`✓`), ready to merge. One stacked on another open PR of yours isn't
-   yours to merge yet: it waits, `approved, after #1366`. A PR that waits on others comes here when someone else
+   yours to merge yet: it waits, `approved, after #1366`. So is a draft of yours whose agent is done with it,
+   `draft to mark ready`. A PR that waits on others comes here when someone else
    comments on it or reviews it, `new: ana approved`, bots aside, until `x` or `o` on its row,
    or until you answer on the PR or push to it.
 3. **owed**: others' PRs that ask for your review by name or through a team (`○`), the one that asked
@@ -748,7 +779,7 @@ rest** the idle and closed agents.
 5. **waiting**: your PRs that wait on someone else (`○`), so every PR you have open is somewhere
    in the queue. The row says on what: its reviews (what the review check says is missing,
    `needs 2 approvals, has 0`, less the commit it names; without one, who was asked, `with ana +2`, or `no
-   reviewer asked`), `CI running`, the PR under it, or `draft`. A ticket's PRs sit together and a
+   reviewer asked`), `CI running`, the PR under it, `draft`, or the agent that is on its failed CI. A ticket's PRs sit together and a
    stack runs from its bottom up, by the branch each merges into. The age is how long it has been open
    for review: since it was made, or last taken out of draft.
 6. **idle**: agents whose session is open with nothing new for you (`○`), reviewed or without a report.
@@ -790,8 +821,8 @@ does the one thing the next takes:
 
 - A PR holds the work while its head is the commit the agent has reached. With one still to push, the
   change is back at built or checked.
-- An agent is asked for a draft PR only in the repos [`draftPrs`](#config) names. Marking it ready and merging
-  stay yours.
+- An agent is asked for a draft PR only in the repos [`draftPrs`](#config) names, where a ticket's
+  [goes there by itself](#from-a-ticket-to-a-draft-pr). Marking it ready and merging stay yours.
 - `>` does nothing while the agent works, waits on a prompt or, past its scope, [asks you something](#questions-from-agents),
   and with a PR that waits on others.
 - `>` goes by GitHub as it is then. If the row's step is no longer the next one, it says so and does nothing.
@@ -1095,7 +1126,7 @@ calls that API experimental and doesn't document it yet. What it took to find ou
 
 `reviewCheck` and `ignoreChecks` say which of a PR's checks aren't CI; see [Reviews](#reviews).
 `"reviewCheck": ""` and `"ignoreChecks": []` turn that off. `draftPrs` are the repos, by their checkout's directory
-name, whose agents may push their branch and open a draft PR of it (see [Stages](#stages)), `reports-app` by default. `hosts` are the
+name, whose agents may push their branch and open a draft PR of it: a ticket's [by itself](#from-a-ticket-to-a-draft-pr), a task's when `>` [asks](#stages). `reports-app` by default, `[]` for none. `hosts` are the
 [agent hosts](#agent-hosts), none by default: every agent then runs on this machine. `roots` are
 the directories whose checkouts are the repos, `~/work/code` and `~/projects` by default, and
 `prRoots` those of them whose checkouts' PRs the block lists, `~/work/code` by default.
@@ -1143,7 +1174,8 @@ the directories whose checkouts are the repos, `~/work/code` and `~/projects` by
 
   Each change is logged once, whichever process sees it first: the dispatch's record in
   `state.json` keeps its `id`, the time of the report logged (`reported`), the PR logged (`pr`),
-  how that PR ended (`prEnded`), whether its merge is on main (`onMain`) and how the dispatch did (`ended`). Each append holds a lock on the file, so lines
+  how that PR ended (`prEnded`), whether its merge is on main (`onMain`) and how the dispatch did (`ended`), whether its scope waits on me (`scoping`),
+  and the commit whose failed CI its agent was last told of (`ciAsked`), with how often in a row (`ciAsks`). Each append holds a lock on the file, so lines
   from foreman's commands and the queue never interleave.
 
 ## Development

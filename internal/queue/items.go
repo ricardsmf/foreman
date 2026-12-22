@@ -249,6 +249,8 @@ func Items(s state.State, sessions []rex.Session, prs []github.Pr) []Item {
 	var items []Item
 	stacks := StackOrder(prs)
 	reviewing := map[string]bool{}
+	// By PR: whether the agent whose work it holds has finished, and the agent now fixing its CI.
+	finished, fixing := map[string]bool{}, map[string]string{}
 	for key, d := range s.Dispatched {
 		it := Item{Kind: AgentItem, Key: key, Title: d.Title, Session: d.Session, Dir: d.Dir, Kept: d.Kept, Drafted: d.Drafted, Host: d.Host}
 		if rs, ok := rex.FindSession(rex.SessionsOn(sessions, d.Host), key, d.Session); ok {
@@ -302,6 +304,12 @@ func Items(s state.State, sessions []rex.Session, prs []github.Pr) []Item {
 		default:
 			it.Group = Closed
 		}
+		if it.InPr != "" {
+			finished[it.InPr] = it.Report != "" && it.Asks == "" && !it.Urgent() && it.Agent != "working"
+		}
+		if it.OnPr != nil && it.OnPr.CI == "failed" && it.OnPr.Head == d.CIAsked && it.Agent == "working" {
+			fixing[it.OnPr.Key] = key
+		}
 		reviewing[key] = it.Review() && (it.Group == Working || it.Pending())
 		items = append(items, it)
 	}
@@ -329,6 +337,15 @@ func Items(s state.State, sessions []rex.Session, prs []github.Pr) []Item {
 		if it.Stage = InReview; p.Draft {
 			it.Stage = PrDraft
 		}
+		// Its agent's report doesn't wait on me once its work is in a PR, so the draft it opened does.
+		ready := it.Next.Do == StepReady && finished[p.Key]
+		if ready {
+			it.Wait = "draft to mark ready"
+		}
+		if fixing[p.Key] != "" {
+			it.Group, it.Next = Waiting, Step{}
+			it.Wait += ", " + fixing[p.Key] + " is on it"
+		}
 		if st.Parent != nil {
 			it.On = st.Parent.Key
 		}
@@ -343,6 +360,8 @@ func Items(s state.State, sessions []rex.Session, prs []github.Pr) []Item {
 		// What someone did on a PR that waits on others is mine to read.
 		case it.Group == Waiting && p.News != "":
 			it.Group, it.News = ToReview, "new: "+p.News
+		case it.Group == Waiting && ready:
+			it.Group = ToReview
 		}
 		items = append(items, it)
 	}
@@ -414,13 +433,15 @@ func SessionFixes(s state.State, sessions []rex.Session) map[string]string {
 }
 
 // StaleDismissals are the dismissed keys that can't show again: neither a dispatched ticket or
-// review nor one of my PRs still blocked on me, approved or with news, nor one that asks for my review. Without pruning, every PR I ever dismissed stays
+// review nor one of my PRs still blocked on me, approved, a draft or with news, nor one that asks for my review. Without pruning, every PR I ever dismissed stays
 // in the state file. Called only after a successful PR load, so a failed one prunes nothing.
 func StaleDismissals(s state.State, prs []github.Pr) []string {
 	var out []string
 	for key := range s.Dismissed {
 		if pr, ok := strings.CutPrefix(key, "pr:"); ok {
-			if slices.ContainsFunc(prs, func(p github.Pr) bool { return p.Key == pr && (queuedPr(p) || p.News != "" || asksReview(p)) }) {
+			if slices.ContainsFunc(prs, func(p github.Pr) bool {
+				return p.Key == pr && (queuedPr(p) || p.Mine && p.Draft || p.News != "" || asksReview(p))
+			}) {
 				continue
 			}
 		} else if _, ok := s.Dispatched[key]; ok {

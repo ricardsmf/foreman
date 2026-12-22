@@ -17,7 +17,10 @@ import (
 	"time"
 
 	"foreman/internal/cleanup"
+	"foreman/internal/config"
+	"foreman/internal/dispatch"
 	"foreman/internal/eventlog"
+	"foreman/internal/git"
 	"foreman/internal/github"
 	"foreman/internal/jira"
 	"foreman/internal/paths"
@@ -60,9 +63,73 @@ func keepPrs(prs []github.Pr, says io.Writer) {
 	}
 	eventlog.NoteOwnPrsEnded(eventlog.GoneOwnPrs(s, prs))
 	keepOnMain(time.Now())
-	if said := cleanup.Auto(prs); said != "" {
-		fmt.Fprintln(says, upkeepSays+said)
+	said := keepCI(prs)
+	if cleaned := cleanup.Auto(prs); cleaned != "" {
+		said = append(said, cleaned)
 	}
+	if len(said) > 0 {
+		fmt.Fprintln(says, upkeepSays+strings.Join(said, ". "))
+	}
+}
+
+// ciTries is how often foreman sends a PR's failed CI back to its agent by itself before it waits on me.
+const ciTries = 2
+
+// keepCI sends the failed CI of a PR back to the ticket's agent that opened it, once a commit, and
+// returns what it told whom. Only in a repo whose agents may open PRs, and only to one whose session is
+// open and at rest: a closed one I put away, and what it asks comes first.
+func keepCI(prs []github.Pr) []string {
+	s := state.Load()
+	failed := map[string]github.Pr{} // by dispatch
+	for key, d := range s.Dispatched {
+		n := slices.IndexFunc(prs, func(p github.Pr) bool { return p.Mine && p.Key == d.Pr })
+		if n < 0 || !state.IsTicket(key) || !config.OpensDraftPrs(git.RepoOf(key, d.Dir)) {
+			continue
+		}
+		switch p := prs[n]; {
+		case p.CI == "passed" && d.CIAsks > 0:
+			_, _ = state.Update(func(s *state.State) { s.Change(key, func(d *state.Dispatched) { d.CIAsks = 0 }) })
+		case p.CI == "failed" && p.Head != d.CIAsked && d.CIAsks < ciTries && dispatch.PublishesFix(p.Mine, p.Branch):
+			failed[key] = p
+		}
+	}
+	if len(failed) == 0 {
+		return nil
+	}
+	s, items, err := itemsWith(prs)
+	if err != nil {
+		return nil
+	}
+	var said []string
+	for _, key := range slices.Sorted(maps.Keys(failed)) {
+		p := failed[key]
+		agent, ok := dispatch.BranchAgent(s, items, p)
+		// With commits the PR lacks, it is past what failed.
+		if !ok || agent.Key != key || agent.InPr != p.Key || agent.Next.Do != queue.StepCI || agent.Agent == "" {
+			continue
+		}
+		// Two blocks load the PRs at once: the first to record the commit tells it.
+		mine := false
+		_, err := state.Update(func(s *state.State) {
+			s.Change(key, func(d *state.Dispatched) {
+				if mine = d.CIAsked != p.Head; mine {
+					d.CIAsked = p.Head
+					d.CIAsks++
+				}
+			})
+		})
+		if err != nil || !mine {
+			continue
+		}
+		if _, err := dispatch.ReturnCI(s, agent, p); err != nil {
+			_, _ = state.Update(func(s *state.State) {
+				s.Change(key, func(d *state.Dispatched) { d.CIAsked = ""; d.CIAsks-- })
+			})
+			continue
+		}
+		said = append(said, fmt.Sprintf("Sent #%d's failed CI back to %s", p.Number, key))
+	}
+	return said
 }
 
 // mainFor is how long after its merge a PR is still looked for on main.

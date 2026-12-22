@@ -180,6 +180,30 @@ func TestTicketPromptScopesFirst(t *testing.T) {
 	}
 }
 
+// In a repo whose agents may, a ticket ends in a draft PR, opened by the repo's own skills; elsewhere
+// its commits stay local.
+func TestTicketPromptOpensADraftPr(t *testing.T) {
+	testkit.TempState(t)
+	cwd := testkit.SkillRepo(t, "fld-docs", "fld-pr", "fld-review")
+	d := Dispatch{Issue: jira.Issue{Key: "FLD-1", Summary: "Thing"}, Agent: agents.Claude, Repo: "/w/reports-app"}
+	ships := TicketPrompt(d, cwd, "rf/fld-1-thing", "the ticket", "")
+	for _, want := range []string{"7. **Open a draft PR**", "`fld-review`", "`fld-pr`", "`fld-docs`", "Open every PR as a draft: I mark it ready", "never with force", "8. **Report**", "posts to Jira or Slack"} {
+		if !strings.Contains(ships, want) {
+			t.Errorf("the prompt lacks %q:\n%s", want, ships)
+		}
+	}
+	for _, not := range []string{"Do not push", "leave out any part of a skill that pushes"} {
+		if strings.Contains(ships, not) {
+			t.Errorf("the prompt says %q:\n%s", not, ships)
+		}
+	}
+	d.Repo = "/w/tool"
+	if stays := TicketPrompt(d, cwd, "rf/fld-1-thing", "the ticket", ""); !strings.Contains(stays, "Do not push, open a PR, or change the Jira ticket") ||
+		!strings.Contains(stays, "7. **Report**") || strings.Contains(stays, "draft PR") {
+		t.Errorf("elsewhere:\n%s", stays)
+	}
+}
+
 // Every agent asks in its report and stops, and runs foreman's own commands for it without a
 // permission prompt.
 func TestAgentsAsk(t *testing.T) {

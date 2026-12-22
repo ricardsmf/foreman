@@ -5,7 +5,6 @@ package queue
 
 import (
 	"fmt"
-	"slices"
 
 	"foreman/internal/config"
 	"foreman/internal/eventlog"
@@ -133,7 +132,7 @@ func nextOf(it Item, on *github.Pr) Step {
 	case it.Stage == Checked && it.OnPr != nil:
 		return Step{Do: StepPush, Says: fmt.Sprintf("have it push to #%d", it.OnPr.Number)}
 	// With no PR of mine on its branch, a fix is of someone else's, whose branch is theirs to push to.
-	case it.Stage == Checked && !state.IsFix(it.Key) && slices.Contains(config.DraftPrs, git.RepoOf(it.Key, it.Dir)):
+	case it.Stage == Checked && !state.IsFix(it.Key) && config.OpensDraftPrs(git.RepoOf(it.Key, it.Dir)):
 		return Step{Do: StepPr, Says: "have it open a draft PR"}
 	}
 	return Step{}

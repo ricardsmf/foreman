@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"foreman/internal/agents"
+	"foreman/internal/config"
 	"foreman/internal/evidence"
 	"foreman/internal/github"
 	"foreman/internal/paths"
@@ -44,7 +45,12 @@ func ticketPromptIn(skillsIn string, d Dispatch, cwd, branch, ticket, skill stri
 	if d.Context != "" {
 		lines = append(lines, "", "## Extra context from me", "", d.Context)
 	}
-	lines = append(lines, agents.SkillsSection(skillsIn)...)
+	ships := config.OpensDraftPrs(filepath.Base(d.Repo))
+	skills := agents.SkillsSection(skillsIn)
+	if ships && len(skills) > 0 {
+		skills[len(skills)-1] = "The workflow's limits win over a skill's: leave out any part of a skill that posts to Jira or Slack. Pushing this branch and opening a draft PR go as the workflow says."
+	}
+	lines = append(lines, skills...)
 	lines = append(lines, methodSection(skill, "ticket")...)
 	lines = append(lines, "", "## Workflow", "")
 	if d.Scope {
@@ -57,13 +63,42 @@ func ticketPromptIn(skillsIn string, d Dispatch, cwd, branch, ticket, skill stri
 		"3. **Implement** to the ticket's acceptance criteria. Keep scope to the ticket; respect its constraints and out-of-scope notes.",
 		"4. **Verify.** Build, run the tests and linters that cover what you touched, and run every oracle until it is green.",
 		"5. **Show it working.** Capture evidence that the change does what the ticket asks, as described below.",
-		"6. **Commit** on this branch. Do not push, open a PR, or change the Jira ticket.",
-		"7. **Report**: write the report below, with each oracle's result before and after the change, then finish with the same summary in your final message.",
 	)
+	const report = "write the report below, with each oracle's result before and after the change, then finish with the same summary in your final message."
+	if ships {
+		lines = append(lines,
+			"6. **Commit** on this branch. Do not change the Jira ticket or post to Slack.",
+			"7. **Open a draft PR**, once every oracle is green on what you committed: "+shipAsk(skillsIn),
+			"8. **Report**: "+report+" Give the PR's link. When its CI fails, I send that back to you as a message.",
+		)
+	} else {
+		lines = append(lines,
+			"6. **Commit** on this branch. Do not push, open a PR, or change the Jira ticket.",
+			"7. **Report**: "+report,
+		)
+	}
 	lines = append(lines, evidence.OracleSection()...)
 	lines = append(lines, askSection...)
 	lines = append(lines, reportSection(issue.Key, true)...)
 	return strings.Join(lines, "\n")
+}
+
+// shipAsk is how an agent takes a finished change to a draft PR, by the skills of the repo in cwd for
+// it. One line, as a pane takes it.
+func shipAsk(cwd string) string {
+	review, open, docs := "review the branch's diff as someone who didn't write it", "open its PR, by the repo's template where it has one", ""
+	if agents.HasSkill(cwd, "fld-review") {
+		review = "review the branch with `fld-review`"
+	}
+	if agents.HasSkill(cwd, "fld-pr") {
+		open = "open its PR with `fld-pr`"
+	}
+	if agents.HasSkill(cwd, "fld-docs") {
+		docs = "; then bring the docs in line with `fld-docs`, and switch back to this branch"
+	}
+	return review + " and settle what that finds, running every oracle again on what you change; push the branch with a plain `git push`, never with force, and " + open + docs +
+		". Where a skill waits for the author's go to push or to open a PR, this is it. Open every PR as a draft: I mark it ready. " +
+		"With an oracle red, or a finding you can't settle, don't push: ask me in your report."
 }
 
 // scopeStep is the first step of a ticket whose agent scopes it before building.
@@ -246,7 +281,7 @@ func methodSection(skill, what string) []string {
 		"## Method",
 		"",
 		"Work in poteto-mode: read `" + skill + "` first and follow it, with the playbook that fits this " + what + ".",
-		"Where it differs from the workflow below, the workflow wins: ask me when the " + what + " is ambiguous, and end with the commit and the report in place of the Opening a PR playbook.",
+		"Where it differs from the workflow below, the workflow wins: ask me when the " + what + " is ambiguous, and end as it does in place of the Opening a PR playbook.",
 	}
 }
 

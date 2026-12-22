@@ -4,6 +4,7 @@ package dispatch
 // pane, or what a closed one is resumed on.
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -63,7 +64,21 @@ func DeliverConflict(s state.State, agent queue.Item, p github.Pr) (string, erro
 
 // DeliverCI has the agent on a PR's branch fix what CI fails on.
 func DeliverCI(s state.State, agent queue.Item, p github.Pr) (string, error) {
-	return tellAgent(s, agent, CIAsk(p), fmt.Sprintf("fix #%d's CI", p.Number))
+	return deliverCI(eventlog.ByMe, s, agent, p)
+}
+
+// ReturnCI is DeliverCI by foreman itself.
+func ReturnCI(s state.State, agent queue.Item, p github.Pr) (string, error) {
+	return deliverCI(eventlog.ByForeman, s, agent, p)
+}
+
+// deliverCI keeps the commit the agent was told of, so that the upkeep doesn't tell it again.
+func deliverCI(by string, s state.State, agent queue.Item, p github.Pr) (string, error) {
+	said, err := tellAgentAs(by, s, agent, CIAsk(p), fmt.Sprintf("fix #%d's CI", p.Number))
+	if err == nil {
+		_, err = state.Update(func(s *state.State) { s.Change(agent.Key, func(d *state.Dispatched) { d.CIAsked = p.Head }) })
+	}
+	return said, err
 }
 
 // CIAsk is what the agent on a PR's branch is told when its CI fails.
@@ -99,13 +114,11 @@ func DeliverCheck(s state.State, agent queue.Item) (string, error) {
 const checkAsk = "Commit what is left of your change, then run every oracle again on it with `foreman oracle run \"<name>\" -- <command>`, or `foreman oracle claim` for a check that is no command, until each is green. " +
 	"Where you named none, name one for each thing the change must do. Fix the code where one fails, never the oracle, and commit. Don't push. Then bring your report up to date."
 
-// DeliverPr has the agent open a draft PR of its branch.
+// DeliverPr has the agent take its change to a draft PR.
 func DeliverPr(s state.State, agent queue.Item) (string, error) {
-	return tellAgent(s, agent, prAsk, "open a draft PR")
+	return tellAgent(s, agent, "The change is ready to be a PR, so the workflow's limit on pushing and opening one no longer holds: "+shipAsk(cmp.Or(s.Dispatched[agent.Key].Repo, agent.Dir))+
+		" Don't change the Jira ticket or post to Slack. Then put the PR's link in your report.", "open a draft PR")
 }
-
-const prAsk = "The change is ready to be a PR, so the workflow's limit on pushing and opening one no longer holds. Push this branch with a plain `git push`, never with force, and open a PR of it as a draft, by the repo's own skill and template for PRs where it has them. " +
-	"Leave it a draft: I mark it ready. Don't change the Jira ticket or post to Slack. Then put the PR's link in your report."
 
 // DeliverPush has the agent push what its open PR p lacks.
 func DeliverPush(s state.State, agent queue.Item, p github.Pr) (string, error) {
@@ -154,6 +167,10 @@ func DeliverThreads(s state.State, agent queue.Item, p github.Pr) (string, error
 // tellAgent types the ask into the agent's pane, or resumes a closed agent on it, and logs what it
 // was told.
 func tellAgent(s state.State, agent queue.Item, ask, what string) (string, error) {
+	return tellAgentAs(eventlog.ByMe, s, agent, ask, what)
+}
+
+func tellAgentAs(by string, s state.State, agent queue.Item, ask, what string) (string, error) {
 	said := "✓ Told " + agent.Key + " to " + what
 	if agent.Agent == "" {
 		if _, err := Resume(s, agent.Key, agent.Title, agent.Dir, ask); err != nil {
@@ -163,6 +180,6 @@ func tellAgent(s state.State, agent queue.Item, ask, what string) (string, error
 	} else if err := rex.SendToAgent(agent.Session, agent.Block, ask); err != nil {
 		return "", err
 	}
-	_ = eventlog.Append(agent.Key, eventlog.Entry{By: eventlog.ByMe, Kind: eventlog.KindReply, Text: what})
+	_ = eventlog.Append(agent.Key, eventlog.Entry{By: by, Kind: eventlog.KindReply, Text: what})
 	return said, nil
 }

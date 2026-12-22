@@ -258,7 +258,7 @@ func TestNext(t *testing.T) {
 	if _, err := run(t, next, "--step", "pr", "task:reports-app-1"); err != nil {
 		t.Error(err)
 	}
-	told("open a PR of it as a draft")
+	told("Open every PR as a draft: I mark it ready.")
 
 	p := github.Pr{Key: "reports-app#7", Repo: "o/reports-app", Number: 7, Summary: "x", Mine: true, Draft: true, Branch: "rf/x", Base: "develop", Checkout: dir, Head: testkit.Git(t, dir, "rev-parse", "HEAD")}
 	_, _ = state.Update(func(s *state.State) { s.Change("task:reports-app-1", func(d *state.Dispatched) { d.Pr = p.Key }) })
@@ -289,6 +289,98 @@ func TestNext(t *testing.T) {
 	var exit ExitError
 	if !errors.As(err, &exit) || exit.Code != noAgentOnBranch || !strings.HasPrefix(out, "CI fails on PR #7") {
 		t.Errorf("nobody on the branch: %q, %v", out, err)
+	}
+}
+
+// Failed CI goes back to the ticket's agent that opened the PR, once a commit and twice before it
+// waits on me, and to nobody else.
+func TestKeepCI(t *testing.T) {
+	fake := rextest.Use(t, rex.Session{ID: "s1", Label: "fld-1-x", Panes: []rex.Pane{rextest.Pane("block:1", true, rex.Record{State: "idle"})}})
+	testkit.TempState(t)
+	repo := func(name string) (dir, start, head string) {
+		dir = filepath.Join(t.TempDir(), name)
+		testkit.Git(t, "/", "init", "-q", "-b", "rf/x", dir)
+		testkit.Git(t, dir, "commit", "-q", "--allow-empty", "-m", "base")
+		start = testkit.Git(t, dir, "rev-parse", "HEAD")
+		testkit.Git(t, dir, "commit", "-q", "--allow-empty", "-m", "work")
+		return dir, start, testkit.Git(t, dir, "rev-parse", "HEAD")
+	}
+	dir, start, head := repo("reports-app")
+	failed := github.Pr{Key: "reports-app#7", Number: 7, Mine: true, Branch: "rf/x", Base: "develop", Checkout: dir, Head: head, CI: "failed", Failing: []string{"test"}}
+	dispatched := func(key, dir, start string) {
+		testkit.MarkDispatched(t, key, dir)
+		_, _ = state.Update(func(s *state.State) {
+			s.Change(key, func(d *state.Dispatched) { d.Session, d.StartedFrom, d.Pr = "s1", start, failed.Key })
+		})
+	}
+	keep := func(p github.Pr) int {
+		t.Helper()
+		fake.Calls = nil
+		said := keepCI([]github.Pr{p})
+		sent := 0
+		for _, c := range fake.Calls {
+			if strings.HasPrefix(c, "submit s1 block:1 CI fails on PR #7") {
+				sent++
+			}
+		}
+		if sent != len(said) {
+			t.Errorf("sent %d, said %q", sent, said)
+		}
+		return sent
+	}
+
+	dispatched("task:reports-app-1", dir, start)
+	if n := keep(failed); n != 0 {
+		t.Errorf("a task's PR: sent %d", n)
+	}
+	_, _ = state.Update(func(s *state.State) { delete(s.Dispatched, "task:reports-app-1") })
+
+	dispatched("FLD-1", dir, start)
+	if n := keep(failed); n != 1 {
+		t.Errorf("a ticket's PR: sent %d", n)
+	}
+	if n := keep(failed); n != 0 {
+		t.Errorf("the same commit again: sent %d", n)
+	}
+	if evs := testkit.EventsOf(testkit.LoggedEvents(t), eventlog.KindReply); len(evs) != 1 || evs[0]["by"] != eventlog.ByForeman {
+		t.Errorf("logged %+v", evs)
+	}
+	next := func() github.Pr {
+		testkit.Git(t, dir, "commit", "-q", "--allow-empty", "-m", "fix")
+		p := failed
+		p.Head = testkit.Git(t, dir, "rev-parse", "HEAD")
+		return p
+	}
+	if n := keep(next()); n != 1 {
+		t.Errorf("its fix fails too: sent %d", n)
+	}
+	third := next()
+	if n := keep(third); n != 0 {
+		t.Errorf("after two tries it waits on me: sent %d", n)
+	}
+	passed := third
+	passed.CI = "passed"
+	keep(passed)
+	if n := keep(next()); n != 1 {
+		t.Errorf("failed again after it passed: sent %d", n)
+	}
+
+	fake.Open[0].Panes = []rex.Pane{rextest.Pane("block:1", true, rex.Record{State: "working"})}
+	if n := keep(next()); n != 0 {
+		t.Errorf("a working agent: sent %d", n)
+	}
+	fake.Open[0].Panes = []rex.Pane{rextest.Pane("block:1", true, rex.Record{State: "idle"})}
+	shared := next()
+	shared.Branch = "develop"
+	if n := keep(shared); n != 0 {
+		t.Errorf("a shared branch: sent %d", n)
+	}
+
+	other, start, head := repo("tool")
+	failed.Checkout, failed.Head = other, head
+	dispatched("FLD-1", other, start)
+	if n := keep(failed); n != 0 {
+		t.Errorf("a repo whose agents may not push: sent %d", n)
 	}
 }
 

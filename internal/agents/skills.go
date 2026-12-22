@@ -44,6 +44,9 @@ func Default(s state.State, repo string) string {
 	return Claude
 }
 
+// HasSkill is whether the repo in cwd ships the skill, for the agent to invoke.
+func HasSkill(cwd, skill string) bool { return slices.Contains(repoSkills(cwd), skill) }
+
 // skillsSection tells the agent which of the repo's skills cover its work.
 func SkillsSection(cwd string) []string {
 	skills := repoSkills(cwd)
