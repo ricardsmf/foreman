@@ -160,6 +160,26 @@ func TestPromptsNameTheOracleFirst(t *testing.T) {
 	}
 }
 
+// A ticket is scoped before anything changes, unless the dispatch skips that, and the steps after it
+// stay as they are.
+func TestTicketPromptScopesFirst(t *testing.T) {
+	testkit.TempState(t)
+	d := Dispatch{Issue: jira.Issue{Key: "FLD-1", Summary: "Thing"}}
+	plain := TicketPrompt(d, "/r/one", "rf/fld-1-thing", "the ticket", "")
+	d.Scope = true
+	scoped := TicketPrompt(d, "/r/one", "rf/fld-1-thing", "the ticket", "")
+	if strings.Contains(plain, "Scope it first") || !strings.Contains(plain, "1. **Understand.**") {
+		t.Errorf("without scoping:\n%s", plain)
+	}
+	scope, oracle := strings.Index(scoped, "1. **Scope it first, and change nothing.**"), strings.Index(scoped, "2. **Name the oracle.**")
+	if scope < 0 || oracle < scope || strings.Contains(scoped, "**Understand.**") {
+		t.Errorf("scope at %d, oracles at %d:\n%s", scope, oracle, scoped)
+	}
+	if _, rest, _ := strings.Cut(plain, "2. **Name"); !strings.HasSuffix(scoped, rest) {
+		t.Errorf("the steps after it differ:\n%s", scoped)
+	}
+}
+
 // Every agent asks in its report and stops, and runs foreman's own commands for it without a
 // permission prompt.
 func TestAgentsAsk(t *testing.T) {

@@ -41,6 +41,8 @@ type Dispatched struct {
 	Reported time.Time `json:"reported,omitzero"`
 	Pr       string    `json:"pr,omitempty"`
 	PrEnded  string    `json:"prEnded,omitempty"`
+	// Scoping is whether a ticket's agent was told to scope it first, until I approve that.
+	Scoping bool `json:"scoping,omitempty"`
 	// OnMain is whether the merge of its PR has reached the repo's main branch.
 	OnMain bool   `json:"onMain,omitempty"`
 	Ended  string `json:"ended,omitempty"`

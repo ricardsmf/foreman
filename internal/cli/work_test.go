@@ -230,6 +230,21 @@ func TestNext(t *testing.T) {
 		fake.Calls = nil
 	}
 
+	// The scope of what it is to build comes first, when the dispatch asked for one.
+	_, _ = state.Update(func(s *state.State) {
+		s.Change("task:reports-app-1", func(d *state.Dispatched) { d.StartedFrom, d.Scoping = testkit.Git(t, dir, "rev-parse", "HEAD"), true })
+	})
+	if out, err := run(t, next, "--step", "build", "task:reports-app-1"); err != nil || !strings.Contains(out, "to build its scope") || state.Load().Dispatched["task:reports-app-1"].Scoping {
+		t.Errorf("a scope: %q, %v; still to approve %t", out, err, state.Load().Dispatched["task:reports-app-1"].Scoping)
+	}
+	told("Your scope is approved.")
+	if _, err := run(t, next, "task:reports-app-1"); err == nil || !strings.Contains(err.Error(), "no next step") {
+		t.Errorf("approved, with nothing built: %v", err)
+	}
+	_, _ = state.Update(func(s *state.State) {
+		s.Change("task:reports-app-1", func(d *state.Dispatched) { d.StartedFrom = start })
+	})
+
 	if out, err := run(t, next, "--step", "check", "task:reports-app-1"); err != nil || !strings.Contains(out, "Told task:reports-app-1 to run its oracles") {
 		t.Errorf("built: %q, %v", out, err)
 	}

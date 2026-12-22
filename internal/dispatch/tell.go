@@ -78,6 +78,19 @@ func CIAsk(p github.Pr) string {
 		AskFirst + " Say in your report what failed, why, and what you pushed."
 }
 
+// DeliverBuild approves the scope the agent stopped on, and has it build that.
+func DeliverBuild(s state.State, agent queue.Item) (string, error) {
+	ask := "Your scope is approved. Build it, from step 2 of the workflow on, with the oracles it names. "
+	if agent.Asks != "" {
+		ask += "Where it asks me something, go with the choice you said you would take. "
+	}
+	said, err := tellAgent(s, agent, ask+"If what you find changes the scope, stop and ask me in your report.", "build its scope")
+	if err == nil {
+		_, err = state.Update(func(s *state.State) { s.Change(agent.Key, func(d *state.Dispatched) { d.Scoping = false }) })
+	}
+	return said, err
+}
+
 // DeliverCheck has the agent run its oracles on what it has committed.
 func DeliverCheck(s state.State, agent queue.Item) (string, error) {
 	return tellAgent(s, agent, checkAsk, "run its oracles")

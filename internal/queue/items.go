@@ -456,8 +456,11 @@ func itemState(it Item) (string, string) {
 		return tui.Fg(tui.Overlay, "○"), tui.Fg(tui.Overlay, what)
 	}
 	what := "done"
-	if it.Stage == Built || it.Stage == Checked {
+	switch it.Stage {
+	case Built, Checked:
 		what = it.Stage.String()
+	case ToScope:
+		what = "scope to approve"
 	}
 	if it.Review() {
 		what = "reviewed"

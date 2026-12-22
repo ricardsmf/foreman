@@ -270,13 +270,14 @@ return function(kit)
   local function fields(form)
     if form.kind == "pull" then return { "agent", "fix", "text" } end
     if repo_of(form).path == "" then return { "agent", "poteto", "repo", "text" } end
+    if form.kind == "issue" then return { "agent", "scope", "worktree", "poteto", "repo", "text" } end
     return { "agent", "worktree", "poteto", "repo", "text" }
   end
 
   -- Opens the form on a row, or with none on a task, in the repo the row's project last used.
   function B.open_form(self, it, preset)
     preset = preset or {}
-    local form = { kind = it and it.kind or "task", row = it, worktree = true, text = preset.text or "", fix = preset.fix, field = "agent", loading = true }
+    local form = { kind = it and it.kind or "task", row = it, scope = true, worktree = true, text = preset.text or "", fix = preset.fix, field = "agent", loading = true }
     local near = kit.current(self)
     self.cache.form = form
     load_repos(self, function(got)
@@ -364,6 +365,7 @@ return function(kit)
       repo = form.kind ~= "pull" and repo.path ~= "" and repo.path or nil,
       agent = form.agents[form.agent].label, task = form.text:match("%S") and form.text or nil,
       fix = form.fix, poteto = form.kind ~= "pull" and form.poteto,
+      no_scope = form.kind == "issue" and not form.scope,
       no_worktree = form.kind ~= "pull" and repo.path ~= "" and not form.worktree, again = on ~= nil,
     })
     self.cache.form = nil
@@ -408,6 +410,7 @@ return function(kit)
     local repo, agent = repo_of(form), form.agents[form.agent]
     local says = {
       agent = { "Agent", agent.label, agent.note },
+      scope = { "Scope first", form.scope and "yes" or "no", form.scope and "it stops on what it would build, for you to approve" or "it builds straight away" },
       worktree = { "Worktree", form.worktree and "yes" or "no", form.worktree and "a new one beside the checkout" or "work in the checkout itself" },
       poteto = { "Poteto mode", form.poteto and "on" or "off", "" },
       fix = { "Work", form.fix and "fix it" or "review it", form.fix and "on the PR's own branch" or "" },

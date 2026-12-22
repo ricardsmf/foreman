@@ -28,6 +28,7 @@ type Dispatch struct {
 	Effort   string // "" for the level saved for the agent's model
 	Worktree bool
 	Poteto   bool // the agent follows pstack's poteto-mode skill on top of the workflow
+	Scope    bool // the agent scopes the ticket first, and builds it once I approve that
 	Repo     string
 	Context  string
 	// Ticket is the ticket's markdown when the board already has it; empty means fetch it.
@@ -74,16 +75,18 @@ func Ticket(ctx context.Context, jira *jira.Jira, d Dispatch, progress func(stri
 	return startLaunch(place.Launch{
 		Agent: d.Agent, Effort: d.Effort, Key: issue.Key, Title: issue.Summary, Label: state.SessionLabel(issue.Key, issue.Summary), Repo: d.Repo, At: w,
 		Prompt: ticketPromptIn(w.Skills, d, w.Dir, w.Branch, ticket, skill), Images: images,
-	}, at, note, progress)
+	}, at, d.Scope, note, progress)
 }
 
 // startLaunch runs l's agent in the place that prepared its work, records the dispatch and returns
-// the result line. note is what there is to add about where it runs.
-func startLaunch(l place.Launch, at place.Place, note string, progress func(string)) (string, error) {
+// the result line. scoping is whether the agent stops on its scope first, and note what there is to add
+// about where it runs.
+func startLaunch(l place.Launch, at place.Place, scoping bool, note string, progress func(string)) (string, error) {
 	d, session, err := at.Start(l, progress)
 	if err != nil {
 		return "", err
 	}
+	d.Scoping = scoping
 	recordDispatch(l.Key, d)
 	on := ""
 	if host := at.Label(); host != "" {
@@ -144,7 +147,7 @@ func Task(d TaskDispatch, progress func(string)) (string, error) {
 	return startLaunch(place.Launch{
 		Agent: d.Agent, Effort: d.Effort, Key: key, Title: title, Label: state.SessionLabel(key, title), Repo: d.Repo, At: w,
 		Prompt: taskPromptIn(w.Skills, key, title, task, w.Dir, w.Branch, d.Worktree, skill),
-	}, at, note, progress)
+	}, at, false, note, progress)
 }
 
 func dispatchNoRepoTask(d TaskDispatch, task, title, skill string, progress func(string)) (string, error) {

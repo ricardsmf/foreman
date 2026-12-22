@@ -45,6 +45,8 @@ context. "-" reads TEXT from stdin. Options go before TEXT.
                   of reviewing it, in the worktree that has the branch, else <repo>-fix-<n>
   --draft         with --pr: the agent leaves its review on the PR as a pending one of mine, which
                   only I see, for me to edit and submit
+  --no-scope      with --ticket: build it straight away. Without it the agent first scopes the
+                  ticket, changing nothing, and builds that once I approve it
   --agent NAME    claude, auto or yolo (default: the repo's last, else claude)
   --effort LEVEL  low, medium, high, xhigh or max, kept when the agent is resumed (default: the
                   level saved for its model in Claude Code's settings)
@@ -62,7 +64,7 @@ context. "-" reads TEXT from stdin. Options go before TEXT.
 
 type dispatchArgs struct {
 	repo, ticket, pr, review, agent, effort, title, text, host, base string
-	noWorktree, poteto, again, fix, draft, notify                    bool
+	noWorktree, poteto, again, fix, draft, notify, noScope           bool
 }
 
 func parseDispatchArgs(argv []string, stdin io.Reader) (dispatchArgs, error) {
@@ -84,6 +86,7 @@ func parseDispatchArgs(argv []string, stdin io.Reader) (dispatchArgs, error) {
 	fs.BoolVar(&a.again, "again", false, "")
 	fs.BoolVar(&a.fix, "fix", false, "")
 	fs.BoolVar(&a.draft, "draft", false, "")
+	fs.BoolVar(&a.noScope, "no-scope", false, "")
 	if err := fs.Parse(argv); err != nil {
 		return a, err
 	}
@@ -101,6 +104,8 @@ func parseDispatchArgs(argv []string, stdin io.Reader) (dispatchArgs, error) {
 		return a, fmt.Errorf("no effort %q: %s", a.effort, strings.Join(agents.Efforts, ", "))
 	case a.draft && (a.pr == "" || a.fix):
 		return a, errors.New("--draft goes with --pr, for a review")
+	case a.noScope && a.ticket == "":
+		return a, errors.New("--no-scope goes with --ticket: only a ticket is scoped first")
 	case a.review != "" && (a.ticket != "" || a.pr != "" || a.fix || a.repo != "" || a.noWorktree || a.poteto || a.title != ""):
 		return a, errors.New("--review takes only --agent, --effort and TEXT")
 	case a.review != "":
@@ -321,7 +326,7 @@ func dispatchFrom(a dispatchArgs) (string, error) {
 	case a.pr != "":
 		text, err = dispatch.Pr(ctx, jc, dispatch.PrDispatch{Pr: pr, Agent: agent, Effort: a.effort, Context: a.text, Fix: a.fix, Draft: a.draft, Title: a.title}, progress)
 	case a.ticket != "":
-		text, err = dispatch.Ticket(ctx, jc, dispatch.Dispatch{Issue: issue, Agent: agent, Effort: a.effort, Worktree: !a.noWorktree, Poteto: a.poteto, Repo: repo, Context: a.text, Host: a.host}, progress)
+		text, err = dispatch.Ticket(ctx, jc, dispatch.Dispatch{Issue: issue, Agent: agent, Effort: a.effort, Worktree: !a.noWorktree, Poteto: a.poteto, Scope: !a.noScope, Repo: repo, Context: a.text, Host: a.host}, progress)
 	default:
 		text, err = dispatch.Task(dispatch.TaskDispatch{Repo: repo, Agent: agent, Effort: a.effort, Worktree: !a.noWorktree, Poteto: a.poteto, Title: a.title, Task: a.text, Host: a.host, Base: a.base}, progress)
 	}

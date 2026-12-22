@@ -211,6 +211,7 @@ list: `↑↓` pick, `enter` sets, `esc` goes back.
 - The agent gets the ticket as markdown, your extra context, and a workflow: understand, name an
   oracle for each acceptance criterion and see it red, implement, verify until every oracle is
   green, commit. It is told not to push, open a PR or touch the ticket.
+- It [scopes the ticket first](#scoping-a-ticket), unless **Scope first** is off in the form.
 - With poteto-mode on, the prompt also tells the agent to read pstack's poteto-mode skill and
   follow it. The workflow still wins: no push, no PR. The skill's path comes from
   `~/.claude/plugins/installed_plugins.json`, so the dispatch fails if pstack isn't installed
@@ -222,6 +223,26 @@ list: `↑↓` pick, `enter` sets, `esc` goes back.
 - The agent's prompt is written to `prompt.md` in its evidence directory and read by a shell in
   the new session, so its size doesn't depend on the request Rex takes: 64 KB before server
   0.1.0-preview.22, 1 MiB since.
+
+### Scoping a ticket
+
+A ticket's agent starts by reading, changes nothing, and stops on a report of a screen at most, for you to
+approve before it builds:
+
+- whether the ticket is code at all, or someone's change elsewhere: a setting, an edit in Airtable, a question
+  to a person;
+- what is wrong with the ticket: what it has wrong about the code, leaves out, or what is done already;
+- the [oracle](#oracles) for each acceptance criterion, and whether it is red today;
+- what it will change, by file, and what it leaves out.
+
+The row reads `scope to approve`, or `has a question` when the scope needs a decision. `>` approves it, and
+the agent builds it. With questions left in it `>` asks twice, as that takes the answer the agent
+would give to each; `f` answers them otherwise, or sends the scope back. A ticket that isn't code ends there: `K` closes
+its session.
+
+**Scope first** in the form, or `foreman dispatch --no-scope`, skips it. It is on each time the form opens. Tasks and fixes
+start on the work at once. Only the prompt keeps the agent from changing something while it scopes; a commit made
+then shows as the stage **built**.
 
 ## Tasks
 
@@ -265,7 +286,7 @@ result line to stdout.
 ```
 foreman dispatch --repo foreman [--agent claude|auto|yolo] [--effort LEVEL] [--no-worktree] [--poteto] [--title T] [--base B] [--host vps|here] 'what to do'
 foreman dispatch [--agent claude|auto|yolo] [--effort LEVEL] [--poteto] [--title T] 'what to ask or do'   # no repo
-foreman dispatch --ticket FLD-1700 [--repo reports-app] [...] ['extra context']
+foreman dispatch --ticket FLD-1700 [--no-scope] [--repo reports-app] [...] ['extra context']
 foreman dispatch --pr reports-app#1185 [--draft] [--agent claude] [--effort LEVEL] ['what to focus on']
 foreman dispatch --pr reports-app#1185 --fix [--agent claude] [--effort LEVEL] [--title T] ['what to fix']
 foreman dispatch --review FLD-1700 [--agent claude] [--effort LEVEL] ['what to focus on']
@@ -758,7 +779,8 @@ does the one thing the next takes:
 
 | Stage | Once | `>` |
 | --- | --- | --- |
-| **scoped** | it is dispatched | nothing: `f` tells the agent more |
+| **to scope** | a ticket is dispatched to be [scoped first](#scoping-a-ticket) | approves the scope, and the agent builds it |
+| **scoped** | its scope is approved, or the dispatch asked for none | nothing: `f` tells the agent more |
 | **built** | its branch has commits made since the dispatch | has the agent run its [oracles](#oracles) |
 | **checked** | every oracle is green on what is committed | has the agent push and open a draft PR; with a PR open already, push to it |
 | **PR** | a draft PR of yours holds the work | twice, marks it ready for review |
@@ -770,7 +792,7 @@ does the one thing the next takes:
   change is back at built or checked.
 - An agent is asked for a draft PR only in the repos [`draftPrs`](#config) names. Marking it ready and merging
   stay yours.
-- `>` does nothing while the agent works, waits on a prompt or [asks you something](#questions-from-agents),
+- `>` does nothing while the agent works, waits on a prompt or, past its scope, [asks you something](#questions-from-agents),
   and with a PR that waits on others.
 - `>` goes by GitHub as it is then. If the row's step is no longer the next one, it says so and does nothing.
 - **on main** is `main`, else `master`, else the repo's default branch: a PR into `develop` is merged first

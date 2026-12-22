@@ -238,6 +238,7 @@ func TestParseDispatchArgs(t *testing.T) {
 		{"--pr", "app#1", "--fix", "--no-worktree"},
 		{"--pr", "app#1", "--fix", "--repo", "foreman"},
 		{"--ticket", "FLD-1", "--title", "t"}, // a ticket has its summary
+		{"--no-scope", "do", "it"},            // only a ticket is scoped first
 		{"--nope"},
 	} {
 		if _, err := parseDispatchArgs(argv, nil); err == nil {

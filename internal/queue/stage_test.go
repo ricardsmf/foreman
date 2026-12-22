@@ -38,6 +38,8 @@ func TestStageAndNext(t *testing.T) {
 		next    string
 	}{
 		{"nothing committed", "FLD-1", at(head), green, nil, Scoped, ""},
+		{"its scope to approve", "FLD-1", state.Dispatched{Dir: dir, StartedFrom: head, Scoping: true}, nil, nil, ToScope, StepBuild},
+		{"built without my approving its scope here", "FLD-1", state.Dispatched{Dir: dir, StartedFrom: start, Scoping: true}, nil, nil, Built, StepCheck},
 		{"committed", "FLD-1", at(start), nil, nil, Built, StepCheck},
 		{"an oracle red", "FLD-1", at(start), append(green, evidence.Oracle{Name: "b", Result: evidence.Red}), nil, Built, StepCheck},
 		{"an oracle that ran on other code", "FLD-1", at(start), []evidence.Oracle{{Name: "a", Result: evidence.Green, Stale: true}}, nil, Built, StepCheck},
@@ -61,16 +63,26 @@ func TestStageAndNext(t *testing.T) {
 		{"a task with no repo", "task:1", at(start), nil, nil, NoStage, ""},
 	} {
 		stage, on := StageOf(tc.key, tc.d, tc.oracles, tc.prs)
-		it := Item{Key: tc.key, Dir: dir, Stage: stage, OnPr: on}
+		it := Item{Key: tc.key, Dir: dir, Stage: stage, OnPr: on, Report: "/r/report.md"}
 		if next := nextOf(it, nil); stage != tc.stage || next.Do != tc.next {
 			t.Errorf("%s: %q, next %q; want %q, %q", tc.name, stage, next.Do, tc.stage, tc.next)
 		}
 		for _, busy := range []Item{{Agent: "working"}, {Agent: "blocked"}, {Asks: "Which one?"}} {
 			busy.Key, busy.Dir, busy.Stage, busy.OnPr = it.Key, it.Dir, it.Stage, it.OnPr
+			// A scope's questions come with the answers it would take.
+			if stage == ToScope && busy.Asks != "" {
+				if next := nextOf(busy, nil); next.Do != StepBuild || !next.Twice {
+					t.Errorf("a scope that asks: next %+v", next)
+				}
+				continue
+			}
 			if next := nextOf(busy, nil); next.Do != "" {
 				t.Errorf("%s, %q, asking %q: next %q", tc.name, busy.Agent, busy.Asks, next.Do)
 			}
 		}
+	}
+	if next := nextOf(Item{Stage: ToScope}, nil); next.Do != "" {
+		t.Errorf("no scope written: next %q", next.Do)
 	}
 	// One stacked on a PR of mine merges after it.
 	if next := prNext(github.Pr{Review: "approved", CI: "passed"}, &github.Pr{}); next.Do != "" {

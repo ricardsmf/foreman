@@ -46,11 +46,13 @@ func ticketPromptIn(skillsIn string, d Dispatch, cwd, branch, ticket, skill stri
 	}
 	lines = append(lines, agents.SkillsSection(skillsIn)...)
 	lines = append(lines, methodSection(skill, "ticket")...)
+	lines = append(lines, "", "## Workflow", "")
+	if d.Scope {
+		lines = append(lines, scopeStep...)
+	} else {
+		lines = append(lines, "1. **Understand.** Read the relevant code and the repo's AGENTS.md / CLAUDE.md before changing anything. If the ticket is ambiguous, ask instead of guessing, as below.")
+	}
 	lines = append(lines,
-		"",
-		"## Workflow",
-		"",
-		"1. **Understand.** Read the relevant code and the repo's AGENTS.md / CLAUDE.md before changing anything. If the ticket is ambiguous, ask instead of guessing, as below.",
 		"2. **Name the oracle.** For each acceptance criterion, name the check that shows it met: a test, a command's output, or a comparison against a reference that is already right. "+oracleRule,
 		"3. **Implement** to the ticket's acceptance criteria. Keep scope to the ticket; respect its constraints and out-of-scope notes.",
 		"4. **Verify.** Build, run the tests and linters that cover what you touched, and run every oracle until it is green.",
@@ -62,6 +64,17 @@ func ticketPromptIn(skillsIn string, d Dispatch, cwd, branch, ticket, skill stri
 	lines = append(lines, askSection...)
 	lines = append(lines, reportSection(issue.Key, true)...)
 	return strings.Join(lines, "\n")
+}
+
+// scopeStep is the first step of a ticket whose agent scopes it before building.
+var scopeStep = []string{
+	"1. **Scope it first, and change nothing.** Read the relevant code and the repo's AGENTS.md / CLAUDE.md, write your report as the scope, a screen at most, and stop. I approve it by message, and only then do you go on to step 2. Until then edit no file of the repo, commit nothing, and write nothing to Jira, Airtable or any other service. The report's first line is `# Scope: ` and what the ticket comes to, in one sentence. Then it says:",
+	"   - whether it is code at all, or someone's change elsewhere: a setting, an edit in Airtable, a question to a person;",
+	"   - what is wrong with the ticket: what it has wrong about the code as it is, what it leaves out, what is done already;",
+	"   - the oracle you will use for each acceptance criterion, and whether it is red today;",
+	"   - what you will change, by file, and what you leave out.",
+	"",
+	"   Ask me only what I have to decide, as below, never whether to go on.",
 }
 
 // TaskPrompt is what the agent on a task starts with. skill is the poteto-mode skill's path, or

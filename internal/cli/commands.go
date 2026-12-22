@@ -126,7 +126,7 @@ type agentInfo struct {
 	// Doing is what the agent says it is doing, when it does.
 	Doing string `json:"doing,omitempty"`
 	Repo  string `json:"repo,omitempty"`
-	// Stage is how far its change has come: scoped, built, checked, PR, in review, merged, on main or
+	// Stage is how far its change has come: to scope, scoped, built, checked, PR, in review, merged, on main or
 	// dropped. Next is what foreman next would do on it.
 	Stage string      `json:"stage,omitempty"`
 	Next  *queue.Step `json:"next,omitempty"`

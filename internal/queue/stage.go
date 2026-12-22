@@ -21,6 +21,7 @@ type Stage int
 
 const (
 	NoStage  Stage = iota // nothing on its way: a review, a task with no repo
+	ToScope               // its agent scopes it first, and I haven't approved that yet
 	Scoped                // what to build is agreed
 	Built                 // its branch has commits made since the dispatch
 	Checked               // every oracle is green on what is committed
@@ -31,7 +32,7 @@ const (
 	Dropped               // the PR was closed without merging
 )
 
-var stageNames = [...]string{"", "scoped", "built", "checked", "PR", "in review", "merged", "on main", "dropped"}
+var stageNames = [...]string{"", "to scope", "scoped", "built", "checked", "PR", "in review", "merged", "on main", "dropped"}
 
 func (s Stage) String() string { return stageNames[s] }
 
@@ -65,8 +66,13 @@ func StageOf(key string, d state.Dispatched, oracles []evidence.Oracle, prs []gi
 		return PrDraft, pr
 	case pr != nil && head != "" && pr.Head == head:
 		return InReview, pr
-	case head == "" || d.StartedFrom == "" || head == d.StartedFrom:
+	case head != "" && d.StartedFrom != "" && head != d.StartedFrom:
+	case d.Scoping:
+		return ToScope, pr
+	default:
 		return Scoped, pr
+	}
+	switch {
 	case passed(oracles):
 		return Checked, pr
 	}
@@ -83,9 +89,10 @@ func passed(oracles []evidence.Oracle) bool {
 	return len(oracles) > 0
 }
 
-// The steps that bring a change further. The first three are for its agent, the next three for the
+// The steps that bring a change further. The first four are for its agent, the next three for the
 // agent on a PR's branch.
 const (
+	StepBuild     = "build"
 	StepCheck     = "check"
 	StepPr        = "pr"
 	StepPush      = "push"
@@ -107,10 +114,16 @@ type Step struct {
 
 // nextOf is the agent's next step, none while it works, waits on me or has nothing committed.
 func nextOf(it Item, on *github.Pr) Step {
-	if it.Urgent() || it.Agent == "working" || it.Asks != "" {
-		return Step{}
-	}
 	switch {
+	case it.Urgent() || it.Agent == "working":
+		return Step{}
+	// Its scope says what it would answer to each question it asks.
+	case it.Stage == ToScope && it.Asks != "":
+		return Step{StepBuild, "approve its scope, with the answers it would take", true}
+	case it.Stage == ToScope && it.Report != "":
+		return Step{Do: StepBuild, Says: "approve its scope, and have it built"}
+	case it.Asks != "":
+		return Step{}
 	case it.Stage.Over():
 		return Step{StepClean, "remove its worktree", true}
 	case it.Stage.inPr():

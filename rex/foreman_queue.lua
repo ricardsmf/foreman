@@ -334,7 +334,7 @@ local function dispatch(self, want)
       env["FOREMAN_" .. name:upper()] = want[name]
     end
   end
-  for _, name in ipairs{ "fix", "draft", "poteto", "no_worktree", "again" } do
+  for _, name in ipairs{ "fix", "draft", "no_scope", "poteto", "no_worktree", "again" } do
     if want[name] then command = command .. " --" .. name:gsub("_", "-") end
   end
   if want.task then command, env.FOREMAN_TASK = command .. ' -- "$FOREMAN_TASK"', want.task end
@@ -742,7 +742,8 @@ local function label(it)
   if it.state == "blocked" or it.state == "error" then return "●", agents.asks(it), red end
   if it.state == "working" then return "●", it.doing or "working", yellow end
   local what = it.kept and "worktree kept: " .. it.kept or it.asks and "has a question" or it.inPr and "in #" .. (it.inPr:match("#(%d+)") or it.inPr)
-    or it.drafted and "review drafted" or not it.report and "no report" or (it.stage == "built" or it.stage == "checked") and it.stage or "done"
+    or it.drafted and "review drafted" or not it.report and "no report" or it.stage == "to scope" and "scope to approve"
+    or (it.stage == "built" or it.stage == "checked") and it.stage or "done"
   if it.group == "review" then return "✓", what, green end
   return it.group == "idle" and "○" or "◇", what, dim
 end
@@ -823,6 +824,7 @@ end
 local STAGES = { "scoped", "built", "checked", "PR", "in review", "merged", "on main" }
 local function track(it)
   if it.stage == "dropped" then return { { dim, "its PR was closed without merging" } } end
+  if it.stage == "to scope" then return { { bold, "to scope" }, { dim, " › " .. table.concat(STAGES, " › ") } } end
   local at
   for n, stage in ipairs(STAGES) do if stage == it.stage then at = n end end
   local pieces = {}

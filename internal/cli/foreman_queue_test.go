@@ -147,6 +147,11 @@ func TestQueueBlockNext(t *testing.T) {
 		t.Errorf("ran %q; want the form on a fix", h.ran)
 	}
 
+	scope := queued("FLD-3", "review", "done", "report", "/r", "stage", "to scope")
+	scope["next"] = step("build", "approve its scope, and have it built", false)
+	h = queueBlock(t, nil, scope)
+	wantHas(t, h.draw(), "✓ FLD-3  scope to approve", "to scope › scoped › built", "> approve its scope")
+
 	asks := queued("FLD-2", "review", "done", "report", "/r", "stage", "built", "asks", "Which one?")
 	h = queueBlock(t, nil, asks)
 	wantHas(t, h.press(">"), "✓ FLD-2  has a question", "FLD-2 has no next step now")
@@ -331,8 +336,8 @@ func TestBoardDispatches(t *testing.T) {
 	}{
 		{"a ticket, in its project's repo on that repo's agent", boardTickets, "", "", []string{"enter", "enter"},
 			[]string{"dispatch --notify --ticket FLD-1 --repo /w/app --agent Claude (auto)"}},
-		{"the options", boardTickets, "", "mind $X", []string{"enter", "right", "down", "space", "down", "space", "e", "enter"},
-			[]string{"dispatch --notify --ticket FLD-1 --repo /w/app --agent Claude --poteto --no-worktree -- mind $X"}},
+		{"the options", boardTickets, "", "mind $X", []string{"enter", "right", "down", "space", "down", "space", "down", "space", "e", "enter"},
+			[]string{"dispatch --notify --ticket FLD-1 --repo /w/app --agent Claude --no-scope --poteto --no-worktree -- mind $X"}},
 		{"the agent follows the repo", boardTickets, "", "", []string{"enter", "up", "up", "right", "enter"},
 			[]string{"dispatch --notify --ticket FLD-1 --repo /p/foreman --agent Claude"}},
 		{"esc dispatches nothing", boardTickets, "", "", []string{"enter", "esc"}, nil},

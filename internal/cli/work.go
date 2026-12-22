@@ -302,6 +302,8 @@ func RunNext(argv []string, out io.Writer) error {
 	}
 	p := cmp.Or(it.Pr, it.OnPr)
 	switch it.Next.Do {
+	case queue.StepBuild:
+		return sayDelivered(out)(dispatch.DeliverBuild(s, it))
 	case queue.StepCheck:
 		return sayDelivered(out)(dispatch.DeliverCheck(s, it))
 	case queue.StepPr:
