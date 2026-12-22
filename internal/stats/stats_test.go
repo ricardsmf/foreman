@@ -82,4 +82,10 @@ func TestStatFigures(t *testing.T) {
 	if p, ok := priceOf("claude-opus-5-5-20261101"); !ok || p.in != 4 {
 		t.Errorf("a dated Opus 5.5: %+v, %t; want Opus 5.5's price, not Opus 5's", p, ok)
 	}
+	if p, ok := priceOf("claude-opus-5-6"); !ok || p != (price{4, 20, 0.20}) {
+		t.Errorf("Opus 5.6: %+v, %t; want its own price, not Opus 5's", p, ok)
+	}
+	if p, ok := priceOf("claude-sonnet-5-6"); !ok || p != (price{2, 10, 0.10}) {
+		t.Errorf("Sonnet 5.6: %+v, %t; want its own price, not Sonnet 5's", p, ok)
+	}
 }
