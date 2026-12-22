@@ -47,7 +47,7 @@ func keepAgents(sessions []rex.Session) {
 // removes the worktrees of the PRs that ended, those nothing can be lost from.
 func keepPrs(prs []github.Pr, says io.Writer) {
 	if b, err := json.Marshal(prs); err == nil {
-		_ = replaceFile(prsFile(), b)
+		_ = state.ReplaceFile(prsFile(), b)
 	}
 	s := eventlog.NotePrs(state.Load(), prs)
 	if stale := queue.StaleDismissals(s, prs); len(stale) > 0 {
@@ -100,25 +100,6 @@ func keepGlance(g queue.Glance, now time.Time) {
 	}
 	g.At = now
 	if b, err := json.Marshal(g); err == nil {
-		_ = replaceFile(queue.GlanceFile(), b)
+		_ = state.ReplaceFile(queue.GlanceFile(), b)
 	}
-}
-
-// replaceFile writes the file whole: a reader sees the old one or the new one.
-func replaceFile(file string, b []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(file), filepath.Base(file)+".*")
-	if err != nil {
-		return err
-	}
-	_, err = tmp.Write(b)
-	if closeErr := tmp.Close(); err == nil {
-		err = closeErr
-	}
-	if err == nil {
-		err = os.Rename(tmp.Name(), file)
-	}
-	if err != nil {
-		_ = os.Remove(tmp.Name())
-	}
-	return err
 }

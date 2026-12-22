@@ -285,7 +285,8 @@ func Items(s state.State, sessions []rex.Session, prs []github.Pr) []Item {
 		if it.Urgent() {
 			it.Sig = fmt.Sprintf("stopped %d", it.When.Unix())
 		}
-		it.Oracles = evidence.ReadOracles(key)
+		repo, _, head := place.Of(d).Work(key, d)
+		it.Oracles = evidence.ReadOracles(key, repo, head)
 		reviewed := evidence.Told(s.Dismissed[key], it.Sig)
 		if !it.Review() {
 			it.InPr = PrHolding(prs, key, d)

@@ -378,6 +378,49 @@ func WorktreeHead(dir string) (branch, commit string) {
 	return branch, ""
 }
 
+// WorkTree is the commit dir is on and the tree of what its files hold now, those not committed yet
+// included. It goes by a copy of the index, so what is staged stays as it was.
+func WorkTree(dir string) (commit, tree string, err error) {
+	index, err := shell.Run(dir, "git", "rev-parse", "--path-format=absolute", "--git-path", "index")
+	if err != nil {
+		return "", "", err
+	}
+	tmp, err := os.MkdirTemp("", "foreman-index")
+	if err != nil {
+		return "", "", err
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
+	b, err := os.ReadFile(strings.TrimSpace(index))
+	if err != nil {
+		return "", "", err
+	}
+	file := filepath.Join(tmp, "index")
+	if err := os.WriteFile(file, b, 0o600); err != nil {
+		return "", "", err
+	}
+	if _, err := shell.Run(dir, "env", "GIT_INDEX_FILE="+file, "git", "add", "-A", ":/"); err != nil {
+		return "", "", err
+	}
+	tree, err = shell.Run(dir, "env", "GIT_INDEX_FILE="+file, "git", "write-tree")
+	return HeadCommit(dir), strings.TrimSpace(tree), err
+}
+
+// SameCode is whether commit holds the files of tree, which WorkTree gave with the commit on. A
+// file neither commit holds, as a scratch file left lying about, makes no difference. False when git
+// can't tell, as once it has pruned the tree.
+func SameCode(repo, tree, on, commit string) bool {
+	if _, err := shell.Run(repo, "git", "diff", "--quiet", "--diff-filter=d", tree, commit); err != nil {
+		return false
+	}
+	gone, err := shell.Run(repo, "git", "diff", "--name-only", "--no-renames", "--diff-filter=D", "-z", tree, commit)
+	if err != nil || gone == "" {
+		return err == nil
+	}
+	files := strings.Split(strings.TrimSuffix(gone, "\x00"), "\x00")
+	was, err := shell.Run(repo, "git", append([]string{"--literal-pathspecs", "ls-tree", "-r", "--name-only", on, "--"}, files...)...)
+	return err == nil && was == ""
+}
+
 func Short(sha string) string { return sha[:min(8, len(sha))] }
 
 // RemoveWorktree runs git worktree remove on dir, without --force, and deletes branch, the one it

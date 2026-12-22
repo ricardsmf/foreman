@@ -376,8 +376,10 @@ foreman close [--now] KEY           close the agent's session, as the queue's K
 foreman close --drop KEY            take a closed agent off the queue
 foreman cleanup [--dry-run | --json] [KEY…]
                                     list finished dispatches and remove what ^x ticks, or only KEY…
-foreman oracle [--stays-green] NAME red|green [NOTE]
-                                    from an agent: record the result of running an oracle
+foreman oracle run [--stays-green] NAME -- CMD…
+                                    from an agent: run an oracle and record how it exits
+foreman oracle claim [--stays-green] NAME red|green [NOTE]
+                                    from an agent: record the result of an oracle that is no command
 foreman draft-review                from a review's agent: leave its findings on the PR as a pending review
 foreman today [--json]              the dispatches in progress, my tickets no agent is on yet, what got done
 foreman stats [--days N] [--by ticket|repo] [--json]
@@ -394,7 +396,7 @@ foreman stats [--days N] [--by ticket|repo] [--json]
   `--prs` or `--last-prs`, the open PR of mine that holds its work), `kept` (why its worktree stayed when its PR
   ended), a PR's `news` and `since`, `drafted` (the page of the pending review an agent left), evidence counts, `seen`, the seen token of an agent whose session
   is open, and `oracles`, the
-  [checks it recorded](#oracles),
+  [checks it recorded](#oracles), and `oracleCount` (how they stand, as its row says it),
   each with its `name`, last `result` and `note`, `wasRed` and `staysGreen`. The plain listing ends a row with those URLs.
 - `reply` refuses a closed session, and a working agent unless `--now`: Claude Code handles text
   typed mid-turn its own way.
@@ -853,23 +855,32 @@ the video player) instead; captures alone have nothing to open.
 ### Oracles
 
 An agent on a task or a ticket names an oracle for its change, a check that shows it done, and
-is told to see it red before it changes code. It records each run with `foreman oracle`:
+is told to see it red before it changes code. foreman runs those that are commands:
 
 ```
-foreman oracle "login test" red "expected 200, got 500"
-foreman oracle "login test" green
-foreman oracle --stays-green "lint" green
+foreman oracle run "login test" -- pnpm vitest run login
+foreman oracle run --stays-green "lint" -- pnpm lint
+foreman oracle claim "looks like the design" green "compared at 1280 px"
 ```
 
-- The agent's row counts them, `3/5 green`: those whose last run is green, of all it recorded.
-- `, 1 never red`, where the report lists them, counts the green ones never recorded red: a check that could not fail before
-  the change may have been written to fit it. `--stays-green` is for the one nothing can make red
+- `run` runs the command where the agent calls it, shows what it prints and exits as it did. 0 is green,
+  anything else red. A command that can't start records nothing.
+- Both record the code the worktree held, what isn't committed yet included. Once the branch holds other code,
+  merged in or committed, the result is **stale**: neither green nor red until it is run again. A
+  file that was never committed makes no difference.
+- `claim` is for a check that is no command, and the oracle is marked as claimed.
+- The agent's row counts them, `3/5 green, 1 claimed, 1 never red, 1 stale`: those whose last run is
+  green, of all it recorded, then of the green ones those it only claims and those never red.
+- One never recorded red could not fail before the change, so it may have been written to fit it. Another
+  command under the same name counts as never red, and a red only claimed doesn't count for a command.
+  `--stays-green` is for the one nothing can make red
   first, as the check a refactor must keep, which isn't counted so. The command tells the agent
   when the green it records was never red.
-- They are listed under the report, each with its last result and the note it came with.
+- They are listed under the report, each with its last result, its command and the note it came with.
 - The runs are kept in `oracles.jsonl` beside the report, a line each, so a new dispatch starts
   with none. A name is one oracle whatever its case.
-- Claude Code runs `foreman oracle` without a permission prompt.
+- Claude Code runs `foreman oracle claim` without a permission prompt. `run` starts any command, so it asks
+  as that command would.
 
 ### Pages beside the block
 

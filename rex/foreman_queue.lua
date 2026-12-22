@@ -728,12 +728,6 @@ local function label(it)
   return it.group == "idle" and "○" or "◇", what, dim
 end
 
-local function oracles(it)
-  local green_ones = 0
-  for _, o in ipairs(it.oracles or {}) do if o.result == "green" then green_ones = green_ones + 1 end end
-  return #(it.oracles or {}) > 0 and green_ones .. "/" .. #it.oracles .. " green" or nil
-end
-
 -- The list as lines, each a table of { style, text } pieces, with the row it belongs to.
 local function list_lines(self)
   local out, _, at = {}, current(self)
@@ -759,14 +753,14 @@ local function list_lines(self)
       local mark, what, colour = label(it)
       local when = age(it.reportAt or it.since)
       if mine(it) then
-        local facts = { what, oracles(it), when ~= "" and when or nil }
+        local facts = { what, it.oracleCount, when ~= "" and when or nil }
         local said = {}
         for n = 1, 3 do if facts[n] then said[#said + 1] = facts[n] end end
         add(i, bar, { colour, mark .. " " }, { bold, it.key }, { colour, "  " .. table.concat(said, "  ·  ") })
         add(i, bar, { plain, "  " }, title)
       elseif it.group == "working" then
         add(i, bar, { colour, mark .. " " }, title)
-        add(i, bar, { dim, "  " .. it.key .. "  " .. what .. (oracles(it) and "  ·  " .. oracles(it) or "") })
+        add(i, bar, { dim, "  " .. it.key .. "  " .. what .. (it.oracleCount and "  ·  " .. it.oracleCount or "") })
       elseif it.group == "owed" then
         add(i, bar, { colour, mark .. " " }, { plain, it.key }, { dim, "  " .. what .. (when ~= "" and "  ·  " .. when or "") .. "  " }, title)
       else

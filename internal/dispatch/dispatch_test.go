@@ -170,7 +170,7 @@ func TestAgentsAsk(t *testing.T) {
 	}
 	cmd := agents.Args(agents.Claude, "")
 	at, add := slices.Index(cmd, "--allowedTools"), slices.Index(cmd, "--add-dir")
-	if at < 0 || cmd[at+1] != "Bash(foreman oracle:*)" || cmd[at+2] != "Bash(foreman draft-review:*)" || add != at+3 {
+	if at < 0 || cmd[at+1] != "Bash(foreman oracle claim:*)" || cmd[at+2] != "Bash(foreman draft-review:*)" || add != at+3 {
 		t.Errorf("claude's args = %q", cmd)
 	}
 }

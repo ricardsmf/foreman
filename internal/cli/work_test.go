@@ -225,33 +225,33 @@ func TestDiff(t *testing.T) {
 	}
 }
 
-// foreman oracle records each run, and its report lists the oracles as they stand: how many are
-// green, and which are green without ever having been red.
-func TestOracleCountsAndFlagsNeverRed(t *testing.T) {
+// foreman oracle claim records a result the agent saw, and its report lists the oracles as they
+// stand: how many are green, and which are green without ever having been red.
+func TestOracleClaimsAndFlagsNeverRed(t *testing.T) {
 	rextest.Use(t)
 	testkit.TempState(t)
 	testkit.MarkDispatched(t, "FLD-1", "/w/app-fld-1")
 	record := func(args ...string) string {
 		t.Helper()
 		var out bytes.Buffer
-		if err := RunOracle(append([]string{"--key", "FLD-1"}, args...), &out); err != nil {
-			t.Fatalf("foreman oracle %v: %v", args, err)
+		if err := RunOracle(append([]string{"claim", "--key", "FLD-1"}, args...), &out); err != nil {
+			t.Fatalf("foreman oracle claim %v: %v", args, err)
 		}
 		return out.String()
 	}
 	if got := record("login test", "red", "expected", "200,", "got 500"); got != "FLD-1: 0/1 green\n" {
 		t.Errorf("a red run printed %q", got)
 	}
-	if got := record("Login Test", "GREEN", "passes"); got != "FLD-1: 1/1 green\n" {
+	if got := record("Login Test", "GREEN", "passes"); got != "FLD-1: 1/1 green, 1 claimed\n" {
 		t.Errorf("the same oracle green, whatever its case, printed %q", got)
 	}
-	if got := record("written to fit", "green"); !strings.HasPrefix(got, "FLD-1: 2/2 green, 1 never red\n") || !strings.Contains(got, `"written to fit" is green and was never recorded red`) {
+	if got := record("written to fit", "green"); !strings.HasPrefix(got, "FLD-1: 2/2 green, 2 claimed, 1 never red\n") || !strings.Contains(got, `"written to fit" is green and was never recorded red`) {
 		t.Errorf("a green run never red printed %q", got)
 	}
 	record("--stays-green", "lint", "green")
 	record("still failing", "red", "times out")
-	oracles := evidence.ReadOracles("FLD-1")
-	if len(oracles) != 4 || evidence.OracleCount(oracles) != "3/4 green, 1 never red" {
+	oracles := evidence.ReadOracles("FLD-1", "", "")
+	if len(oracles) != 4 || evidence.OracleCount(oracles) != "3/4 green, 3 claimed, 1 never red" {
 		t.Fatalf("the oracles: %+v, %q", oracles, evidence.OracleCount(oracles))
 	}
 	if o := oracles[0]; o.Name != "login test" || o.Result != evidence.Green || !o.WasRed || o.Note != "passes" || o.NeverRed() {
@@ -271,18 +271,105 @@ func TestOracleCountsAndFlagsNeverRed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"# done", "## Oracles", "3/4 green, 1 never red", "- ✓ `login test` green, was red: passes", "- ✓ `written to fit` green, **never red**", "- ✓ `lint` green, stays green", "- ✗ `still failing` **red**: times out"} {
+	for _, want := range []string{"# done", "## Oracles", "3/4 green, 3 claimed, 1 never red", "- ✓ `login test` green, was red, claimed: passes", "- ✓ `written to fit` green, **never red**, claimed", "- ✓ `lint` green, stays green, claimed", "- ✗ `still failing` **red**, claimed: times out"} {
 		if !strings.Contains(report, want) {
 			t.Errorf("the report lacks %q:\n%s", want, report)
 		}
 	}
-	// A task's and a ticket's agent are told to record them, without a permission prompt.
+	// A task's and a ticket's agent are told how.
 	task := dispatch.TaskPrompt("task:app-1", "t", "do it", "/w", "b", true, "")
 	ticket := dispatch.TicketPrompt(dispatch.Dispatch{Issue: jira.Issue{Key: "FLD-1"}, Agent: agents.Claude}, "/w", "b", "the ticket", "")
 	for _, p := range []string{task, ticket} {
-		if !strings.Contains(p, "## Oracles") || !strings.Contains(p, "`foreman oracle \"<name>\" red") || !strings.Contains(p, "--stays-green") {
+		if !strings.Contains(p, "## Oracles") || !strings.Contains(p, "`foreman oracle run \"<name>\" -- <command>`") || !strings.Contains(p, "`foreman oracle claim \"<name>\" red") || !strings.Contains(p, "--stays-green") {
 			t.Errorf("the prompt doesn't say how to record an oracle:\n%s", p)
 		}
+	}
+}
+
+// foreman oracle run runs the command, exits as it does, and records that with the code it ran on:
+// once other code is committed the result is stale.
+func TestOracleRun(t *testing.T) {
+	rextest.Use(t)
+	testkit.TempState(t)
+	dir := t.TempDir()
+	testkit.Git(t, dir, "init", "-q", "-b", "rf/fld-1-x")
+	write := func(name, text string) { testkit.WriteFile(t, filepath.Join(dir, name), text) }
+	commit := func() { testkit.Git(t, dir, "add", "-A"); testkit.Git(t, dir, "commit", "-q", "-m", "work") }
+	write("code", "broken\n")
+	commit()
+	testkit.MarkDispatched(t, "FLD-1", dir)
+	oracle := func(args ...string) (string, int) {
+		t.Helper()
+		out, err := run(t, func(a []string, out *bytes.Buffer) error { return RunOracle(a, out) }, append([]string{"run", "--key", "FLD-1"}, args...)...)
+		var exit ExitError
+		if err != nil && !errors.As(err, &exit) {
+			t.Fatalf("oracle run %v: %v", args, err)
+		}
+		return out, exit.Code
+	}
+	count := func() string {
+		t.Helper()
+		_, items, err := liveItems()
+		if err != nil || len(items) != 1 {
+			t.Fatalf("items: %+v, %v", items, err)
+		}
+		return evidence.OracleCount(items[0].Oracles)
+	}
+	check := []string{"works", "--", "sh", "-c", "cat " + filepath.Join(dir, "code") + "; grep -q fixed " + filepath.Join(dir, "code") + " || exit 3"}
+	if out, code := oracle(check...); code != 3 || out != "broken\nFLD-1: 0/1 green\n" {
+		t.Errorf("red: exit %d, printed %q", code, out)
+	}
+	// Green on code not committed yet, and still once that is what is committed.
+	write("code", "fixed\n")
+	write("new", "a test\n")
+	write("scratch", "never committed\n")
+	if out, code := oracle(check...); code != 0 || out != "fixed\nFLD-1: 1/1 green\n" {
+		t.Errorf("green: exit %d, printed %q", code, out)
+	}
+	if staged := testkit.Git(t, dir, "diff", "--cached", "--name-only"); staged != "" {
+		t.Errorf("it staged %q", staged)
+	}
+	testkit.Git(t, dir, "add", "code", "new")
+	testkit.Git(t, dir, "commit", "-q", "-m", "fix")
+	if got := count(); got != "1/1 green" {
+		t.Errorf("once committed: %q", got)
+	}
+	// Another command under the name was never red.
+	if out, _ := oracle("works", "--", "true"); !strings.Contains(out, "1/1 green, 1 never red") {
+		t.Errorf("another command under the name: %q", out)
+	}
+	if out, _ := oracle(check...); !strings.HasSuffix(out, "FLD-1: 1/1 green\n") {
+		t.Errorf("the first command again: %q", out)
+	}
+	for _, change := range []struct {
+		what string
+		do   func()
+	}{
+		{"changed", func() { write("code", "fixed twice\n") }},
+		{"added", func() { write("more", "x\n") }},
+		{"removed", func() { _ = os.Remove(filepath.Join(dir, "new")) }},
+	} {
+		oracle(check...)
+		change.do()
+		testkit.Git(t, dir, "add", "-A", ":!scratch")
+		testkit.Git(t, dir, "commit", "-q", "-m", change.what)
+		for range 2 { // the second time as remembered
+			if got := count(); got != "0/1 green, 1 stale" {
+				t.Errorf("with a file %s: %q", change.what, got)
+			}
+		}
+	}
+	report, err := run(t, func(a []string, out *bytes.Buffer) error { return RunReport(a, out) }, "FLD-1")
+	if err != nil || !strings.Contains(report, "- ○ `works` green, was red, **stale**: the code changed since ") {
+		t.Errorf("the report, %v:\n%s", err, report)
+	}
+	for _, bad := range [][]string{{"run", "works"}, {"run", "works", "--"}, {"run", "--", "true"}, {"run", "--key", "FLD-1", "works", "--", "no-such-command-here"}} {
+		if err := RunOracle(bad, &bytes.Buffer{}); err == nil {
+			t.Errorf("foreman oracle %q: want an error", bad)
+		}
+	}
+	if got := count(); got != "0/1 green, 1 stale" {
+		t.Errorf("a command that can't start was recorded: %q", got)
 	}
 }
 

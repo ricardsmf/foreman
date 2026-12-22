@@ -192,7 +192,7 @@ func hostAgentCommand(agent, effort, key, file, evidence, message string) []stri
 	case "Claude (yolo)":
 		args = append(args, "--dangerously-skip-permissions")
 	}
-	args = append(args, "--allowedTools", "Bash(foreman oracle:*)", "--add-dir", evidence)
+	args = append(args, "--allowedTools", "Bash(foreman oracle claim:*)", "--add-dir", evidence)
 	env := []string{"/usr/bin/env", "FOREMAN_KEY=" + key}
 	if file == "" {
 		args = slices.Insert(args, 1, "--continue")

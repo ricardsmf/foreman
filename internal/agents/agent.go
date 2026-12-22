@@ -74,7 +74,7 @@ func Args(agent, effort string) []string {
 	}
 	// Without a permission prompt, which would park a result on me: recording an oracle, and leaving a
 	// review pending, which foreman refuses an agent I didn't dispatch for it.
-	cmd = append(cmd, "--allowedTools", "Bash(foreman oracle:*)", "Bash(foreman draft-review:*)")
+	cmd = append(cmd, "--allowedTools", "Bash(foreman oracle claim:*)", "Bash(foreman draft-review:*)")
 	// The report and evidence go outside the working directory.
 	return append(cmd, "--add-dir", paths.EvidenceRoot)
 }

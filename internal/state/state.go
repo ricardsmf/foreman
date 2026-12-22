@@ -168,17 +168,22 @@ func Update(change func(*State)) (State, error) {
 	if err != nil {
 		return s, err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(paths.StateFile), ".state-*.json")
+	return s, ReplaceFile(paths.StateFile, b)
+}
+
+// ReplaceFile writes the file whole: a reader sees the old one or the new one.
+func ReplaceFile(file string, b []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(file), "."+filepath.Base(file)+".*")
 	if err != nil {
-		return s, err
+		return err
 	}
 	defer func() { _ = os.Remove(tmp.Name()) }() // a no-op once renamed
 	if _, err := tmp.Write(b); err != nil {
 		_ = tmp.Close()
-		return s, err
+		return err
 	}
 	if err := tmp.Close(); err != nil {
-		return s, err
+		return err
 	}
-	return s, os.Rename(tmp.Name(), paths.StateFile)
+	return os.Rename(tmp.Name(), file)
 }

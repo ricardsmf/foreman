@@ -45,10 +45,14 @@ const CommandsUsage = `usage: foreman agents [--json] [--prs | --last-prs] [--up
                                           paste TEXT in the agent's pane and press enter (options before KEY).
                                           --seen TOKEN: refuse unless the pane still shows what screen or
                                           agents --json printed TOKEN for; answer what you read with it
-       foreman oracle [--stays-green] NAME red|green [NOTE]
-                                          from an agent: record the result of running the oracle NAME, which
-                                          my queue counts (3/5 green). --stays-green: nothing can make it
-                                          red first, as for a refactor
+       foreman oracle run [--stays-green] NAME -- CMD…
+                                          from an agent: run CMD here as the oracle NAME and record how it
+                                          exits, 0 being green, and the code it ran on. My queue counts them
+                                          (3/5 green), and one is stale once other code is committed.
+                                          --stays-green: nothing can make it red first, as for a refactor
+       foreman oracle claim [--stays-green] NAME red|green [NOTE]
+                                          from an agent: record the result of a check that is no command,
+                                          which my queue marks as claimed
        foreman draft-review               from the agent of a review dispatched with --draft: leave what it wrote
                                           to review.json, beside its report, on the PR as a pending review of
                                           mine. It never submits one
@@ -138,11 +142,12 @@ type agentInfo struct {
 	// Seen is the token reply --seen takes, for what the pane shows now.
 	Seen string `json:"seen,omitempty"`
 	// Oracles are the checks it recorded with foreman oracle: each one's last result, and whether
-	// it was ever red.
-	Oracles []evidence.Oracle `json:"oracles,omitempty"`
-	URL     string            `json:"url,omitempty"`    // a PR's
-	Status  string            `json:"status,omitempty"` // a PR's: approved, changes, conflict…
-	News    string            `json:"news,omitempty"`   // what someone else did on a PR that I haven't seen
+	// it was ever red. OracleCount is how they stand, in a few words.
+	Oracles     []evidence.Oracle `json:"oracles,omitempty"`
+	OracleCount string            `json:"oracleCount,omitempty"`
+	URL         string            `json:"url,omitempty"`    // a PR's
+	Status      string            `json:"status,omitempty"` // a PR's: approved, changes, conflict…
+	News        string            `json:"news,omitempty"`   // what someone else did on a PR that I haven't seen
 	// Since is when a PR was made, or left draft, or when one asked for my review.
 	Since *time.Time `json:"since,omitempty"`
 	// Drafted is the page of the pending review an agent left on the PR.
@@ -168,7 +173,7 @@ func AgentInfoOf(it queue.Item, s state.State) agentInfo {
 	a := agentInfo{
 		Key: it.Key, Kind: KindName(it), Group: GroupNames[it.Group], State: cmp.Or(it.Agent, "closed"),
 		Title: it.Title, Session: it.Session, Pane: it.Block, WaitsFor: it.Waits, Dir: it.Dir, Report: it.Report,
-		Screenshots: it.Shots, Videos: it.Videos, Oracles: it.Oracles, Agent: s.Dispatched[it.Key].Agent,
+		Screenshots: it.Shots, Videos: it.Videos, Oracles: it.Oracles, OracleCount: evidence.OracleCount(it.Oracles), Agent: s.Dispatched[it.Key].Agent,
 		Doing: it.Doing, Repo: it.Repo, InPr: it.InPr, Kept: it.Kept, Drafted: it.Drafted,
 	}
 	if it.Kind == queue.PrItem {
@@ -280,8 +285,8 @@ func writeAgents(out io.Writer, infos []agentInfo) error {
 		if a.Report != "" {
 			note = "  report"
 		}
-		if count := evidence.OracleCount(a.Oracles); count != "" {
-			note += "  " + count
+		if a.OracleCount != "" {
+			note += "  " + a.OracleCount
 		}
 		for _, p := range a.Ports {
 			note += "  " + p.URL
