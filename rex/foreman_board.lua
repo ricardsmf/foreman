@@ -3,6 +3,7 @@
 
 local LOAD = 300 -- seconds between two loads of the view shown
 local SETTLE = 0.3 -- how long the cursor rests on a row before it is read
+local EDITING = 24 * 60 * 60 -- how long the form waits for the editor
 
 local style = rex.tui.style
 local plain = style{}
@@ -27,9 +28,12 @@ return function(kit)
     return it.requested and "review requested" or it.mine and "yours" or "others"
   end
 
-  function B.load(self, view)
-    if self.cache.jobs[view] then return end
-    kit.load(self, view, VIEWS[view].command, nil, function(out, err, more)
+  -- again takes the place of a load under way.
+  function B.load(self, view, again)
+    if self.cache.jobs[view] and not again then return end
+    local command, env = VIEWS[view].command, nil
+    if view == "tickets" and self.state.project then command, env = command .. ' -- "$PROJECT"', { PROJECT = self.state.project } end
+    kit.load(self, view, command, env, function(out, err, more)
       local got = out and kit.decode(out)
       local list = got and got[view]
       self.cache.loaded = self.cache.loaded or {}
@@ -137,8 +141,11 @@ return function(kit)
   function B.summary(self)
     local view = shown(self)
     local list = (self.cache.lists or {})[view]
-    if not list then return self.cache.jobs[view] and "loading…" or "" end
+    if not list then
+      return (view == "tickets" and self.state.project and self.state.project .. "  ·  " or "") .. (self.cache.jobs[view] and "loading…" or "")
+    end
     local parts = {}
+    if view == "tickets" then parts[1] = self.state.project and rex.text.truncate(self.state.project, 40) end
     if (self.state.query or "") ~= "" then parts[#parts + 1] = "“" .. self.state.query .. "”" end
     if self.state["only_" .. view] then parts[#parts + 1] = self.state["only_" .. view] end
     if self.cache.who then parts[#parts + 1] = self.cache.who ~= "" and self.cache.who or "unassigned" end
@@ -293,7 +300,25 @@ return function(kit)
     self:redraw()
   end
 
+  -- Writes the text in $EDITOR, in a pane beside the block: self:input takes one line.
+  local function edit_beside(self, form)
+    form.field = "text"
+    if form.editing then kit.say(self, "It is open in your editor: save and quit brings it back") return end
+    form.editing = true
+    kit.load(self, "editor", [[printf %s "$TEXT" > "$JOB.md" && rex split --wait -b "$REX_BLOCK" -- /bin/sh -c '${VISUAL:-${EDITOR:-vi}} "$1"' sh "$JOB.md" > /dev/null && cat "$JOB.md"]],
+      { TEXT = form.text, REX_BLOCK = self.id }, function(out, err, more)
+        if self.cache.form ~= form then return end
+        form.editing, form.leaving = nil, nil
+        if out then form.text, form.confirmed = out:gsub("%s+$", ""), false
+        else
+          local why = (more.err or ""):match("%S") and not more.err:find("exit status", 1, true) and kit.first_line(err)
+          kit.say(self, why or "The editor ended with an error, so the text is as it was")
+        end
+      end, EDITING)
+  end
+
   local function edit_text(self, form)
+    if form.editing or form.text:find("\n") then edit_beside(self, form) return end
     local text = self:input{ title = form.kind == "task" and "The task" or "Extra context for " .. form.row.key, text = form.text }
     if text then form.text, form.confirmed = text, false end
     self:redraw()
@@ -317,6 +342,7 @@ return function(kit)
   end
 
   local function submit(self, form)
+    if form.editing then edit_beside(self, form) return end
     if form.kind == "task" and not form.text:match("%S") then
       edit_text(self, form)
       return
@@ -347,7 +373,16 @@ return function(kit)
   -- A key while the form is open: it has them all.
   function B.form_key(self, name)
     local form = self.cache.form
-    if name == "esc" then self.cache.form = nil self:redraw() return end
+    if name == "esc" then
+      if form.editing and not form.leaving then
+        form.leaving = true
+        kit.say(self, "Its text is open in your editor: esc again leaves without it")
+        return
+      end
+      self.cache.form = nil
+      self:redraw()
+      return
+    end
     if form.loading then return end
     if name ~= "enter" then form.confirmed = false end
     local list, at = fields(form), 1
@@ -357,6 +392,7 @@ return function(kit)
     elseif name == "tab" or name == "down" or name == "j" then form.field = list[at % #list + 1]
     elseif name == "shift+tab" or name == "up" or name == "k" then form.field = list[(at - 2) % #list + 1]
     elseif name == "e" or (form.field == "text" and (name == "space" or name == "right")) then form.field = "text" edit_text(self, form)
+    elseif name == "E" then edit_beside(self, form)
     elseif name == "/" and form.field == "repo" then find_repo(self, form)
     elseif name == "left" then change(form, -1)
     elseif name == "right" or name == "space" then change(form, 1) end
@@ -383,10 +419,17 @@ return function(kit)
       local bar = { here and yellow or plain, here and "▌ " or "  " }
       local name = { here and bold or dim, fit(say[1], 13) }
       if field == "text" then
-        local lines = form.text ~= "" and rex.text.wrap(form.text, math.max(10, w - 15))
-          or { form.kind == "task" and "space writes what to do" or "space adds to what the agent is told" }
+        local written = form.text ~= "" and not form.editing
+        local lines = {}
+        for _, line in ipairs(written and kit.text(form.text).lines or {}) do
+          for _, part in ipairs(rex.text.wrap(line, math.max(10, w - 15))) do lines[#lines + 1] = part end
+        end
+        if not written then
+          lines[1] = form.editing and "in your editor: save and quit brings it back"
+            or form.kind == "task" and "space writes what to do, E in your editor" or "space adds to what the agent is told, E in your editor"
+        end
         for i, line in ipairs(lines) do
-          out[#out + 1] = { bar, i == 1 and name or { plain, (" "):rep(13) }, { form.text ~= "" and plain or dim, line } }
+          out[#out + 1] = { bar, i == 1 and name or { plain, (" "):rep(13) }, { written and plain or dim, line } }
         end
       else
         out[#out + 1] = { bar, name, { here and bold or plain, here and "‹ " .. say[2] .. " ›" or say[2] }, { dim, "  " .. say[3] } }
@@ -397,7 +440,7 @@ return function(kit)
 
   function B.form_foot(self)
     local form = self.cache.form
-    return "enter dispatch  ↑↓ field  ←→ change  " .. (form.field == "repo" and "/ find  " or "e write  ") .. "esc back"
+    return "enter dispatch  ↑↓ field  ←→ change  " .. (form.field == "repo" and "/ find  " or "e write  E in your editor  ") .. "esc back"
   end
 
   -- Keys --------------------------------------------------------------------------------------------
@@ -411,6 +454,19 @@ return function(kit)
   function B.find(self)
     local text = self:input{ title = "Filter " .. VIEWS[shown(self)].name, text = self.state.query or "" }
     if text then self.state.query = text refilter(self) end
+  end
+
+  -- Lists another project's open tickets, or a JQL's, until it is emptied.
+  function B.project(self)
+    if shown(self) ~= "tickets" then return end
+    local text = self:input{ title = "Project or JQL, empty for the default project", text = self.state.project or "" }
+    if not text then return end
+    text = text:match("^%s*(.-)%s*$")
+    self.state.project = text ~= "" and text or nil
+    self.state.query, self.cache.who = nil, nil
+    if self.cache.lists then self.cache.lists.tickets = nil end
+    refilter(self)
+    B.load(self, "tickets", true)
   end
 
   -- Tickets: everyone's or mine. PRs: all, my review requested, mine.

@@ -1,7 +1,7 @@
 -- foreman as a block Rex draws: the queue, every dispatched agent and every open PR of mine by what
 -- it waits on, with what the selected one holds beside them; the board's two views, which
 -- foreman_board.lua has; today and the stats, in foreman_day.lua; and the menus of foreman_menu.lua. rex/foreman.lua declares it where the server has block types in Lua. The
--- engine is foreman's commands; README's "The queue block" says what the keys and the methods do.
+-- engine is foreman's commands; README's "The block" says what the keys and the methods do.
 --
 -- A block handles one key, timer or call at a time, so nothing here waits for foreman to read: each
 -- read is a job (load below) that a tick collects.
@@ -9,6 +9,7 @@
 local agents = require("foreman_agents")
 
 local TICK, POLL, PRS, SAID = 0.25, 5, 300, 10 -- seconds
+local SOON, WATCH = 1, 240 -- seconds between two reads that events ask for, and one listener's life
 local WIDE = 100 -- columns from which the reading pane sits beside the list
 
 local style = rex.tui.style
@@ -30,7 +31,7 @@ local HELP = {
   board = {
     "enter        dispatch an agent on it", "s            go to its agent's session",
     "/            filter: every word must match; esc clears it", "m            mine, or on PRs: my review requested, mine, all",
-    "a            one assignee's or author's, then the next",
+    "a            one assignee's or author's, then the next", "P            another project's tickets, or a JQL's; empty, the default's",
     "ctrl+w       change a ticket's status", "ctrl+y       change its assignee",
   },
   today = { "enter        go to its agent, dispatch one on a ticket up next, or open what is done", "s            go to its agent's session" },
@@ -258,6 +259,37 @@ local function list_prs(self)
   end)
 end
 
+-- A Lua block gets the events of its own session alone, so a script hears every session's and prints
+-- a line for each. It ends by itself, so one whose block is gone doesn't stay.
+local LISTEN = [[
+for _, name in ipairs{ "terminal.program_status_changed", "terminal.program_status_removed", "terminal.ports_changed",
+  "terminal.child_exited", "block_created", "block_closed", "session_created", "session_destroyed" } do
+  rex.on(name, function() print(name) end)
+end]]
+
+-- Keeps the listener running, and reads the agents when it has printed more.
+local function watch(self, now)
+  local cache = self.cache
+  local job = cache.jobs.watch
+  if not job then
+    -- One that fails at once is tried again a minute later; POLL covers for it.
+    if now - (cache.watched or -60) < 60 then return end
+    cache.watched, cache.heard = now, 0
+    load(self, "watch", 'rex do --all --for "$WATCH" -e "$LISTEN"', { WATCH = WATCH .. "s", LISTEN = LISTEN }, function() end)
+    return
+  end
+  local f = io.open(job.file .. ".out", "rb")
+  if f then
+    local size = f:seek("end")
+    f:close()
+    if size > cache.heard then cache.heard, cache.changed = size, true end
+  end
+  if cache.changed and not cache.jobs.agents and now - (cache.listed or 0) >= SOON then
+    cache.changed = false
+    list_agents(self)
+  end
+end
+
 local function start(self)
   self.cache.jobs, self.cache.job_count, self.cache.held = {}, 0, {}
   -- What this block left before a restart, and what blocks closed for a day did.
@@ -267,6 +299,7 @@ local function start(self)
     local now = rex.time.monotonic()
     if now - (self.cache.listed or -POLL) >= POLL then list_agents(self) end
     if now - (self.cache.prs_at or -PRS) >= PRS then list_prs(self) end
+    watch(self, now)
     board.tick(self, now)
     day.tick(self, now)
     collect(self)
@@ -278,8 +311,6 @@ local function start(self)
 end
 Queue.create = start
 Queue.restore = start
-
-Queue.on["terminal.program_status_changed"] = function(self) if self.cache.jobs then list_agents(self) end end
 
 local function pick(self, i)
   local items = rows(self)
@@ -373,7 +404,7 @@ local function turn(by)
   end
 end
 keys["tab"], keys["shift+tab"] = turn(1), turn(-1)
-for name, run in pairs{ ["/"] = "find", a = "next_person" } do
+for name, run in pairs{ ["/"] = "find", a = "next_person", P = "project" } do
   keys[name] = function(self) if on_board(self) then board[run](self) end end
 end
 local function show_agent(self, it) board.show_agent(self, it) end
@@ -857,8 +888,8 @@ function Queue:draw(frame)
   put(frame, 1, h, w, { foot })
 end
 
--- The form and a menu take every key while one is open, and e is the form's alone.
-keys["e"] = function() end
+-- The form and a menu take every key while one is open, and e and E are the form's alone.
+keys["e"], keys["E"] = function() end, function() end
 for name, run in pairs(keys) do
   Queue.keys[name] = function(self)
     if self.cache.form then board.form_key(self, name) elseif self.cache.menu then menu.key(self, name) else run(self) end

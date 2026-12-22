@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	lua "github.com/yuin/gopher-lua"
+
+	"foreman/internal/testkit"
 )
 
 // queueBlock is rex/foreman_queue.lua's block with agents listed and prs loaded.
@@ -429,4 +431,60 @@ func TestQueueBlockSaysUpkeep(t *testing.T) {
 	h := queueBlock(t, nil)
 	h.board, h.notes = boardTickets, "upkeep: Dropped FLD-9 from the queue\n"
 	wantHas(t, h.press("ctrl+r"), "Dropped FLD-9 from the queue")
+}
+
+// What another session's agent does shows without waiting for the next read.
+func TestQueueBlockHears(t *testing.T) {
+	h := queueBlock(t, nil, queued("FLD-1", "working", "working"))
+	h.agents = []map[string]any{queued("FLD-1", "needs you", "blocked")}
+	h.now++
+	if h.settle(); strings.Contains(h.draw(), "waits on a prompt") {
+		t.Fatal("it read the agents with nothing heard")
+	}
+	testkit.WriteFile(t, h.heard, "terminal.program_status_changed\n")
+	wantHas(t, h.settle().draw(), "Your move  1", "waits on a prompt")
+}
+
+func TestBoardProject(t *testing.T) {
+	h := boardBlock(t)
+	h.typed = " OO "
+	wantHas(t, h.press("P"), "OO  ·  3 of 3")
+	h.now += 301
+	h.settle()
+	h.typed = ""
+	if got := h.press("P"); strings.Contains(got, "OO") {
+		t.Errorf("still on OO:\n%s", got)
+	}
+	if want := []string{"tickets OO", "tickets OO"}; !slices.Equal(h.ran, want) {
+		t.Errorf("ran %q, want %q", h.ran, want)
+	}
+}
+
+// E writes the form's text in the editor, which may leave several lines; e then goes there too.
+func TestBoardEditor(t *testing.T) {
+	h := boardBlock(t)
+	h.typed, h.editor = "one line", "first\n\nsecond\n"
+	wantHas(t, h.press("t", "e", "E"), "first", "second")
+	h.press("e")
+	h.editor = ""
+	wantHas(t, h.press("E"), "ended with an error", "second")
+	h.press("enter")
+	if want := []string{"edit one line beside block:strip", "edit first\n\nsecond beside block:strip", "edit first\n\nsecond beside block:strip",
+		"dispatch --notify --repo /w/app --agent Claude (auto) -- first\n\nsecond"}; !slices.Equal(h.ran, want) {
+		t.Errorf("ran %q, want %q", h.ran, want)
+	}
+}
+
+// While the text is open in the editor enter dispatches nothing, and esc asks first.
+func TestBoardEditorOpen(t *testing.T) {
+	h := boardBlock(t)
+	h.typed, h.editor = "a task", "never read"
+	h.press("t", "e")
+	h.key("E")
+	wantHas(t, h.key("enter"), "save and quit")
+	wantHas(t, h.key("esc"), "esc again leaves")
+	h.key("esc")
+	if got := h.settle().draw(); strings.Contains(got, "New task") || len(h.ran) != 1 {
+		t.Errorf("ran %q\n%s", h.ran, got)
+	}
 }

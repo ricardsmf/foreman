@@ -35,6 +35,8 @@ type stripHost struct {
 	notes        string            // what the tickets are printed with on stderr
 	today, stats string            // what foreman today and stats print
 	nobody       bool              // no agent is on a PR branch, for tell
+	heard        string            // the file what the listener on Rex's events printed goes to
+	editor       string            // what the editor leaves in the file, "" when it ends with an error
 	owner        string            // the client that owns the block, as session.list_blocks says
 	w, h         int
 }
@@ -121,7 +123,11 @@ func newLuaBlock(t *testing.T, file string, agents ...map[string]any) *stripHost
 				}
 				testkit.WriteFile(t, env["JOB"]+".out", out)
 				testkit.WriteFile(t, env["JOB"]+".err", errs)
-				testkit.WriteFile(t, env["JOB"]+".done", code)
+				if strings.HasPrefix(argv[4], "rex do --all") {
+					h.heard = env["JOB"] + ".out" // it goes on
+				} else {
+					testkit.WriteFile(t, env["JOB"]+".done", code)
+				}
 			}
 			L.Push(table(map[string]any{"stdout": lua.LString(stdout), "stderr": lua.LString(stderr), "ok": lua.LBool(stderr == "")}))
 			return 1
@@ -172,7 +178,19 @@ func (h *stripHost) run(argv []string, env map[string]string) (stdout, stderr st
 		h.ran = append(h.ran, os.Expand(strings.ReplaceAll(strings.TrimPrefix(argv[2], `"$FOREMAN_BIN" `), `"`, ""), func(k string) string { return env[k] }))
 		return "✓ dispatched\n", ""
 	}
+	if strings.HasPrefix(argv[2], `printf %s "$TEXT" > "$JOB.md" && rex split --wait -b "$REX_BLOCK" -- `) {
+		h.ran = append(h.ran, "edit "+env["TEXT"]+" beside "+env["REX_BLOCK"])
+		if h.editor == "" {
+			return "", "Error: exit status 1\n"
+		}
+		return h.editor, ""
+	}
 	switch argv[2] {
+	case `rex do --all --for "$WATCH" -e "$LISTEN"`:
+	case `"$FOREMAN_BIN" tickets --json --upkeep -- "$PROJECT"`:
+		h.loads++
+		h.ran = append(h.ran, "tickets "+env["PROJECT"])
+		return h.board, h.notes
 	case `"$FOREMAN_BIN" tickets --json --upkeep`, `"$FOREMAN_BIN" prs --json`:
 		if strings.Contains(h.board, strings.Fields(argv[2])[1]) {
 			h.loads++

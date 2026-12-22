@@ -74,11 +74,13 @@ their statuses; its PRs, my review requests, mine and others'; [today](#today); 
 rex block new com.ricardsmf.foremanqueue.queue
 ```
 
-The tickets are the default project's open ones ([config](#config)). A row is one line, its title
+The tickets are the default project's open ones ([config](#config)) until `P` names another project
+or a JQL, which the header then shows and the block keeps over a restart. A row is one line, its title
 first, without the bracketed tags it starts with (`[Reports App][Tests]`) or a conventional commit's
 type and tag (`fix: [FLD-1885]`). A load stops at 500 tickets or PRs, and the count then says so.
 
-Agents are read every 5 seconds, my PRs in the queue and the tickets every 5 minutes, as the PRs
+Agents are read within a second of a status, a port, a pane or a session changing on this Rex server, and
+every 5 seconds besides, which is how those on [agent hosts](#agent-hosts) show; my PRs in the queue and the tickets every 5 minutes, as the PRs
 are while their view shows, and today and the stats every minute while theirs does. The first
 three do the [upkeep](#reading-and-steering-agents) too, so it goes on while a block is open, and the
 last line says what it removed. `^r` reads everything again. A view of the board that failed to load
@@ -106,10 +108,13 @@ On tickets and PRs:
 | `/` | filter by words, every one of which must match; `esc` clears it |
 | `m` | mine; on PRs, my review requested, mine, all |
 | `a` | one assignee's, or author's, then the next |
+| `P` | on tickets, another project's (`OO`) or a JQL's; emptied, the default project's |
 | `^w` `^y` | [change](#changing-a-ticket) a ticket's status or its assignee, in a menu; `/` there finds someone |
 
 The form [dispatches](#dispatching): `↑``↓` pick one, `←``→` or `space` change it,
-`/` finds a repo by name, `e` writes the context or the task, in one line, `enter` dispatches and `esc` leaves. A
+`/` finds a repo by name, `e` writes the context or the task in one line, `enter` dispatches and `esc` leaves. `E` writes
+it in `$VISUAL`, else `$EDITOR`, else `vi`, in a pane beside the block: saving and quitting brings the
+text back to the form, and one of several lines is edited there from then on. A
 row whose agent session is still open takes `enter` twice. The dispatch goes on without the form or
 the block: the header counts those under way, and a notification says how each ended.
 
@@ -952,6 +957,10 @@ calls that API experimental and doesn't document it yet. What it took to find ou
   progress, and `rex.exec.start`'s command ends with the handler that started it. Foreman's
   block runs its loads in a process group of their own, which write to
   `~/.local/state/foreman/blocks/<block>/`, and a timer collects them.
+- A Lua block gets the events of its own session alone, and `rex.on` works only in a script. So
+  foreman's block keeps `rex do --all` running as one more job, which prints a line for each event of
+  every session, and a timer looks at whether that file grew. The script ends after 4 minutes and is
+  started again, so one whose block closed doesn't stay.
 - A Lua block has no program status, so its session shows no foreman badge in the session picker.
 - `rex.exec` can't wait inside `pcall`.
 - A key handler has no client for `rex.client.queue`, and a block can't call its own methods, `size`
@@ -960,7 +969,8 @@ calls that API experimental and doesn't document it yet. What it took to find ou
 - Rex restarts a Lua plugin when its own module changes, not one that module requires: after an edit
   to another file of `rex/`, `touch` `rex/foreman_queue.lua`, and `rex/needs_you.lua` for
   `rex/foreman_agents.lua`, before `rex config reload`.
-- `self:input` takes a `title` and the `text` it starts with, and gives one line.
+- `self:input` takes a `title` and the `text` it starts with, and gives one line. More is written in
+  an editor `rex split --wait` runs on a file.
 
 ## Config
 
