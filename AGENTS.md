@@ -11,9 +11,10 @@ Rex. `README.md` is the spec: a change in behaviour updates its section in the s
   or updates the state calls one of them first. A new test package's `TestMain` calls
   `testkit.Main`, or its tests write the real `~/.local/state/foreman/state.json`.
 - `~/.config/rex/init.lua` loads `rex/foreman.lua`, which declares `rex/needs_you.lua` and
-  `rex/foreman_queue.lua`, from the main checkout: an edit to any of them is live at the next `rex config reload`, with no install.
-  `internal/cli/lua_test.go`, `needs_you_test.go` and `foreman_queue_test.go` run
-  them in Rex's Lua (gopher-lua) against a stand-in `rex` table.
+  `rex/foreman_queue.lua`, from the main checkout: an edit to any of them is live at the next
+  `rex config reload`, with no install; for one to `rex/foreman_agents.lua`, which both require,
+  `touch` those two first. `internal/cli/lua_test.go`, `needs_you_test.go` and
+  `foreman_queue_test.go` run them in Rex's Lua (gopher-lua) against a stand-in `rex` table.
 - `go build -o /dev/null .` checks a build. Installing to `~/.local/bin` replaces the foreman in
   use, so it waits for the user to ask.
 - README's Development section says which package may import which, how Rex is reached

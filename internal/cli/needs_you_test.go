@@ -30,6 +30,7 @@ type stripHost struct {
 	tick   lua.LValue        // what self:every runs
 	now    float64           // rex.time.monotonic
 	fails  string            // what foreman's own commands say on stderr, "" while they work
+	owner  string            // the client that owns the block, as session.list_blocks says
 	w, h   int
 }
 
@@ -47,7 +48,7 @@ func newLuaBlock(t *testing.T, file string, agents ...map[string]any) *stripHost
 	t.Setenv("SHELL", "/bin/login-shell")
 	L := lua.NewState()
 	t.Cleanup(L.Close)
-	h := &stripHost{t: t, L: L, agents: agents, panes: map[string]string{}, w: 60, h: 14}
+	h := &stripHost{t: t, L: L, agents: agents, panes: map[string]string{}, w: 60, h: 14, owner: "client:app"}
 	table := func(fields map[string]any) *lua.LTable {
 		tbl := L.NewTable()
 		for k, v := range fields {
@@ -117,13 +118,6 @@ func newLuaBlock(t *testing.T, file string, agents ...map[string]any) *stripHost
 			L.Push(table(map[string]any{"stdout": lua.LString(stdout), "stderr": lua.LString(stderr), "ok": lua.LBool(stderr == "")}))
 			return 1
 		},
-		"block": func(L *lua.LState) int {
-			L.Push(table(map[string]any{"size": func(L *lua.LState) int {
-				L.Push(table(map[string]any{"owner": lua.LString("client:app")}))
-				return 1
-			}}))
-			return 1
-		},
 		"call": func(L *lua.LState) int {
 			a := L.CheckTable(2)
 			h.calls = append(h.calls, strings.Join([]string{L.CheckString(1), a.RawGetString("client_id").String(), a.RawGetString("action").String(),
@@ -167,6 +161,8 @@ func (h *stripHost) run(argv []string, env map[string]string) (stdout, stderr st
 		return "", h.fails
 	}
 	switch argv[2] {
+	case `rex api call -s "$BLOCK" session.list_blocks`:
+		return `{"blocks":[{"block_id":"block:other","owner":"client:cli"},{"block_id":"` + env["BLOCK"] + `","owner":"` + h.owner + `"}]}`, ""
 	case `"$FOREMAN_BIN" agents --json --prs`:
 		b, _ := json.Marshal(append(slices.Clone(h.agents), h.prs...))
 		return string(b), ""
@@ -358,6 +354,12 @@ func TestStripGoes(t *testing.T) {
 	}
 	h = newStripHost(t, stripAgent("FLD-1", "question", "vps/session:1"))
 	wantHas(t, h.loaded().key("enter"), "another host")
+	if len(h.calls) != 0 {
+		t.Errorf("called %q", h.calls)
+	}
+	h = newStripHost(t, stripAgent("FLD-1", "question", "session:1"))
+	h.owner = "client:00000000-0000-0000-0000-000000000000"
+	wantHas(t, h.loaded().key("enter"), "no Rex app")
 	if len(h.calls) != 0 {
 		t.Errorf("called %q", h.calls)
 	}

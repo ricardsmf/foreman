@@ -1032,8 +1032,11 @@ calls that API experimental and doesn't document it yet. What it took to find ou
   `~/.local/state/foreman/blocks/<block>/`, and a timer collects them.
 - A Lua block has no program status, so its session shows no foreman badge in the session picker.
 - `rex.exec` can't wait inside `pcall`.
-- A key handler has no client for `rex.client.queue`. The blocks ask the client that owns their size
-  with `client.perform`.
+- A key handler has no client for `rex.client.queue`, and a block can't call its own methods, `size`
+  among them. The blocks look up the client that owns them with `rex api call session.list_blocks`,
+  since a plugin isn't attached to the session that takes, and ask it with `client.perform`.
+- Rex restarts a Lua plugin when its own module changes, not one that module requires: after an edit
+  to `rex/foreman_agents.lua`, `touch` the other two before `rex config reload`.
 
 ## Config
 

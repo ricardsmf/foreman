@@ -98,15 +98,26 @@ function M.press(it, pane, key, did)
   return why or ("Pressed " .. did .. " in " .. it.key .. "'s pane")
 end
 
+-- The client that owns block, else nil and why. Through the rex command: a plugin isn't attached to
+-- its blocks' sessions, which listing their blocks takes, and a block can't call its own size method.
+local function owner(block)
+  local out, err = M.run('rex api call -s "$BLOCK" session.list_blocks', { BLOCK = block.id })
+  local ok, listed = pcall(rex.json.decode, out or "{}")
+  for _, b in ipairs(ok and listed.blocks or {}) do
+    if b.block_id == block.id and b.owner and not b.owner:match("^client:[0-]+$") then return b.owner end
+  end
+  return nil, err
+end
+
 -- Shows the session in the app block is in. Why it couldn't, else nil.
 function M.show(block, session, key)
   if not (session or ""):match("^session:") then
     return key .. " runs on another host: open it from foreman's own queue"
   end
-  -- A block's key handler has no client in scope for rex.client.queue, so ask the one typing here.
-  local size = rex.block(block.id):size{}
-  local client = size and size.owner
-  if not client or client:match("^client:[0-]+$") then return "no Rex app to show " .. key .. " in" end
+  -- A block's key handler has no client in scope for rex.client.queue, so ask the app that owns the
+  -- block.
+  local client, why = owner(block)
+  if not client then return "no Rex app to show " .. key .. " in" .. (why and ": " .. why or "") end
   local _, err = rex.call("client.perform",
     { client_id = client, action = "session.select", args = { session_id = session }, origin = "key" })
   return err and tostring(err) or nil

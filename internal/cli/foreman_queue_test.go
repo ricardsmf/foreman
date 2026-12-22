@@ -128,6 +128,17 @@ func TestQueueBlockKeys(t *testing.T) {
 	}
 }
 
+// enter shows an open agent's session, and a closed one's once it has resumed.
+func TestQueueBlockGoes(t *testing.T) {
+	for state, want := range map[string]string{"done": "session:FLD-1", "closed": "session:new"} {
+		h := queueBlock(t, nil, queued("FLD-1", "review", state, "report", "/r"))
+		h.press("enter")
+		if want := "client.perform client:app session.select " + want; !slices.Equal(h.calls, []string{want}) {
+			t.Errorf("%s: called %q, want %q", state, h.calls, want)
+		}
+	}
+}
+
 // Narrow, the list is alone: y answers a prompt only once space has it on screen.
 func TestQueueBlockNarrow(t *testing.T) {
 	h := newLuaBlock(t, "foreman_queue.lua", queued("FLD-1", "needs you", "blocked"))
