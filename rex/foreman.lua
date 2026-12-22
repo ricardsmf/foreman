@@ -8,7 +8,7 @@
 -- split beside that pane.
 --
 -- On a Rex server with block plugins it also declares foreman rex-plugin, which offers Foreman and
--- Foreman Queue as block types.
+-- Foreman Queue as block types, and needs_you.lua, the strip of the agents that need me.
 --
 -- In ~/.config/rex/init.lua:
 --
@@ -164,6 +164,9 @@ local function has_plugin_command()
 end
 if rex.plugin and has_plugin_command() then
   rex.plugin{ name = "foreman", command = { foreman_bin, "rex-plugin" } }
+  -- needs_you.lua beside this file, on a server that runs block types written in Lua: rex.time_left
+  -- came with them.
+  if rex.time_left then rex.plugin{ name = "foreman-needs-you", module = "needs_you" } end
 end
 
 rex.action{

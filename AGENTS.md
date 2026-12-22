@@ -1,6 +1,6 @@
 # foreman
 
-One Go module, `main.go` over the packages in `internal/`, and `rex/foreman.lua`, which runs inside
+One Go module, `main.go` over the packages in `internal/`, and the Lua in `rex/`, which runs inside
 Rex. `README.md` is the spec: a change in behaviour updates its section in the same commit.
 
 - Checks: `gofmt -l .`, `go vet ./...` and `go test -race ./...`, all clean, on macOS and on
@@ -10,9 +10,10 @@ Rex. `README.md` is the spec: a change in behaviour updates its section in the s
   `testkit.TempState(t)` moves `paths.StateFile` and the evidence to a temp dir; a test that loads
   or updates the state calls one of them first. A new test package's `TestMain` calls
   `testkit.Main`, or its tests write the real `~/.local/state/foreman/state.json`.
-- `~/.config/rex/init.lua` loads `rex/foreman.lua` from the main checkout: an edit there is live at
-  the next `rex config reload`, with no install. `internal/cli/lua_test.go` runs it in Rex's Lua
-  (gopher-lua) against a stand-in `rex` table.
+- `~/.config/rex/init.lua` loads `rex/foreman.lua`, which declares `rex/needs_you.lua`, from the main
+  checkout: an edit to either is live at the next `rex config reload`, with no install.
+  `internal/cli/lua_test.go` and `needs_you_test.go` run them in Rex's Lua (gopher-lua) against a
+  stand-in `rex` table.
 - `go build -o /dev/null .` checks a build. Installing to `~/.local/bin` replaces the foreman in
   use, so it waits for the user to ask.
 - README's Development section says which package may import which, how Rex is reached

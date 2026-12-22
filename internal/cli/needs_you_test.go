@@ -1,0 +1,299 @@
+package cli
+
+import (
+	"encoding/json"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	lua "github.com/yuin/gopher-lua"
+)
+
+// stripHost is the rex table rex/needs_you.lua sees, and the one block of its type: what it runs is
+// answered from agents and panes, and the lines it draws are kept.
+type stripHost struct {
+	t      *testing.T
+	L      *lua.LState
+	block  *lua.LTable // the type, whose keys and handlers are called with self
+	self   *lua.LTable
+	agents []map[string]any
+	panes  map[string]string // by key: what foreman screen prints
+	typed  string            // what self:input answers
+	asked  int               // how many times it asked
+	ran    []string          // the replies and key presses, their variables put in
+	calls  []string          // rex.call: the method, client, action and session
+	w, h   int
+}
+
+const stripPrompt = "I'll push it now.\n" +
+	"────────────────────\n Bash command\n\n   git push origin HEAD\n╌╌╌╌╌╌╌╌\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n"
+
+func newStripHost(t *testing.T, agents ...map[string]any) *stripHost {
+	t.Helper()
+	t.Setenv("SHELL", "/bin/login-shell")
+	L := lua.NewState()
+	t.Cleanup(L.Close)
+	h := &stripHost{t: t, L: L, agents: agents, panes: map[string]string{}, w: 60, h: 14}
+	table := func(fields map[string]any) *lua.LTable {
+		tbl := L.NewTable()
+		for k, v := range fields {
+			switch v := v.(type) {
+			case func(*lua.LState) int:
+				tbl.RawSetString(k, L.NewFunction(v))
+			case lua.LValue:
+				tbl.RawSetString(k, v)
+			}
+		}
+		return tbl
+	}
+	nothing := func(*lua.LState) int { return 0 }
+	L.SetGlobal("rex", table(map[string]any{
+		"settings": L.NewTable(),
+		"tui": table(map[string]any{"style": func(L *lua.LState) int {
+			L.Push(L.NewFunction(func(L *lua.LState) int { L.Push(lua.LString(L.CheckString(1))); return 1 }))
+			return 1
+		}}),
+		"text": table(map[string]any{
+			"pad":      func(L *lua.LState) int { L.Push(L.Get(1)); return 1 },
+			"truncate": func(L *lua.LState) int { L.Push(L.Get(1)); return 1 },
+			"wrap": func(L *lua.LState) int {
+				out, line, w := L.NewTable(), []rune(L.CheckString(1)), L.CheckInt(2)
+				for len(line) > w {
+					out.Append(lua.LString(string(line[:w])))
+					line = line[w:]
+				}
+				out.Append(lua.LString(string(line)))
+				L.Push(out)
+				return 1
+			},
+		}),
+		"time": table(map[string]any{"monotonic": func(L *lua.LState) int { L.Push(lua.LNumber(1)); return 1 }}),
+		"json": table(map[string]any{"decode": func(L *lua.LState) int {
+			var v any
+			if err := json.Unmarshal([]byte(L.CheckString(1)), &v); err != nil {
+				L.RaiseError("%s", err.Error())
+			}
+			L.Push(toLua(L, v))
+			return 1
+		}}),
+		"exec": func(L *lua.LState) int {
+			stdout, stderr := h.run(stringsOf(L.CheckTable(1)), stringMap(L.CheckTable(2).RawGetString("env")))
+			L.Push(table(map[string]any{"stdout": lua.LString(stdout), "stderr": lua.LString(stderr), "ok": lua.LBool(stderr == "")}))
+			return 1
+		},
+		"block": func(L *lua.LState) int {
+			L.Push(table(map[string]any{"size": func(L *lua.LState) int {
+				L.Push(table(map[string]any{"owner": lua.LString("client:app")}))
+				return 1
+			}}))
+			return 1
+		},
+		"call": func(L *lua.LState) int {
+			a := L.CheckTable(2)
+			h.calls = append(h.calls, strings.Join([]string{L.CheckString(1), a.RawGetString("client_id").String(), a.RawGetString("action").String(),
+				a.RawGetString("args").(*lua.LTable).RawGetString("session_id").String()}, " "))
+			L.Push(L.NewTable())
+			return 1
+		},
+		"block_type": func(L *lua.LState) int {
+			h.block = table(map[string]any{"keys": L.NewTable(), "on": L.NewTable()})
+			L.Push(h.block)
+			return 1
+		},
+	}))
+	if err := L.DoFile(filepath.Join("..", "..", "rex", "needs_you.lua")); err != nil {
+		t.Fatal(err)
+	}
+	h.self = table(map[string]any{
+		"id": lua.LString("block:strip"), "state": L.NewTable(), "cache": L.NewTable(),
+		"redraw": nothing, "every": nothing,
+		"after": func(L *lua.LState) int { L.Push(L.Get(3)); L.Call(0, 0); return 0 },
+		"input": func(L *lua.LState) int { h.asked++; L.Push(lua.LString(h.typed)); return 1 },
+	})
+	h.call(h.block.RawGetString("create"))
+	return h
+}
+
+func (h *stripHost) call(fn lua.LValue, args ...lua.LValue) {
+	h.t.Helper()
+	if err := h.L.CallByParam(lua.P{Fn: fn, Protect: true}, append([]lua.LValue{h.self}, args...)...); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+// run answers what the login shell is asked to run.
+func (h *stripHost) run(argv []string, env map[string]string) (stdout, stderr string) {
+	if len(argv) != 3 || argv[0] != "/bin/login-shell" || argv[1] != "-lc" {
+		h.t.Errorf("rex.exec ran %q", argv)
+	}
+	switch argv[2] {
+	case `"$FOREMAN_BIN" agents --json`:
+		b, _ := json.Marshal(h.agents)
+		return string(b), ""
+	case `"$FOREMAN_BIN" screen --lines 60 "$KEY"`:
+		pane := h.panes[env["KEY"]]
+		token := "token" + string(rune('a'+len(pane)%26))
+		return pane + "\nseen " + token + ": foreman reply --seen " + token + " " + env["KEY"] + " TEXT answers what this shows\n", ""
+	case `"$FOREMAN_BIN" reply --seen "$SEEN" "$KEY" "$TEXT"`:
+		h.ran = append(h.ran, "reply "+env["KEY"]+" "+env["TEXT"])
+	case `rex send-key -s "$SESSION" -b "$PANE" "$KEY"`:
+		h.ran = append(h.ran, "press "+env["SESSION"]+" "+env["PANE"]+" "+env["KEY"])
+	case `rex -S "$HOST_LABEL" send-key -s "$SESSION" -b "$PANE" "$KEY"`:
+		h.ran = append(h.ran, "press on "+env["HOST_LABEL"]+" "+env["SESSION"]+" "+env["PANE"]+" "+env["KEY"])
+	default:
+		h.t.Errorf("ran %s", argv[2])
+	}
+	return "", ""
+}
+
+// draw is the strip as it stands, a line a row.
+func (h *stripHost) draw() string {
+	h.t.Helper()
+	lines := make([]string, h.h)
+	frame := h.L.NewTable()
+	frame.RawSetString("width", lua.LNumber(h.w))
+	frame.RawSetString("height", lua.LNumber(h.h))
+	frame.RawSetString("print", h.L.NewFunction(func(L *lua.LState) int {
+		var line strings.Builder
+		for n := 4; n <= L.GetTop(); n++ {
+			line.WriteString(L.Get(n).String())
+		}
+		lines[L.CheckInt(3)-1] = line.String()
+		return 0
+	}))
+	h.call(h.block.RawGetString("draw"), frame)
+	return strings.Join(lines, "\n")
+}
+
+// key presses key on the strip as drawn, and draws it again.
+func (h *stripHost) key(key string) string {
+	h.t.Helper()
+	h.draw()
+	fn := h.block.RawGetString("keys").(*lua.LTable).RawGetString(key)
+	if fn == lua.LNil {
+		h.t.Fatalf("no key %s", key)
+	}
+	h.call(fn)
+	return h.draw()
+}
+
+func stripAgent(key, waitsFor, session string) map[string]any {
+	return map[string]any{"key": key, "group": "needs you", "state": "blocked", "waitsFor": waitsFor, "title": "Title of " + key,
+		"session": session, "pane": "block:" + key}
+}
+
+// loaded is a strip whose panes were read after they were set.
+func (h *stripHost) loaded() *stripHost {
+	h.t.Helper()
+	h.key("ctrl+r")
+	return h
+}
+
+func wantHas(t *testing.T, got string, want ...string) {
+	t.Helper()
+	for _, w := range want {
+		if !strings.Contains(got, w) {
+			t.Errorf("no %q in:\n%s", w, got)
+		}
+	}
+}
+
+// It lists the needs you group alone, with what the selected agent's prompt asks from its rule down.
+func TestStripLists(t *testing.T) {
+	h := newStripHost(t, stripAgent("FLD-1", "permission", "session:1"), stripAgent("FLD-2", "question", "session:2"),
+		map[string]any{"key": "FLD-3", "group": "working", "state": "working"})
+	h.panes["FLD-1"], h.panes["FLD-2"] = stripPrompt, "Which database?\n"
+	got := h.loaded().draw()
+	wantHas(t, got, "2 agents need you", "FLD-1  waits on a prompt", "FLD-2  asks a question", "git push origin HEAD", "2. No", "y yes  n no")
+	for _, not := range []string{"FLD-3", "I'll push it now", "──", "╌╌"} {
+		if strings.Contains(got, not) {
+			t.Errorf("%q is in:\n%s", not, got)
+		}
+	}
+	wantHas(t, h.key("j"), "Which database?", "r reply")
+	h.agents = nil
+	wantHas(t, h.key("ctrl+r"), "No agent needs you")
+}
+
+// y is enter and n is esc in the agent's pane, on its own host's server.
+func TestStripAnswersPrompt(t *testing.T) {
+	for _, tc := range []struct{ key, session, want string }{
+		{"y", "session:1", "press session:1 block:FLD-1 enter"},
+		{"n", "session:1", "press session:1 block:FLD-1 escape"},
+		{"y", "vps/session:1", "press on vps session:1 block:FLD-1 enter"},
+	} {
+		h := newStripHost(t, stripAgent("FLD-1", "", tc.session))
+		h.panes["FLD-1"] = stripPrompt
+		got := h.loaded().key(tc.key)
+		if len(h.ran) != 1 || h.ran[0] != tc.want {
+			t.Errorf("%s on %s ran %q, want %q", tc.key, tc.session, h.ran, tc.want)
+		}
+		wantHas(t, got, "Pressed ")
+	}
+}
+
+// Nothing is pressed when the pane changed since it was drawn, when the prompt isn't all on the
+// strip, or on a question.
+func TestStripPressesNothing(t *testing.T) {
+	h := newStripHost(t, stripAgent("FLD-1", "permission", "session:1"))
+	h.panes["FLD-1"] = stripPrompt
+	h.loaded()
+	h.panes["FLD-1"] = stripPrompt + "another prompt"
+	wantHas(t, h.key("y"), "changed, so nothing was pressed")
+
+	// Five lines of prompt under a heading, a row and the last line: eight rows hold it, seven don't.
+	h = newStripHost(t, stripAgent("FLD-1", "permission", "session:1"), stripAgent("FLD-2", "permission", "session:2"))
+	h.panes["FLD-1"] = stripPrompt
+	h.loaded().h = 7
+	wantHas(t, h.key("y"), "doesn't fit")
+	if len(h.ran) != 0 {
+		t.Errorf("ran %q", h.ran)
+	}
+	h.h = 8
+	if h.key("y"); len(h.ran) != 1 {
+		t.Errorf("a prompt that just fits: ran %q", h.ran)
+	}
+
+	// A command wider than the strip is wrapped, and its lines count.
+	h = newStripHost(t, stripAgent("FLD-1", "permission", "session:1"))
+	h.panes["FLD-1"] = strings.Replace(stripPrompt, "origin HEAD", "origin HEAD "+strings.Repeat("x", 80)+" && rm -rf build", 1)
+	h.loaded().h = 8
+	wantHas(t, h.key("y"), "doesn't fit")
+
+	h2 := newStripHost(t, stripAgent("FLD-1", "question", "session:1"))
+	wantHas(t, h2.loaded().key("y"), "asks a question: r replies")
+	if len(h.ran)+len(h2.ran) != 0 {
+		t.Errorf("ran %q %q", h.ran, h2.ran)
+	}
+}
+
+// r answers a question, as typed, and asks for nothing on a prompt, whose menu would take the text.
+func TestStripReplies(t *testing.T) {
+	h := newStripHost(t, stripAgent("FLD-1", "question", "session:1"))
+	h.typed = `the "staging" $HOME one`
+	h.panes["FLD-1"] = "Which database?\n"
+	wantHas(t, h.loaded().key("r"), "Sent to FLD-1")
+	if len(h.ran) != 1 || h.ran[0] != "reply FLD-1 "+h.typed {
+		t.Errorf("ran %q", h.ran)
+	}
+	h = newStripHost(t, stripAgent("FLD-1", "permission", "session:1"))
+	h.panes["FLD-1"] = stripPrompt
+	wantHas(t, h.loaded().key("r"), "y or n answers it")
+	if h.asked != 0 || len(h.ran) != 0 {
+		t.Errorf("asked %d times, ran %q", h.asked, h.ran)
+	}
+}
+
+// enter shows the agent's session in the app the strip is typed in; one on another host is the queue's.
+func TestStripGoes(t *testing.T) {
+	h := newStripHost(t, stripAgent("FLD-1", "question", "session:1"))
+	h.loaded().key("enter")
+	if want := "client.perform client:app session.select session:1"; len(h.calls) != 1 || h.calls[0] != want {
+		t.Errorf("called %q, want %q", h.calls, want)
+	}
+	h = newStripHost(t, stripAgent("FLD-1", "question", "vps/session:1"))
+	wantHas(t, h.loaded().key("enter"), "another host")
+	if len(h.calls) != 0 {
+		t.Errorf("called %q", h.calls)
+	}
+}

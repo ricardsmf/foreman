@@ -779,7 +779,8 @@ in Claude Code's permission prompt, the highlighted "Yes" and a cancel.
 - An agent that says it waits on a question or a sign-in (`kind=question`, `kind=auth` in its
   status) isn't a yes or no: `y` and `n` do nothing there, and the whole text says so. One that names
   no kind is taken as a permission prompt.
-- Only these keys do it. No command presses a key in a pane.
+- Only these keys do it, here and on [the needs you strip](#the-needs-you-strip). No command
+  presses a key in a pane.
 
 ### Reports and evidence
 
@@ -944,6 +945,37 @@ Rex doesn't document the plugin protocol yet. This is what Rex 1.1.0-snapshot.35
   big-endian 32-bit integer). Closing the socket ends the run, and Rex offers a key to start
   again, which sends `terminal.open` once more.
 
+### The needs you strip
+
+**Foreman: Needs You** (`com.ricardsmf.needsyou.strip`) is a few lines beside whatever you work on:
+the agents under **needs you** in the queue, and under them what the selected one's pane asks.
+
+```
+rex block new --split below --ratio 25 com.ricardsmf.needsyou.strip
+```
+
+- `↑`/`↓` or `j`/`k` select, and `^r` reads the agents again.
+- `y` presses `enter` and `n` presses `esc` in the pane of an agent that waits on a prompt, as
+  [in the queue](#answering-a-prompt), and only while the pane still shows what the strip does. The
+  whole prompt has to be on the strip, long lines wrapped: with part of it out of sight they press
+  nothing and say so. A prompt takes the rows of the other agents when it needs them.
+- `r` replies to any other agent, through `foreman reply --seen`. A prompt takes no reply: the text
+  would land in its menu.
+- `enter` goes to the agent's session, in the app the strip is in. For an agent on an
+  [agent host](#agent-hosts) it says to open it from the queue.
+- It runs `foreman agents --json` every 5 seconds while the block is open: Rex sends a block the
+  status events of its own session alone.
+
+It is `rex/needs_you.lua`, a block type written in Lua, which takes Rex server 1.1.0-preview.2;
+`rex/foreman.lua` declares it beside `foreman rex-plugin`, and an older server goes without. Rex
+calls that API experimental and doesn't document it yet. What it took to find out:
+
+- Rex names a block's creator by its type's name up to the last dot, and refuses a creator another
+  plugin has, so the strip can't be a `com.ricardsmf.foreman.…`.
+- `rex.exec` can't wait inside `pcall`.
+- A key handler has no client for `rex.client.queue`. The strip asks the client that owns its size
+  with `client.perform`.
+
 ## Config
 
 `~/.config/foreman/config.json` overrides the defaults, all optional; an unknown key is an error:
@@ -1083,8 +1115,8 @@ Every session foreman starts asks `rex whoami` for its session and sets `REX_SES
 runs its command: Rex gives a pane `REX_BLOCK` alone, and with both a program in the pane can name
 it, to show its Rex status or go to it.
 
-`rex/foreman.lua` runs inside Rex, not in foreman. `go test` covers it as well:
-`internal/cli/lua_test.go` runs it in gopher-lua, the Lua Rex embeds, against a stand-in for the `rex` table, with
-`foreman repos` answered by the command itself. To try a change in Rex before reloading the
+`rex/foreman.lua` and `rex/needs_you.lua` run inside Rex, not in foreman. `go test` covers them as well:
+`internal/cli/lua_test.go` and `needs_you_test.go` run them in gopher-lua, the Lua Rex embeds, against a stand-in
+for the `rex` table, with `foreman repos` answered by the command itself. To try a change in Rex before reloading the
 config, `rex do rex/foreman.lua --action foreman_task`: the prompts show in the app, and a task
 that is answered is really dispatched. `rex config reload` loads the file for the key.

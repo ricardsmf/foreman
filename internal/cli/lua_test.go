@@ -33,7 +33,7 @@ type rexHost struct {
 	// is a directory outside git.
 	remoteOrigin string
 	remoteRan    []string   // what rex.exec.session ran, and in which pane's directory
-	plugins      [][]string // the command of each rex.plugin it declared, its name first
+	plugins      [][]string // the command or module of each rex.plugin it declared, its name first
 
 }
 
@@ -174,9 +174,16 @@ func newRexHost(t *testing.T) *rexHost {
 		"block": block,
 		"plugin": fn(func(L *lua.LState) int {
 			spec := L.CheckTable(1)
-			h.plugins = append(h.plugins, append([]string{spec.RawGetString("name").String()}, stringsOf(spec.RawGetString("command").(*lua.LTable))...))
+			declared := []string{spec.RawGetString("name").String()}
+			if command, ok := spec.RawGetString("command").(*lua.LTable); ok {
+				declared = append(declared, stringsOf(command)...)
+			} else {
+				declared = append(declared, "module "+spec.RawGetString("module").String())
+			}
+			h.plugins = append(h.plugins, declared)
 			return 0
 		}),
+		"time_left": fn(func(L *lua.LState) int { L.Push(lua.LNumber(30)); return 1 }),
 	}))
 	if err := L.DoFile(filepath.Join("..", "..", "rex", "foreman.lua")); err != nil {
 		t.Fatal(err)
@@ -442,8 +449,14 @@ func TestPluginDeclaration(t *testing.T) {
 	}
 	os.WriteFile(bin, []byte("...rex-plugin..."), 0o755)
 	h := newRexHost(t)
-	if got := strings.Join(h.plugins[0], " "); len(h.plugins) != 1 || got != "foreman "+bin+" rex-plugin" {
+	if len(h.plugins) != 2 || strings.Join(h.plugins[0], " ") != "foreman "+bin+" rex-plugin" || strings.Join(h.plugins[1], " ") != "foreman-needs-you module needs_you" {
 		t.Fatalf("declared %v", h.plugins)
+	}
+	// A server from before block types in Lua still gets foreman's own plugin.
+	h.plugins = nil
+	h.L.GetGlobal("rex").(*lua.LTable).RawSetString("time_left", lua.LNil)
+	if err := h.L.DoFile(filepath.Join("..", "..", "rex", "foreman.lua")); err != nil || len(h.plugins) != 1 {
+		t.Fatalf("a Rex without block types in Lua: declared %v, %v", h.plugins, err)
 	}
 	h.L.GetGlobal("rex").(*lua.LTable).RawSetString("plugin", lua.LNil)
 	if err := h.L.DoFile(filepath.Join("..", "..", "rex", "foreman.lua")); err != nil {
