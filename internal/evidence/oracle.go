@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"foreman/internal/state"
-	"foreman/internal/tui"
 )
 
 // An OracleRun is one result an agent recorded: a line of oracles.jsonl, beside its report.
@@ -106,18 +105,7 @@ func OracleCount(oracles []Oracle) string {
 	return count
 }
 
-// OracleMark is that count for a queue row, green once every oracle is and each was seen red.
-func OracleMark(oracles []Oracle) string {
-	if len(oracles) == 0 {
-		return ""
-	}
-	if greens, unseen := OracleTally(oracles); greens < len(oracles) || unseen > 0 {
-		return tui.Fg(tui.Yellow, OracleCount(oracles))
-	}
-	return tui.Fg(tui.Green, OracleCount(oracles))
-}
-
-// OracleLines list the oracles for the queue's detail pane.
+// OracleLines list the oracles, as foreman report does.
 func OracleLines(oracles []Oracle) []string {
 	if len(oracles) == 0 {
 		return nil

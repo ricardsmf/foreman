@@ -1,12 +1,9 @@
 package rex_test
 
 import (
-	"context"
-	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"foreman/internal/rex"
 	"foreman/internal/rex/rextest"
@@ -84,129 +81,6 @@ func TestDecodeSessions(t *testing.T) {
 	}
 	if sessions, err := rex.DecodeSessions("{}"); err != nil || sessions != nil {
 		t.Errorf("no sessions: got %v, %v", sessions, err)
-	}
-}
-
-func TestPictureApply(t *testing.T) {
-	at := time.Date(2026, 11, 12, 18, 0, 0, 0, time.UTC)
-	p := &rex.Picture{}
-	p.Set([]rex.Session{{ID: "s1", Label: "fld-1", Panes: []rex.Pane{rextest.Pane("b1", true, rex.Record{State: "working", Msg: "one", At: at})}}}, true)
-	status := func(state, msg string, when time.Time) rex.Event {
-		return rex.Event{Type: "status", Session: "s1", Block: "b1", WireRecord: rex.WireRecord{State: state, Msg: msg, At: when.Format(time.RFC3339Nano)}}
-	}
-	state := func() string {
-		s, _ := p.Snapshot()
-		if len(s) == 0 {
-			return "none"
-		}
-		return rex.ResolveAgents(s, nil)[0].State + " " + rex.ResolveAgents(s, nil)[0].Msg
-	}
-	for _, tc := range []struct {
-		name            string
-		ev              rex.Event
-		changed, resync bool
-		want            string
-	}{
-		{"a new message", status("working", "two", at.Add(time.Second)), true, false, "working two"},
-		{"the same again", status("working", "two", at.Add(2*time.Second)), false, false, "working two"},
-		{"one from before the listing", status("idle", "", at.Add(-time.Minute)), false, false, "working two"},
-		{"blocked", rex.Event{Type: "status", Session: "s1", Block: "b1", WireRecord: rex.WireRecord{State: "blocked", Kind: "permission"}}, true, false, "blocked "},
-		{"a worker's record", rex.Event{Type: "status", Session: "s1", Block: "b1", WireRecord: rex.WireRecord{ID: "job", State: "error"}}, true, false, "blocked "},
-		{"its program's record removed", rex.Event{Type: "removed", Session: "s1", Block: "b1", IDs: json.RawMessage(`[""]`)}, true, false, "error "},
-		{"nothing removed", rex.Event{Type: "removed", Session: "s1", Block: "b1", IDs: json.RawMessage(`{}`)}, false, false, "error "},
-		{"a pane it hasn't seen", rex.Event{Type: "status", Session: "s1", Block: "b9", WireRecord: rex.WireRecord{State: "idle"}}, false, true, "error "},
-		{"a session it hasn't seen", rex.Event{Type: "status", Session: "s9", Block: "b1", WireRecord: rex.WireRecord{State: "idle"}}, false, true, "error "},
-		{"a new session", rex.Event{Type: "sync"}, false, true, "error "},
-		{"renamed", rex.Event{Type: "renamed", Session: "s1", Label: "something-else"}, true, false, "error "},
-		{"its pane closed", rex.Event{Type: "closed", Session: "s1", Block: "b1"}, true, false, "open "},
-		{"closed twice", rex.Event{Type: "closed", Session: "s1", Block: "b1"}, false, false, "open "},
-		{"the session gone", rex.Event{Type: "gone", Session: "s1"}, true, false, "none"},
-		{"gone twice", rex.Event{Type: "gone", Session: "s1"}, false, false, "none"},
-	} {
-		changed, resync := p.Apply(tc.ev)
-		if changed != tc.changed || resync != tc.resync || state() != tc.want {
-			t.Errorf("%s: changed %t, resync %t, %q; want %t, %t, %q", tc.name, changed, resync, state(), tc.changed, tc.resync, tc.want)
-		}
-	}
-}
-
-// A snapshot is the caller's own: resolving it or changing it leaves the picture alone.
-func TestPictureSnapshotIsACopy(t *testing.T) {
-	p := &rex.Picture{}
-	p.Set([]rex.Session{{ID: "s1", Panes: []rex.Pane{rextest.Pane("b1", true, rex.Record{State: "idle"})}}}, true)
-	s, _ := p.Snapshot()
-	s[0].Panes[0].Records[0].State = "blocked"
-	s[0].Panes = nil
-	if again, _ := p.Snapshot(); len(again[0].Panes) != 1 || again[0].Panes[0].Records[0].State != "idle" {
-		t.Errorf("the picture changed with its snapshot: %+v", again)
-	}
-}
-
-// While Rex's events arrive, the sessions are read from them: a status report costs no listing.
-func TestFollowRexAppliesEvents(t *testing.T) {
-	f := rextest.Use(t, rex.Session{ID: "s1", Label: "fld-1", Panes: []rex.Pane{rextest.Pane("b1", true, rex.Record{State: "working"})}})
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	changed := make(chan struct{}, 8)
-	go rex.Follow(ctx, func() { changed <- struct{}{} })
-	wait := func(what string) {
-		t.Helper()
-		select {
-		case <-changed:
-		case <-time.After(5 * time.Second):
-			t.Fatalf("no change reported after %s", what)
-		}
-	}
-	state := func() string {
-		t.Helper()
-		sessions, err := rex.AgentSessions()
-		if err != nil || len(sessions) != 1 {
-			t.Fatalf("agentSessions = %v, %v", sessions, err)
-		}
-		return sessions[0].State + "/" + sessions[0].Kind
-	}
-
-	f.Stream <- rex.Event{Type: "listening"}
-	wait("the stream started")
-	if state() != "working/" {
-		t.Fatalf("after the first listing: %s", state())
-	}
-	listed := f.Listed()
-
-	f.Stream <- rex.Event{Type: "status", Session: "s1", Block: "b1", WireRecord: rex.WireRecord{State: "blocked", Kind: "question", Msg: "Which one?"}}
-	wait("a status")
-	if state() != "blocked/question" {
-		t.Errorf("after the status: %s", state())
-	}
-	if f.Listed() != listed {
-		t.Errorf("a status report listed the sessions %d more times", f.Listed()-listed)
-	}
-
-	// A new session takes a listing.
-	f.Mu.Lock()
-	f.Open = append(f.Open, rex.Session{ID: "s2", Label: "fld-2"})
-	f.Mu.Unlock()
-	f.Stream <- rex.Event{Type: "sync"}
-	wait("a new session")
-	if sessions, _ := rex.AgentSessions(); len(sessions) != 2 {
-		t.Errorf("after a new session: %d sessions", len(sessions))
-	}
-
-	// Without the stream the picture can't be trusted: the sessions are listed on each read.
-	f.Stream <- rex.Event{Type: "down"}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		if _, live := rex.Following.Load().Snapshot(); !live {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the picture stayed live after the stream ended")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	listed = f.Listed()
-	if _, err := rex.AgentSessions(); err != nil || f.Listed() != listed+1 {
-		t.Errorf("with the stream down: %d listings, %v; want one", f.Listed()-listed, err)
 	}
 }
 

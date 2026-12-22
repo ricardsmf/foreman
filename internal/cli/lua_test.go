@@ -433,8 +433,8 @@ func TestPalettePage(t *testing.T) {
 	}
 }
 
-// The plugin is declared where ~/.local/bin/foreman has the command, and nowhere else: an older
-// foreman would exit at every start, and an older Rex has no rex.plugin.
+// The blocks are declared where ~/.local/bin/foreman has what they ask of it, and nowhere else: an
+// older foreman would refuse every read, and an older Rex has no block types in Lua.
 func TestPluginDeclaration(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -445,18 +445,18 @@ func TestPluginDeclaration(t *testing.T) {
 	os.MkdirAll(filepath.Dir(bin), 0o755)
 	os.WriteFile(bin, []byte("an older foreman"), 0o755)
 	if h := newRexHost(t); len(h.plugins) != 0 {
-		t.Fatalf("declared %v for a foreman without rex-plugin", h.plugins)
+		t.Fatalf("declared %v for a foreman without --upkeep", h.plugins)
 	}
-	os.WriteFile(bin, []byte("...rex-plugin..."), 0o755)
+	// The marker the file looks for is in the command's own text.
+	os.WriteFile(bin, []byte(CommandsUsage), 0o755)
 	h := newRexHost(t)
-	want := []string{"foreman " + bin + " rex-plugin", "foreman-needs-you module needs_you", "foreman-queue module foreman_queue"}
-	if len(h.plugins) != 3 || strings.Join(h.plugins[0], " ") != want[0] || strings.Join(h.plugins[1], " ") != want[1] || strings.Join(h.plugins[2], " ") != want[2] {
+	want := []string{"foreman-needs-you module needs_you", "foreman-queue module foreman_queue"}
+	if len(h.plugins) != 2 || strings.Join(h.plugins[0], " ") != want[0] || strings.Join(h.plugins[1], " ") != want[1] {
 		t.Fatalf("declared %v", h.plugins)
 	}
-	// A server from before block types in Lua still gets foreman's own plugin.
 	h.plugins = nil
 	h.L.GetGlobal("rex").(*lua.LTable).RawSetString("time_left", lua.LNil)
-	if err := h.L.DoFile(filepath.Join("..", "..", "rex", "foreman.lua")); err != nil || len(h.plugins) != 1 {
+	if err := h.L.DoFile(filepath.Join("..", "..", "rex", "foreman.lua")); err != nil || len(h.plugins) != 0 {
 		t.Fatalf("a Rex without block types in Lua: declared %v, %v", h.plugins, err)
 	}
 	h.L.GetGlobal("rex").(*lua.LTable).RawSetString("plugin", lua.LNil)

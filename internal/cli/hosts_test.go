@@ -225,9 +225,9 @@ func TestOracleTakesFOREMANKEY(t *testing.T) {
 	}
 }
 
-// The board's picture of the sessions, from this machine's Rex events, has those of each host an
-// agent is on added, listed at most every rex.HostListEvery. A host nothing runs on is asked nothing.
-func TestHostsSessionsJoinTheLivePicture(t *testing.T) {
+// Each host an agent is on is listed, at most every rex.HostListEvery. A host nothing runs on is
+// asked nothing.
+func TestHostsSessions(t *testing.T) {
 	f, _ := hostSetup(t, nil)
 	f.Open = []rex.Session{{ID: "s1", Label: "here"}, {ID: "vps/s2", Label: "there"}}
 	if got := rex.ListHosts(0); len(got) != 0 || len(f.HostLists) != 0 {

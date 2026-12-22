@@ -1,12 +1,10 @@
 package rex_test
 
 import (
-	"encoding/json"
 	"slices"
 	"testing"
 
 	"foreman/internal/rex"
-	"foreman/internal/rex/rextest"
 )
 
 // A pane's ports come with the listing, and a session's are every pane's, one entry a port number.
@@ -45,28 +43,5 @@ func TestSessionPorts(t *testing.T) {
 	})
 	if len(got) != 1 || got[0].Url() != "http://localhost:3000" {
 		t.Errorf("one port on two addresses = %+v", got)
-	}
-}
-
-// A pane's ports follow Rex's events, with no listing.
-func TestPictureAppliesPorts(t *testing.T) {
-	p := &rex.Picture{}
-	p.Set([]rex.Session{{ID: "s1", Panes: []rex.Pane{rextest.Pane("b1", true)}}}, true)
-	const vite = `[{"port":5173,"address":"127.0.0.1","process":"vite"}]`
-	for _, tc := range []struct {
-		name, block, ports string
-		changed            bool
-		want               int
-	}{
-		{"a server starts", "b1", vite, true, 1},
-		{"the same list again", "b1", vite, false, 1},
-		{"a pane it hasn't seen", "b9", vite, false, 1},
-		{"the server stops", "b1", "{}", true, 0},
-	} {
-		changed, resync := p.Apply(rex.Event{Type: "ports", Session: "s1", Block: tc.block, Ports: json.RawMessage(tc.ports)})
-		s, _ := p.Snapshot()
-		if got := len(rex.ResolveAgents(s, nil)[0].Ports); changed != tc.changed || resync || got != tc.want {
-			t.Errorf("%s: changed %t, resync %t, %d ports; want %t, false, %d", tc.name, changed, resync, got, tc.changed, tc.want)
-		}
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
 
@@ -18,7 +19,7 @@ import (
 )
 
 func TestStatusLine(t *testing.T) {
-	g := &queue.Glance{Pid: 1, Needs: []string{"FLD-1", "pr:app#7", "FLD-3"}, Review: []string{"FLD-2", "pr:app#9"},
+	g := &queue.Glance{Needs: []string{"FLD-1", "pr:app#7", "FLD-3"}, Review: []string{"FLD-2", "pr:app#9"},
 		Prs: map[string]queue.GlancePr{
 			"FLD-1": {Key: "app#7", Number: 7, Says: "conflicts with develop", Group: queue.NeedsYou},
 			"FLD-2": {Key: "app#9", Number: 9, Says: "ready to merge", Group: queue.ToReview},
@@ -33,7 +34,7 @@ func TestStatusLine(t *testing.T) {
 		{"a PR to merge", "FLD-2", g, "FLD-2 · #9 ready to merge · elsewhere 3 need you"},
 		{"a PR that waits on others", "FLD-4", g, "FLD-4 · #4 with ana · elsewhere 3 need you, 2 to review"},
 		{"no PR", "task:app-1", g, "task:app-1 · elsewhere 3 need you, 2 to review"},
-		{"nothing waits", "FLD-1", &queue.Glance{Pid: 1}, "FLD-1"},
+		{"nothing waits", "FLD-1", &queue.Glance{}, "FLD-1"},
 		{"no foreman runs", "FLD-1", nil, "FLD-1"},
 		{"not a dispatch", "", g, "elsewhere 3 need you, 2 to review"},
 		{"neither", "", nil, ""},
@@ -76,7 +77,7 @@ func TestStatusLineFindsItsDispatch(t *testing.T) {
 	}
 
 	// The command, as Claude Code runs it: the directory it started in is on stdin.
-	b, _ := json.Marshal(queue.Glance{Pid: os.Getpid(), Needs: []string{"FLD-9"}})
+	b, _ := json.Marshal(queue.Glance{At: time.Now(), Needs: []string{"FLD-9"}})
 	if err := os.WriteFile(queue.GlanceFile(), b, 0o644); err != nil {
 		t.Fatal(err)
 	}

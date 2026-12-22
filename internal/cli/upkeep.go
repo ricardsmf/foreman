@@ -40,7 +40,7 @@ func keepAgents(sessions []rex.Session) {
 		})
 	}
 	prs := lastPrs()
-	keepGlance(queue.GlanceOf(queue.Items(s, sessions, prs), prs, 0), time.Now())
+	keepGlance(queue.GlanceOf(queue.Items(s, sessions, prs), prs), time.Now())
 }
 
 // keepPrs logs the PRs that opened and ended, forgets the marks of what can't show again, and

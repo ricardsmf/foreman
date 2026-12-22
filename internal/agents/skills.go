@@ -35,15 +35,6 @@ func repoSkills(dir string) []string {
 	return names
 }
 
-// HasSkills is whether the repo ships any Claude Code skill, invocable by the agent or not.
-func HasSkills(repo string) bool {
-	if repo == "" {
-		return false
-	}
-	files, _ := filepath.Glob(filepath.Join(repo, ".claude", "skills", "*", "SKILL.md"))
-	return len(files) > 0
-}
-
 // DefaultAgent is the agent the form starts on for a repo, or for a task with no repo (repo ""):
 // the one last dispatched there, else Claude.
 func Default(s state.State, repo string) string {

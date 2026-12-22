@@ -1,6 +1,6 @@
 package state
 
-// The state file: every dispatch and what the board remembers between runs, shared by each foreman
+// The state file: every dispatch and what foreman remembers between runs, shared by each foreman
 // that runs, under a lock.
 
 import (
@@ -72,8 +72,6 @@ type State struct {
 	// Branches maps a ticket to the branch its worktree was on when cleanup removed it: of the
 	// several a ticket may have, its next dispatch goes back to that one, and drops the note.
 	Branches map[string]string `json:"branches,omitempty"`
-	// Board is the view and the filter the board was last on, which it opens on.
-	Board *BoardView `json:"board,omitempty"`
 }
 
 // Change applies fn to key's dispatch, when it has one.
@@ -84,16 +82,10 @@ func (s *State) Change(key string, fn func(*Dispatched)) {
 	}
 }
 
-type BoardView struct {
-	Prs      bool   `json:"prs,omitempty"`      // the PR view rather than the tickets
-	Mine     bool   `json:"mine,omitempty"`     // the tickets filtered to mine
-	PrFilter string `json:"prFilter,omitempty"` // "all", "requested" or "mine"
-}
-
-// stateMu serialises read-modify-write cycles: the board and dispatch goroutines both update the file.
+// stateMu serialises read-modify-write cycles: goroutines of one foreman may both update the file.
 var stateMu sync.Mutex
 
-// lockState does the same across processes: the board and the queue each rewrite the file, and
+// lockState does the same across processes: the commands a block runs side by side each rewrite the file, and
 // without the lock one's write drops what the other wrote since its read.
 func lockState() (unlock func(), err error) { return LockFile(paths.StateFile + ".lock") }
 

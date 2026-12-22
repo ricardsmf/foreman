@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"foreman/internal/config"
+	"foreman/internal/eventlog"
 	"foreman/internal/evidence"
 	"foreman/internal/github"
 	"foreman/internal/place"
@@ -34,7 +35,8 @@ const CommandsUsage = `usage: foreman agents [--json] [--prs] [--upkeep]
                                           the repos a dispatch takes, each with the agent it starts
                                           on; the one DIR is in (default: this directory) reads here,
                                           as does one whose origin is URL's owner/name
-       foreman report KEY                the agent's report and its evidence files
+       foreman report KEY                the agent's report, its evidence files, its oracles and what m and T
+                                          in the queue told it
        foreman screen [--lines N] KEY     the end of the agent's pane (0: all of it), then its seen token
        foreman reply [--now] [--seen TOKEN] KEY TEXT|-
                                           paste TEXT in the agent's pane and press enter (options before KEY).
@@ -52,13 +54,13 @@ const CommandsUsage = `usage: foreman agents [--json] [--prs] [--upkeep]
                                           4 timeout: still working after D, on stderr
                                           1 wait failed, as for an unknown KEY
        foreman cleanup [--dry-run | --json] [KEY…]
-                                          remove finished worktrees, as ^x on the board. --json lists what
+                                          remove finished worktrees, as ^x in the block. --json lists what
                                           it could remove, and removes nothing
        foreman tickets [--json] [--upkeep] [PROJECT | JQL]
-                                          the tickets the board opens on, or the project's or the search's.
+                                          the default project's open tickets, or the project's or the search's.
                                           --upkeep: log the dispatched ones that are Done, and drop from the
                                           queue the closed agents whose work is over
-       foreman prs [--json]               the open PRs of the repos checked out here, as the board lists them
+       foreman prs [--json]               the open PRs of the repos checked out here, as the block lists them
        foreman show KEY|REPO#N            a ticket, or a PR, as markdown
        foreman status [--json] KEY [STATUS]
                                           the statuses Jira lets the ticket take now, or move it to STATUS
@@ -299,6 +301,11 @@ func RunReport(argv []string, out io.Writer) error {
 		fmt.Fprint(out, "\n## Evidence\n\n")
 		for _, f := range files {
 			fmt.Fprintln(out, "- "+f)
+		}
+	}
+	for _, lines := range [][]string{evidence.OracleLines(it.Oracles), eventlog.MessageLines(eventlog.ReadMessages(it.Key))} {
+		if len(lines) > 0 {
+			fmt.Fprintln(out, "\n"+strings.Join(lines, "\n"))
 		}
 	}
 	return nil

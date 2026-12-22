@@ -1,6 +1,7 @@
-package ui
+package cli
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -8,20 +9,17 @@ import (
 	"strings"
 	"testing"
 
-	tea "charm.land/bubbletea/v2"
-
 	"foreman/internal/browser"
 	"foreman/internal/evidence"
 	"foreman/internal/platform"
-	"foreman/internal/rex"
 	"foreman/internal/rex/rextest"
 	"foreman/internal/state"
 	"foreman/internal/testkit"
 )
 
-// v shows the evidence page: in a new tab of the browser already in this Rex tab, or a browser
-// split beside the board, or outside Rex or without terminal-browser, the media in their apps.
-func TestQueueShowsEvidence(t *testing.T) {
+// evidence shows the page: in a new tab of the browser already in this Rex tab, or a browser split
+// beside the pane, or outside Rex or without terminal-browser, the media in their apps.
+func TestEvidence(t *testing.T) {
 	const inTab = `{"self": {"tab": "window:1"}, "browsers": [
 		{"key": "1-1", "inCurrentTab": false},
 		{"key": "53782-1", "inCurrentTab": true, "pane": {"tab": "window:1"}, "tabs": []}]}`
@@ -32,13 +30,13 @@ func TestQueueShowsEvidence(t *testing.T) {
 		want            string // the call that shows it, or nothing
 		status          string
 	}{
-		{"no browser yet", "b0", `{"browsers": []}`, nil, []string{"a.png"}, "split", "beside the board"},
-		{"unreadable list", "b0", "terminal-browser: daemon starting", nil, []string{"a.png"}, "split", "beside the board"},
+		{"no browser yet", "b0", `{"browsers": []}`, nil, []string{"a.png"}, "split", "evidence beside"},
+		{"unreadable list", "b0", "terminal-browser: daemon starting", nil, []string{"a.png"}, "split", "evidence beside"},
 		{"a browser in this tab", "b0", inTab, nil, []string{"a.png"}, "new-tab", "new tab"},
 		{"no terminal-browser", "b0", "", exec.ErrNotFound, []string{"a.png"}, "open", ""},
 		{"outside Rex", "", inTab, nil, []string{"a.png"}, "open", ""},
 		{"captures alone, outside Rex", "", inTab, nil, []string{"screen.txt"}, "", "No screenshots or video"},
-		{"nothing saved", "b0", inTab, nil, []string{"report.md"}, "", "No screenshots or video"},
+		{"nothing saved", "b0", inTab, nil, []string{"report.md"}, "", "left no screenshots or video"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			testkit.TempState(t)
@@ -66,24 +64,17 @@ func TestQueueShowsEvidence(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			q := &Queue{Details: map[string][]string{}, width: 100, height: 30,
-				State:    state.State{Dispatched: map[string]state.Dispatched{"FLD-1": {Dir: "/w/1", Session: "s1", Title: "Fix login"}}},
-				sessions: []rex.Session{{ID: "s1", Label: "fld-1", State: "idle"}}}
-			q.rebuild()
-			status := ""
-			if cmd := q.input(tea.KeyPressMsg{Code: 'v', Text: "v"}); cmd != nil {
-				if msg, ok := cmd().(queueStatusMsg); ok {
-					status = msg.text
-				}
-			} else {
-				status = q.status
+			testkit.MarkDispatched(t, "FLD-1", "/w/1")
+			said, err := run(t, func(a []string, out *bytes.Buffer) error { return RunEvidence(a, out) }, "FLD-1")
+			if err != nil {
+				said = err.Error()
 			}
-			if !strings.Contains(status, tc.status) {
-				t.Errorf("status %q; want %q", status, tc.status)
+			if !strings.Contains(said, tc.status) {
+				t.Errorf("said %q; want %q", said, tc.status)
 			}
 
 			page := filepath.Join(dir, evidence.PageName)
-			_, err := os.Stat(page)
+			_, err = os.Stat(page)
 			if written := err == nil; written != (tc.want == "split" || tc.want == "new-tab") {
 				t.Errorf("the page written: %t", written)
 			}

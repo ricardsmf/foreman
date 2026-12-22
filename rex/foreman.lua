@@ -1,4 +1,4 @@
--- foreman in Rex's command palette, from whatever session I am in, without a trip to the board.
+-- foreman in Rex's command palette, from whatever session I am in, without a trip to its block.
 --
 -- New Foreman Task… hands an agent a task. It asks for the repo (the focused pane's first, and
 -- No repo last), the agent (the repo's usual one first) and the task, then runs `foreman dispatch`,
@@ -7,9 +7,9 @@
 -- Show Foreman Page opens the PR of the agent in the focused pane, else its ticket, in a browser
 -- split beside that pane.
 --
--- On a Rex server with block plugins it also declares foreman rex-plugin, which offers Foreman and
--- Foreman Queue as block types, and the two drawn in Lua: needs_you.lua, the
--- strip of the agents that need me, and foreman_queue.lua, the queue.
+-- On a Rex server that runs block types written in Lua it also declares foreman's two:
+-- foreman_queue.lua, which is foreman's screen, and needs_you.lua, the strip of the agents that need
+-- me.
 --
 -- In ~/.config/rex/init.lua:
 --
@@ -153,24 +153,19 @@ local function page(ctx)
   end
 end
 
--- foreman's board and queue as block types of their own (foreman rex-plugin), on a server that
--- has block plugins and a foreman that has the command. An older foreman would exit at every start.
+-- foreman's blocks, on a server that runs block types written in Lua (rex.time_left came with them)
+-- and with a foreman that has what they ask of it: an older one would refuse every read.
 local foreman_bin = (os.getenv("HOME") or "") .. "/.local/bin/foreman"
-local function has_plugin_command()
+local function serves_blocks()
   local f = io.open(foreman_bin, "rb")
   if not f then return false end
-  local found = f:read("*a"):find("rex-plugin", 1, true) ~= nil
+  local found = f:read("*a"):find("--upkeep", 1, true) ~= nil
   f:close()
   return found
 end
-if rex.plugin and has_plugin_command() then
-  rex.plugin{ name = "foreman", command = { foreman_bin, "rex-plugin" } }
-  -- needs_you.lua and foreman_queue.lua beside this file, on a server that runs block types written
-  -- in Lua: rex.time_left came with them.
-  if rex.time_left then
-    rex.plugin{ name = "foreman-needs-you", module = "needs_you" }
-    rex.plugin{ name = "foreman-queue", module = "foreman_queue" }
-  end
+if rex.plugin and rex.time_left and serves_blocks() then
+  rex.plugin{ name = "foreman-needs-you", module = "needs_you" }
+  rex.plugin{ name = "foreman-queue", module = "foreman_queue" }
 end
 
 rex.action{

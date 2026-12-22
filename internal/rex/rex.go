@@ -6,7 +6,6 @@ package rex
 
 import (
 	"cmp"
-	"context"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -14,8 +13,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"foreman/internal/git"
@@ -175,15 +172,6 @@ func mostUrgent(states []string) string {
 // A Layout is a window's panes as Rex's API takes them.
 type Layout map[string]any
 
-// PaneLayout is one terminal running cmd in cwd.
-func PaneLayout(label, cwd string, cmd []string) Layout {
-	return Layout{"block": map[string]any{
-		"flavor":  "com.superlogical.terminal.shell",
-		"label":   label,
-		"options": map[string]any{"command": cmd, "cwd": cwd},
-	}}
-}
-
 // BlockLayout is a window of one block of the flavor, a type a plugin or the config declared.
 func BlockLayout(label, flavor string) Layout {
 	return Layout{"block": map[string]any{"flavor": flavor, "label": label}}
@@ -213,8 +201,6 @@ type rexAPI interface {
 	Press(session, block, key string) error
 	// Split starts cmd in a new pane right of block.
 	Split(block string, cmd []string) error
-	// Events calls each for every event until the stream ends or ctx does.
-	Events(ctx context.Context, each func(Event)) error
 	// HostRun runs argv on an agent host and returns what it printed, stdout and stderr together;
 	// a non-zero exit is an error carrying that output. It runs in session in, an agent's there by
 	// its ID on the host, else in the helper session foreman opens there for it.
@@ -258,21 +244,6 @@ func SessionsOn(sessions []Session, host string) []Session {
 // Client is the Rex foreman talks to; tests put a fake here.
 var Client rexAPI = rexCLI{}
 
-// A Event is something that changed in Rex, as the listener reports it.
-type Event struct {
-	// Type is listening (the stream started), status (a pane's program reported), removed (records
-	// went), ports (what a pane's programs listen on changed), closed (a pane), gone (a session),
-	// renamed (a session), sync (something only a listing shows: a new session or pane, a program
-	// that exited) or down (the stream ended).
-	Type    string          `json:"e"`
-	Session string          `json:"session"`
-	Block   string          `json:"block"`
-	Label   string          `json:"label"`
-	IDs     json.RawMessage `json:"ids"`
-	Ports   json.RawMessage `json:"ports"`
-	WireRecord
-}
-
 // WireRecord is a status record as Rex's JSON gives it.
 type WireRecord struct {
 	ID    string `json:"id"`
@@ -295,193 +266,8 @@ func luaList[T any](raw json.RawMessage) []T {
 	return out
 }
 
-// A Picture is the open sessions as Rex's events last left them. It is live while the event
-// stream runs and a listing has filled it; otherwise the sessions have to be listed.
-type Picture struct {
-	mu       sync.Mutex
-	live     bool
-	sessions []Session
-}
-
-// Following is the picture this process keeps, when it follows Rex's events: the board and the queue.
-var Following atomic.Pointer[Picture]
-
-func (p *Picture) Set(sessions []Session, live bool) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.sessions, p.live = sessions, live
-}
-
-// Snapshot is a copy of the sessions, and whether the picture is live.
-func (p *Picture) Snapshot() ([]Session, bool) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	out := make([]Session, len(p.sessions))
-	for n, s := range p.sessions {
-		s.Panes = slices.Clone(s.Panes)
-		for i := range s.Panes {
-			s.Panes[i].Records = slices.Clone(s.Panes[i].Records)
-		}
-		out[n] = s
-	}
-	return out, p.live
-}
-
-// Apply brings the picture up to date with an event. changed is whether anything an agent's row
-// shows is different; resync is whether only a listing can tell what the event did.
-func (p *Picture) Apply(ev Event) (changed, resync bool) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	s := slices.IndexFunc(p.sessions, func(s Session) bool { return s.ID == ev.Session })
-	switch ev.Type {
-	case "gone":
-		if s >= 0 {
-			p.sessions = slices.Delete(p.sessions, s, s+1)
-		}
-		return s >= 0, false
-	case "renamed":
-		if s < 0 {
-			return false, true
-		}
-		changed = p.sessions[s].Label != ev.Label
-		p.sessions[s].Label = ev.Label
-		return changed, false
-	case "closed", "status", "removed", "ports":
-	default:
-		return false, true
-	}
-	if s < 0 {
-		// A session newer than the last listing; one already gone has nothing to close.
-		return false, ev.Type == "status"
-	}
-	panes := p.sessions[s].Panes
-	b := slices.IndexFunc(panes, func(p Pane) bool { return p.ID == ev.Block })
-	if b < 0 {
-		return false, ev.Type == "status"
-	}
-	switch ev.Type {
-	case "closed":
-		p.sessions[s].Panes = slices.Delete(panes, b, b+1)
-		return true, false
-	case "removed":
-		ids := luaList[string](ev.IDs)
-		before := len(panes[b].Records)
-		panes[b].Records = slices.DeleteFunc(panes[b].Records, func(r Record) bool { return slices.Contains(ids, r.ID) })
-		return len(panes[b].Records) != before, false
-	case "ports":
-		now := luaList[Port](ev.Ports)
-		changed = !slices.Equal(panes[b].Ports, now)
-		panes[b].Ports = now
-		return changed, false
-	}
-	now := ev.record()
-	r := slices.IndexFunc(panes[b].Records, func(r Record) bool { return r.ID == now.ID })
-	if r < 0 {
-		panes[b].Records = append(panes[b].Records, now)
-		return true, false
-	}
-	was := panes[b].Records[r]
-	// An event from before the last listing, read after it: the listing is newer.
-	if !now.At.IsZero() && now.At.Before(was.At) {
-		return false, false
-	}
-	panes[b].Records[r] = now
-	return was.State != now.State || was.Kind != now.Kind || was.Msg != now.Msg, false
-}
-
-const (
-	// sessionsFallback is how often the picture is listed anew while events arrive, in case one was missed.
-	sessionsFallback = 15 * time.Second
-	// A program that redraws its status line reports in bursts: one redraw answers them all.
-	rexEventSettle = 300 * time.Millisecond
-	rexEventsRetry = 10 * time.Second
-)
-
-// EventMsg says the sessions changed: read them now rather than at the next tick.
-type EventMsg struct{}
-
-// Follow keeps this process's picture of Rex from its events until ctx ends, calling changed
-// after each burst of them. A status report is applied as it arrives, with no call to Rex; a new
-// session or pane takes a listing, as does the start of the stream. A stream that ends is started
-// again, and until it is back the sessions are listed on every read.
-func Follow(ctx context.Context, changed func()) {
-	p := &Picture{}
-	Following.Store(p)
-	defer Following.Store(nil)
-	events := make(chan Event, 256)
-	put := func(ev Event) {
-		select {
-		case events <- ev:
-		case <-ctx.Done():
-		}
-	}
-	go func() {
-		for ctx.Err() == nil {
-			_ = Client.Events(ctx, put)
-			put(Event{Type: "down"})
-			select {
-			case <-ctx.Done():
-			case <-time.After(rexEventsRetry):
-			}
-		}
-	}()
-	var notify, resync <-chan time.Time
-	up := false
-	list := func() {
-		resync = nil
-		sessions, err := Client.Sessions()
-		p.Set(sessions, err == nil && up)
-		if notify == nil {
-			notify = time.After(rexEventSettle)
-		}
-	}
-	fallback := time.NewTicker(sessionsFallback)
-	defer fallback.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case ev := <-events:
-			switch ev.Type {
-			case "listening":
-				up = true
-				list()
-			case "down":
-				up = false
-				p.Set(nil, false)
-			default:
-				moved, unsure := p.Apply(ev)
-				if unsure && resync == nil {
-					resync = time.After(rexEventSettle)
-				}
-				if moved && notify == nil {
-					notify = time.After(rexEventSettle)
-				}
-			}
-		case <-resync:
-			list()
-		case <-fallback.C:
-			if up {
-				list()
-			}
-		case <-notify:
-			notify = nil
-			changed()
-		}
-	}
-}
-
-// OpenSessions lists the open sessions: from the picture while this process follows Rex's events,
-// else from Rex.
-func OpenSessions() ([]Session, error) {
-	if p := Following.Load(); p != nil {
-		if sessions, live := p.Snapshot(); live {
-			// Rex's events are this machine's server's: the agent hosts' sessions are listed.
-			return append(sessions, HostsSessions()...), nil
-		}
-	}
-	return Client.Sessions()
-}
+// OpenSessions lists the open sessions.
+func OpenSessions() ([]Session, error) { return Client.Sessions() }
 
 // AgentSessions lists the open sessions, each with its agent's pane and that pane's state.
 func AgentSessions() ([]Session, error) {

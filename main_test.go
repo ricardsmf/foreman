@@ -1,21 +1,28 @@
 package main
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
 
-// Where the board can't draw, what it was given is taken for a command misspelt, and the error
-// names it with the commands there are, in place of a failure to open a terminal.
-func TestNoTerminal(t *testing.T) {
-	err := noTerminal([]string{"agnets", "--json"}, false)
-	if err == nil || !strings.Contains(err.Error(), `no command "agnets"`) || !strings.Contains(err.Error(), "foreman agents | repos") {
-		t.Errorf("a misspelt command: %v", err)
-	}
-	if err := noTerminal(nil, false); err == nil || !strings.Contains(err.Error(), "foreman --help") {
-		t.Errorf("the board: %v", err)
-	}
-	if err := noTerminal(nil, true); err == nil || !strings.Contains(err.Error(), "foreman agents") {
-		t.Errorf("the queue: %v", err)
+// In a script or an agent's shell foreman alone says what there is, and a word that is no command
+// is named, with the commands there are.
+func TestNoCommand(t *testing.T) {
+	args, terminal := os.Args, onTerminal
+	t.Cleanup(func() { os.Args, onTerminal = args, terminal })
+	onTerminal = func() bool { return false }
+	for _, c := range []struct {
+		argv []string
+		want string
+	}{
+		{nil, "usage: foreman"},
+		{[]string{"agnets", "--json"}, `no command "agnets"`},
+		{[]string{"queue"}, `no command "queue"`},
+	} {
+		os.Args = append([]string{"foreman"}, c.argv...)
+		if err := run(); err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "foreman agents | repos") {
+			t.Errorf("foreman %q: %v, want %q and the commands", c.argv, err, c.want)
+		}
 	}
 }

@@ -43,5 +43,5 @@ func Show(key, title string, media []string) (string, error) {
 	if newTab {
 		return "✓ Opened " + key + "'s evidence in a new tab of the browser beside", nil
 	}
-	return "✓ Opened " + key + "'s evidence beside the board", nil
+	return "✓ Opened " + key + "'s evidence beside", nil
 }

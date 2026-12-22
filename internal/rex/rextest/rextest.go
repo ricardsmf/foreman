@@ -2,7 +2,6 @@
 package rextest
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -48,7 +47,6 @@ type Fake struct {
 	Down      int                 // how many more listings fail, as while Rex isn't running
 	// ShowFails is a session show fails on, as on one that closed.
 	ShowFails string
-	Stream    chan rex.Event
 	Types     []string // the types of block it makes
 	// Run answers hostRun in place of this process's foreman host.
 	Run func(host string, argv []string) (string, error)
@@ -183,21 +181,10 @@ func (f *Fake) Split(block string, cmd []string) error {
 	return nil
 }
 
-func (f *Fake) Events(ctx context.Context, each func(rex.Event)) error {
-	for {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case ev := <-f.Stream:
-			each(ev)
-		}
-	}
-}
-
 // Use puts a fake Rex and an empty state file in place for the test.
 func Use(t *testing.T, open ...rex.Session) *Fake {
 	t.Helper()
-	f := &Fake{Open: open, Stream: make(chan rex.Event)}
+	f := &Fake{Open: open}
 	oldRex, oldState := rex.Client, paths.StateFile
 	rex.Client, paths.StateFile = f, filepath.Join(t.TempDir(), "state.json")
 	t.Cleanup(func() { rex.Client, paths.StateFile = oldRex, oldState })

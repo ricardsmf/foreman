@@ -10,14 +10,18 @@ import (
 	"testing"
 	"time"
 
+	"foreman/internal/agents"
 	"foreman/internal/config"
+	"foreman/internal/dispatch"
 	"foreman/internal/eventlog"
+	"foreman/internal/evidence"
 	"foreman/internal/github"
 	"foreman/internal/jira"
 	"foreman/internal/jira/jiratest"
 	"foreman/internal/queue"
 	"foreman/internal/rex"
 	"foreman/internal/rex/rextest"
+	"foreman/internal/shell"
 	"foreman/internal/state"
 	"foreman/internal/testkit"
 )
@@ -218,5 +222,219 @@ func TestDiff(t *testing.T) {
 	inTerminal = func(name string, args ...string) error { ran = append([]string{name}, args...); return nil }
 	if _, err := run(t, diff, "FLD-1"); err != nil || !slices.Equal(ran, []string{"git", "-C", dir, "diff", start}) {
 		t.Errorf("ran %q, %v", ran, err)
+	}
+}
+
+// foreman oracle records each run, and its report lists the oracles as they stand: how many are
+// green, and which are green without ever having been red.
+func TestOracleCountsAndFlagsNeverRed(t *testing.T) {
+	rextest.Use(t)
+	testkit.TempState(t)
+	testkit.MarkDispatched(t, "FLD-1", "/w/app-fld-1")
+	record := func(args ...string) string {
+		t.Helper()
+		var out bytes.Buffer
+		if err := RunOracle(append([]string{"--key", "FLD-1"}, args...), &out); err != nil {
+			t.Fatalf("foreman oracle %v: %v", args, err)
+		}
+		return out.String()
+	}
+	if got := record("login test", "red", "expected", "200,", "got 500"); got != "FLD-1: 0/1 green\n" {
+		t.Errorf("a red run printed %q", got)
+	}
+	if got := record("Login Test", "GREEN", "passes"); got != "FLD-1: 1/1 green\n" {
+		t.Errorf("the same oracle green, whatever its case, printed %q", got)
+	}
+	if got := record("written to fit", "green"); !strings.HasPrefix(got, "FLD-1: 2/2 green, 1 never red\n") || !strings.Contains(got, `"written to fit" is green and was never recorded red`) {
+		t.Errorf("a green run never red printed %q", got)
+	}
+	record("--stays-green", "lint", "green")
+	record("still failing", "red", "times out")
+	oracles := evidence.ReadOracles("FLD-1")
+	if len(oracles) != 4 || evidence.OracleCount(oracles) != "3/4 green, 1 never red" {
+		t.Fatalf("the oracles: %+v, %q", oracles, evidence.OracleCount(oracles))
+	}
+	if o := oracles[0]; o.Name != "login test" || o.Result != evidence.Green || !o.WasRed || o.Note != "passes" || o.NeverRed() {
+		t.Errorf("the first: %+v", o)
+	}
+	if !oracles[1].NeverRed() || oracles[2].NeverRed() || oracles[3].NeverRed() {
+		t.Errorf("never red: %t %t %t; want only the one written to fit", oracles[1].NeverRed(), oracles[2].NeverRed(), oracles[3].NeverRed())
+	}
+	for _, bad := range [][]string{{"name"}, {"name", "yellow"}, {"--stays-green", "name", "red"}, {" ", "green"}} {
+		if err := RunOracle(append([]string{"--key", "FLD-1"}, bad...), &bytes.Buffer{}); err == nil {
+			t.Errorf("foreman oracle %q: want an error", bad)
+		}
+	}
+
+	// The report ends with them.
+	report, err := run(t, func(a []string, out *bytes.Buffer) error { return RunReport(a, out) }, "FLD-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"# done", "## Oracles", "3/4 green, 1 never red", "- ✓ `login test` green, was red: passes", "- ✓ `written to fit` green, **never red**", "- ✓ `lint` green, stays green", "- ✗ `still failing` **red**: times out"} {
+		if !strings.Contains(report, want) {
+			t.Errorf("the report lacks %q:\n%s", want, report)
+		}
+	}
+	// A task's and a ticket's agent are told to record them, without a permission prompt.
+	task := dispatch.TaskPrompt("task:app-1", "t", "do it", "/w", "b", true, "")
+	ticket := dispatch.TicketPrompt(dispatch.Dispatch{Issue: jira.Issue{Key: "FLD-1"}, Agent: agents.Claude}, "/w", "b", "the ticket", "")
+	for _, p := range []string{task, ticket} {
+		if !strings.Contains(p, "## Oracles") || !strings.Contains(p, "`foreman oracle \"<name>\" red") || !strings.Contains(p, "--stays-green") {
+			t.Errorf("the prompt doesn't say how to record an oracle:\n%s", p)
+		}
+	}
+}
+
+// The report ends with what I told the current dispatch: an earlier run's stays in the log only.
+func TestReportShowsTheLatestDispatchsMessages(t *testing.T) {
+	rextest.Use(t)
+	testkit.TempState(t)
+	dir := t.TempDir()
+	for _, text := range []string{"First run", "Second run"} {
+		if err := evidence.Reset("FLD-1"); err != nil {
+			t.Fatal(err)
+		}
+		dispatch.MarkDispatched("FLD-1", "One", dir, "s1", agents.Claude, "")
+		_ = eventlog.Append("FLD-1", eventlog.Entry{By: eventlog.ByMe, Kind: eventlog.KindReply, Text: text})
+	}
+	if err := os.MkdirAll(state.EvidenceDir("FLD-1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	testkit.WriteFile(t, filepath.Join(state.EvidenceDir("FLD-1"), "report.md"), "# Did it\n")
+	out, err := run(t, func(a []string, out *bytes.Buffer) error { return RunReport(a, out) }, "FLD-1")
+	if err != nil || !strings.Contains(out, "## Messages") || !strings.Contains(out, "Second run") || strings.Contains(out, "First run") {
+		t.Errorf("report: %v\n%s", err, out)
+	}
+	// The timeline is the latest dispatch's unless another is named.
+	log := func(a []string, out *bytes.Buffer) error { return RunLog(a, out) }
+	if out, err := run(t, log, "fld-1"); err != nil || !strings.Contains(out, "**dispatched**") || !strings.Contains(out, "Second run") || strings.Contains(out, "First run") {
+		t.Errorf("log: %v\n%s", err, out)
+	}
+	if _, err := run(t, log, "FLD-404"); err == nil {
+		t.Error("log of an unknown key: want an error")
+	}
+}
+
+// codiff opens the agent's work since its dispatch right of the agent's pane, which takes the
+// comments; a closed agent has to be resumed first.
+func TestCodiff(t *testing.T) {
+	fake := rextest.Use(t, rex.Session{ID: "s1", Label: "fld-1", Panes: []rex.Pane{rextest.Pane("b1", true, rex.Record{State: "idle"})}})
+	testkit.TempState(t)
+	dir := t.TempDir()
+	testkit.Git(t, dir, "init", "-q", "-b", "main")
+	testkit.Git(t, dir, "commit", "-q", "--allow-empty", "-m", "base")
+	start := testkit.Git(t, dir, "rev-parse", "HEAD")
+	testkit.Git(t, dir, "commit", "-q", "--allow-empty", "-m", "the work")
+	testkit.MarkDispatched(t, "FLD-1", dir)
+	testkit.MarkDispatched(t, "app#3", dir)
+	_, _ = state.Update(func(s *state.State) {
+		s.Change("FLD-1", func(d *state.Dispatched) { d.Session, d.StartedFrom = "s1", start })
+	})
+	codiff := func(a []string, out *bytes.Buffer) error { return RunCodiff(a, out) }
+	if out, err := run(t, codiff, "FLD-1"); err != nil || out != "s1\n" {
+		t.Errorf("codiff: %q, %v; want the session to go to", out, err)
+	}
+	split := "split b1 " + strings.Join([]string{shell.Which("codiff"), "--tui", "--here", "--from-block", "b1", "--branch", start, dir}, "\x00")
+	if !slices.Equal(fake.Calls, []string{split}) {
+		t.Errorf("rex: %q", fake.Calls)
+	}
+	// No commit to diff from, codiff shows the uncommitted changes.
+	if got := ReviewCmd(dir, "b1", ""); slices.Contains(got, "--branch") || got[len(got)-1] != dir {
+		t.Errorf("no from: %q", got)
+	}
+	fake.Calls, fake.Open = nil, nil
+	if _, err := run(t, codiff, "FLD-1"); err == nil || !strings.Contains(err.Error(), "resume it") {
+		t.Errorf("a closed agent: %v", err)
+	}
+	if _, err := run(t, codiff, "app#3"); err == nil || len(fake.Calls) != 0 {
+		t.Errorf("a review agent's work: %v, rex %q", err, fake.Calls)
+	}
+}
+
+// The agent on the PR's branch gets the PR's threads in a file and is told to address them; a
+// closed one is resumed on it, and one that waits on a prompt is left alone.
+func TestTellThreads(t *testing.T) {
+	session := func(state string) rex.Session {
+		return rex.Session{ID: "s1", Label: "fld-1", Panes: []rex.Pane{rextest.Pane("b1", true, rex.Record{State: state})}}
+	}
+	fake := rextest.Use(t, session("idle"))
+	testkit.TempState(t)
+	dir := t.TempDir()
+	testkit.Git(t, dir, "init", "-q", "-b", "rf/fld-1-x")
+	testkit.Git(t, dir, "commit", "-q", "--allow-empty", "-m", "base")
+	testkit.MarkDispatched(t, "FLD-1", dir)
+	_, _ = state.Update(func(s *state.State) {
+		s.Change("FLD-1", func(d *state.Dispatched) { d.Session, d.Agent = "s1", agents.Claude })
+	})
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\ncat <<'EOF'\n"+`{"data":{"repository":{"pullRequest":{
+  "reviews":{"totalCount":0,"nodes":[]},
+  "comments":{"totalCount":0,"nodes":[]},
+  "reviewThreads":{"totalCount":2,"nodes":[
+    {"isResolved":false,"isOutdated":false,"path":"src/a.go","line":12,"originalLine":12,
+     "comments":{"totalCount":1,"nodes":[{"author":{"login":"ana"},"body":"Name this better.","createdAt":"2026-11-25"}]}},
+    {"isResolved":true,"isOutdated":false,"path":"src/b.go","line":3,"originalLine":3,
+     "comments":{"totalCount":1,"nodes":[{"author":{"login":"ana"},"body":"Done already.","createdAt":"2026-11-25"}]}}]}}}}}`+"\nEOF\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	p := github.Pr{Key: "app#7", Repo: "me/app", Summary: "FLD-1 one", Number: 7, Branch: "rf/fld-1-x", Base: "develop", Mine: true, Threads: 2}
+	old := myPrs
+	myPrs = func() ([]github.Pr, error) { return []github.Pr{p}, nil }
+	t.Cleanup(func() { myPrs = old })
+
+	file := dispatch.ThreadsFile("FLD-1")
+	ask := dispatch.ThreadsAsk(p, file)
+	for _, want := range []string{"PR #7, on this branch, has review threads to answer", file, "Address each unresolved thread",
+		"Once they are green, push the branch with a plain `git push`, never with force", "reply on each thread you addressed", "resolve the threads you fixed",
+		"With one still red, don't push, reply or resolve", dispatch.AskFirst} {
+		if !strings.Contains(ask, want) {
+			t.Errorf("the ask lacks %q: %s", want, ask)
+		}
+	}
+	if strings.Contains(ask, "\n") {
+		t.Errorf("the ask has a newline, which a pane takes as enter: %q", ask)
+	}
+	// Someone else's PR, or a shared branch, waits for me to push, reply and resolve.
+	for _, other := range []github.Pr{{Number: 7, Branch: p.Branch}, {Number: 7, Branch: "release/3.1", Mine: true}} {
+		if ask := dispatch.ThreadsAsk(other, file); !strings.Contains(ask, "Don't push, reply to or resolve") || strings.Contains(ask, "git push") {
+			t.Errorf("mine %t on %s: %s", other.Mine, other.Branch, ask)
+		}
+	}
+
+	if out, err := run(t, tell, "threads", "app#7"); err != nil || out != "✓ Told FLD-1 to address #7's review threads\n" {
+		t.Errorf("said %q, %v", out, err)
+	}
+	if !slices.Equal(fake.Calls, []string{"submit s1 b1 " + ask}) {
+		t.Errorf("typed into the pane: %q", fake.Calls)
+	}
+	written, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"# Review threads on me/app#7", "### `src/a.go:12`", "> Name this better.", "1 resolved threads left out"} {
+		if !strings.Contains(string(written), want) {
+			t.Errorf("%s lacks %q:\n%s", file, want, written)
+		}
+	}
+	if strings.Contains(string(written), "Done already.") {
+		t.Errorf("%s shows a resolved thread:\n%s", file, written)
+	}
+	if log := eventlog.MessageLines(eventlog.ReadMessages("FLD-1")); len(log) != 3 || !strings.HasSuffix(log[2], "**me sends**: address #7's review threads") {
+		t.Errorf("the log: %q", log)
+	}
+
+	// A prompt would take what is typed as its answer.
+	fake.Calls, fake.Open = nil, []rex.Session{session("blocked")}
+	if _, err := run(t, tell, "threads", "app#7"); err == nil || !strings.Contains(err.Error(), "answer it first") || len(fake.Calls) != 0 {
+		t.Errorf("a blocked agent: %v, typed %q", err, fake.Calls)
+	}
+	fake.Open = nil
+	if out, err := run(t, tell, "threads", "app#7"); err != nil || out != "✓ Resumed FLD-1 to address #7's review threads\n" {
+		t.Errorf("said %q, %v", out, err)
+	}
+	if cmd := fake.Cmds["fld-1-fld-1"]; len(cmd) == 0 || cmd[len(cmd)-1] != ask || !slices.Contains(cmd, "--continue") {
+		t.Errorf("resumed with %q; want the conversation continued on the ask", cmd)
 	}
 }

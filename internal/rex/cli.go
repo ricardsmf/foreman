@@ -3,11 +3,8 @@ package rex
 // rexCLI is Rex through its command line: the only place foreman runs `rex`.
 
 import (
-	"bufio"
-	"context"
 	"encoding/json"
 	"fmt"
-	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
@@ -375,50 +372,4 @@ func (rexCLI) Press(target, block, key string) error {
 func (rexCLI) Split(block string, cmd []string) error {
 	_, err := shell.Run("", "rex", append([]string{"split", "-b", block, "--split", "right", "--"}, cmd...)...)
 	return err
-}
-
-// eventsScript prints a line of JSON for each thing an agent's row shows that changed, in any
-// session: a status with the record itself and a pane's ports with the list, so they need no
-// reading back, and what closed or was renamed. What only a listing can show (a new session or
-// pane, a program that exited) is a sync.
-const eventsScript = portsLua + `
-local function say(t) print(rex.json.encode(t)) end
-rex.on("terminal.ports_changed", function(ctx, ev)
-  say{e = "ports", session = ev.session_id, block = ev.block_id, ports = ports(ev)}
-end)
-rex.on("terminal.program_status_changed", function(ctx, ev)
-  local r = ev.record or {}
-  say{e = "status", session = ev.session_id, block = ev.block_id, id = ev.id or "",
-      state = r.state or "", kind = r.kind or "", msg = r.msg or "", at = r.updated_at or ""}
-end)
-rex.on("terminal.program_status_removed", function(ctx, ev)
-  say{e = "removed", session = ev.session_id, block = ev.block_id, ids = ev.ids or {}}
-end)
-rex.on("block_closed", function(ctx, ev) say{e = "closed", session = ev.session_id, block = ev.block_id} end)
-rex.on("session_destroyed", function(ctx, ev) say{e = "gone", session = ev.session_id} end)
-rex.on("session_label_changed", function(ctx, ev) say{e = "renamed", session = ev.session_id, label = ev.label} end)
-for _, name in ipairs({"session_created", "block_created", "terminal.child_exited"}) do
-  rex.on(name, function() say{e = "sync"} end)
-end
-say{e = "listening"}
-`
-
-func (rexCLI) Events(ctx context.Context, each func(Event)) error {
-	cmd := exec.CommandContext(ctx, "rex", "do", "--all", "-e", eventsScript)
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		return err
-	}
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	lines := bufio.NewScanner(out)
-	for lines.Scan() {
-		var ev Event
-		// Rex's own lines about the script aren't JSON.
-		if json.Unmarshal(lines.Bytes(), &ev) == nil && ev.Type != "" {
-			each(ev)
-		}
-	}
-	return cmd.Wait()
 }

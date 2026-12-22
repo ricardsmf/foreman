@@ -60,8 +60,7 @@ func UseHost(host string) {
 	HostListings.Used[host] = true
 }
 
-// HostListEvery is how long the board keeps a host's listing: Rex's events, which keep this
-// machine's sessions current at no cost, don't come from a host.
+// HostListEvery is how long a command that asks twice keeps a host's listing.
 const HostListEvery = 10 * time.Second
 
 // HostsSessions is the sessions of the agent hosts in use, each host listed again when its listing

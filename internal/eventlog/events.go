@@ -318,7 +318,7 @@ func NoteOwnPrsEnded(gone map[string]state.Dispatched) {
 	}
 }
 
-// MessageLines renders the messages for the queue's detail pane.
+// MessageLines lists the messages, as foreman report does.
 func MessageLines(entries []Entry) []string {
 	if len(entries) == 0 {
 		return nil

@@ -46,7 +46,7 @@ func RunStatusline(stdin io.Reader, out io.Writer) error {
 	return nil
 }
 
-// ReadGlance is the glance a running foreman keeps, nil when none does.
+// ReadGlance is the glance an open block keeps, nil when none is open.
 func ReadGlance() *queue.Glance {
 	b, err := os.ReadFile(queue.GlanceFile())
 	if err != nil {

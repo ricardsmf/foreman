@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"foreman/internal/eventlog"
 	"foreman/internal/evidence"
@@ -81,8 +80,6 @@ type Item struct {
 	Oracles []evidence.Oracle
 	// Sig is what the item showed; marking it reviewed holds until this changes.
 	Sig string
-	// Fold marks the row that stands for the closed agents while they are folded, and counts them.
-	Fold int
 }
 
 // on puts the item on its open session: the agent's state, its pane, what it says it is doing or
@@ -103,8 +100,6 @@ func (it Item) DismissKey() string {
 func PrDismissKey(key string) string { return "pr:" + key }
 
 func (it Item) Review() bool { return state.IsReview(it.Key) }
-
-func (it Item) Working() bool { return it.Group == Working }
 
 // Pending is whether the item waits on me: it asks something or has a report to read.
 func (it Item) Pending() bool { return it.Group == NeedsYou || it.Group == ToReview }
@@ -241,22 +236,6 @@ func Listed(names []string, n int) string {
 		return strings.Join(names, ", ")
 	}
 	return fmt.Sprintf("%s +%d", strings.Join(names[:n], ", "), len(names)-n)
-}
-
-// SharedLead is how much of title repeats above's start, cut back to a word's start: a stack's
-// titles differ in their ends. Under 12 bytes isn't worth dropping.
-func SharedLead(above, title string) int {
-	n := 0
-	for n < len(above) && n < len(title) && above[n] == title[n] {
-		n++
-	}
-	for n > 0 && n < len(title) && (!utf8.RuneStart(title[n]) || title[n-1] != ' ') {
-		n--
-	}
-	if n < 12 || n >= len(title) {
-		return 0
-	}
-	return n
 }
 
 // QueueItems builds the list from the state file, the open Rex sessions and my PRs: every

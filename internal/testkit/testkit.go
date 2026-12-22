@@ -1,13 +1,12 @@
 package testkit
 
 // Test helpers the packages' tests share: a state file and a home of their own, git repos,
-// the event log, and how a screen looks.
+// and the event log.
 
 import (
 	"bufio"
 	"encoding/json"
 	"fmt"
-	"image/color"
 	"math"
 	"os"
 	"os/exec"
@@ -15,10 +14,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	tea "charm.land/bubbletea/v2"
-	uv "github.com/charmbracelet/ultraviolet"
-	"github.com/charmbracelet/x/ansi"
 
 	"foreman/internal/paths"
 	"foreman/internal/state"
@@ -121,26 +116,6 @@ func WriteFile(t *testing.T, path, content string) {
 	}
 }
 
-func Key(name string) tea.KeyPressMsg {
-	switch name {
-	case "left":
-		return tea.KeyPressMsg{Code: tea.KeyLeft}
-	case "home":
-		return tea.KeyPressMsg{Code: tea.KeyHome}
-	case "backspace":
-		return tea.KeyPressMsg{Code: tea.KeyBackspace}
-	case "alt+backspace":
-		return tea.KeyPressMsg{Code: tea.KeyBackspace, Mod: tea.ModAlt}
-	case "alt+left":
-		return tea.KeyPressMsg{Code: tea.KeyLeft, Mod: tea.ModAlt}
-	case "ctrl+u":
-		return tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl}
-	case "ctrl+k":
-		return tea.KeyPressMsg{Code: 'k', Mod: tea.ModCtrl}
-	}
-	return tea.KeyPressMsg{Code: []rune(name)[0], Text: name}
-}
-
 // GitCheckout makes a main checkout and a worktree of it under a temp dir, as git lays them out.
 func GitCheckout(t *testing.T, repo, worktree string) (main, wt string) {
 	t.Helper()
@@ -157,68 +132,6 @@ func GitCheckout(t *testing.T, repo, worktree string) (main, wt string) {
 		t.Fatal(err)
 	}
 	return main, wt
-}
-
-// Looks is a screen as the terminal shows it: each line's text, then the runs of cells that carry
-// a style, by column, with their colours and attributes. Two encodings of one look read the same.
-func Looks(s string) string {
-	var b strings.Builder
-	for _, line := range uv.NewStyledString(s).Lines(ansi.WcWidth) {
-		var text strings.Builder
-		var runs []string
-		from, last := 0, ""
-		end := func(to int) {
-			if last != "" {
-				runs = append(runs, fmt.Sprintf("%d-%d %s", from, to-1, last))
-			}
-		}
-		for x, c := range line {
-			text.WriteString(c.Content)
-			if s := styleOf(c.Style); s != last {
-				end(x)
-				from, last = x, s
-			}
-		}
-		end(len(line))
-		b.WriteString(strings.TrimRight(text.String(), " ") + "\n")
-		for _, r := range runs {
-			b.WriteString("    " + r + "\n")
-		}
-	}
-	return b.String()
-}
-
-func styleOf(s uv.Style) string {
-	var parts []string
-	if s.Fg != nil {
-		parts = append(parts, "fg="+ColourName(s.Fg))
-	}
-	if s.Bg != nil {
-		parts = append(parts, "bg="+ColourName(s.Bg))
-	}
-	for _, a := range []struct {
-		bit  uint8
-		name string
-	}{{uv.AttrBold, "bold"}, {uv.AttrFaint, "faint"}, {uv.AttrItalic, "italic"}, {uv.AttrReverse, "reverse"}} {
-		if s.Attrs&a.bit != 0 {
-			parts = append(parts, a.name)
-		}
-	}
-	if s.Underline != 0 {
-		parts = append(parts, "underline")
-	}
-	return strings.Join(parts, " ")
-}
-
-func ColourName(c color.Color) string {
-	switch c := c.(type) {
-	case ansi.BasicColor:
-		return fmt.Sprintf("ansi%d", c)
-	case ansi.IndexedColor:
-		return fmt.Sprintf("index%d", c)
-	}
-	r, g, b, _ := c.RGBA()
-	return fmt.Sprintf("#%02x%02x%02x", r>>8, g>>8, b>>8)
 }
 
 // TempHome moves home, where the agents keep their conversations, to a temp dir.
