@@ -295,7 +295,7 @@ func TestReportShowsTheLatestDispatchsMessages(t *testing.T) {
 		if err := evidence.Reset("FLD-1"); err != nil {
 			t.Fatal(err)
 		}
-		dispatch.MarkDispatched("FLD-1", "One", dir, "s1", agents.Claude, "")
+		dispatch.MarkDispatched("FLD-1", "One", dir, "s1", agents.Claude, "", "")
 		_ = eventlog.Append("FLD-1", eventlog.Entry{By: eventlog.ByMe, Kind: eventlog.KindReply, Text: text})
 	}
 	if err := os.MkdirAll(state.EvidenceDir("FLD-1"), 0o755); err != nil {

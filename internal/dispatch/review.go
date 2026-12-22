@@ -27,6 +27,7 @@ import (
 type WorkReview struct {
 	Key     string // the dispatch whose work is reviewed
 	Agent   string
+	Effort  string // as Dispatch's
 	Context string
 }
 
@@ -79,12 +80,12 @@ func Review(ctx context.Context, jira *jira.Jira, r WorkReview, progress func(st
 		return "", err
 	}
 	prompt := workReviewPrompt(key, title, r, cwd, head, from, commits, ticket)
-	session, name, err := agents.Start(r.Agent, key, prompt, cwd, state.SessionLabel(key, title), progress)
+	session, name, err := agents.Start(r.Agent, r.Effort, key, prompt, cwd, state.SessionLabel(key, title), progress)
 	if err != nil {
 		return "", err
 	}
 	// A review changes no code, so it has no work to diff from a start.
-	MarkDispatched(key, title, cwd, session, r.Agent, "")
+	MarkDispatched(key, title, cwd, session, r.Agent, r.Effort, "")
 	return fmt.Sprintf("✓ %s is reviewing %s's work as %s in session %s · %s", r.Agent, r.Key, key, name, paths.Tilde(cwd)), nil
 }
 

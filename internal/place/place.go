@@ -96,6 +96,7 @@ type Prepared struct {
 // A launch is the agent to start in what a place prepared.
 type Launch struct {
 	Agent, Key, Title string
+	Effort            string // "" for the level saved for its model
 	Label             string // its Rex session's
 	Prompt            string
 	Repo              string // the repo's main checkout on this machine
@@ -173,15 +174,15 @@ func (Here) Prepare(spec WorktreeSpec, progress func(string)) (Prepared, error) 
 }
 
 func (Here) Start(l Launch, progress func(string)) (state.Dispatched, string, error) {
-	id, name, err := agents.Start(l.Agent, l.Key, l.Prompt, l.At.Dir, l.Label, progress)
-	return state.Dispatched{Dir: l.At.Dir, Session: id, Agent: l.Agent, Title: l.Title, StartedFrom: l.At.From}, name, err
+	id, name, err := agents.Start(l.Agent, l.Effort, l.Key, l.Prompt, l.At.Dir, l.Label, progress)
+	return state.Dispatched{Dir: l.At.Dir, Session: id, Agent: l.Agent, Effort: l.Effort, Title: l.Title, StartedFrom: l.At.From}, name, err
 }
 
 func (Here) Resume(_ string, d state.Dispatched, agent, message string) ([]string, error) {
 	if !paths.Exists(d.Dir) {
 		return nil, fmt.Errorf("%s is gone; dispatch it again from the board", paths.Tilde(d.Dir))
 	}
-	return agents.ResumeCommand(agent, message), nil
+	return agents.ResumeCommand(agent, d.Effort, message), nil
 }
 
 func (Here) Work(_ string, d state.Dispatched) (repo, branch, head string) {

@@ -22,6 +22,9 @@ type Dispatched struct {
 	Session string `json:"session,omitempty"`
 	// Agent is the agent dispatched, to resume it with once its session is closed.
 	Agent string `json:"agent,omitempty"`
+	// Effort is the effort level asked for at dispatch, to resume it at; "" for the one saved for
+	// its model.
+	Effort string `json:"effort,omitempty"`
 	// Title is the ticket's or PR's summary, for the queue.
 	Title string `json:"title,omitempty"`
 	// StartedFrom is the commit a ticket's, task's or fix's worktree was on at dispatch: the board

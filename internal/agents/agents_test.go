@@ -23,7 +23,7 @@ func TestAgentCommandPassesThePrompt(t *testing.T) {
 		if err := os.WriteFile(file, []byte(prompt), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		cmd := agentCommand(Claude, file)
+		cmd := agentCommand(Claude, "", file)
 		// Stand in for the agent: print the last argument. The shell, its script and the file come first.
 		cmd = append(cmd[:4:4], "/usr/bin/printf", "%s")
 		out, err := exec.Command(cmd[0], cmd[1:]...).Output()
@@ -43,7 +43,7 @@ func TestAgentCommandPassesThePrompt(t *testing.T) {
 // Claude's --add-dir and --mcp-config take lists: the prompt after them would be read as one more.
 func TestAgentCommandEndsClaudeOptions(t *testing.T) {
 	for _, agent := range []string{Claude, Auto, "Claude (yolo)"} {
-		cmd := agentCommand(agent, "prompt.md")
+		cmd := agentCommand(agent, "", "prompt.md")
 		if cmd[len(cmd)-1] != "--" {
 			t.Errorf("%s: %q should end with --", agent, cmd)
 		}
@@ -68,7 +68,7 @@ func TestDefaultAgentFollowsTheRepo(t *testing.T) {
 // --add-dir takes a list, so --continue must come before it.
 func TestResumeCommandContinuesBeforeAddDir(t *testing.T) {
 	for _, agent := range []string{Claude, Auto, "Claude (yolo)"} {
-		cmd := ResumeCommand(agent, "")
+		cmd := ResumeCommand(agent, "", "")
 		if cmd[1] != "--continue" {
 			t.Errorf("%s: %q should continue right after the binary", agent, cmd)
 		}

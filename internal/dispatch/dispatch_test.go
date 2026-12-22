@@ -41,7 +41,7 @@ func TestDiffFromReusedBranch(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := git.HeadCommit(cwd)
-	MarkDispatched("FLD-5", "Thing", cwd, "s", agents.Claude, start)
+	MarkDispatched("FLD-5", "Thing", cwd, "s", agents.Claude, "", start)
 	testkit.WriteFile(t, filepath.Join(cwd, "mine.txt"), "this agent's\n")
 	testkit.Git(t, cwd, "add", ".")
 	testkit.Git(t, cwd, "commit", "-q", "-m", "my work")
@@ -63,7 +63,7 @@ func TestDiffFromReusedBranch(t *testing.T) {
 	}
 
 	// Dispatching again, as a review would, records no start and drops the old one.
-	MarkDispatched("FLD-5", "Thing", cwd, "s", agents.Claude, "")
+	MarkDispatched("FLD-5", "Thing", cwd, "s", agents.Claude, "", "")
 	if got := state.Load().Dispatched["FLD-5"].StartedFrom; got != "" {
 		t.Errorf("a dispatch without a start kept %q", got)
 	}
@@ -167,7 +167,7 @@ func TestAgentsAsk(t *testing.T) {
 	if !strings.Contains(p, "## Asking") || !strings.Contains(p, "put the question in your report") {
 		t.Errorf("the prompt doesn't ask in its report:\n%s", p)
 	}
-	cmd := agents.Args(agents.Claude)
+	cmd := agents.Args(agents.Claude, "")
 	at, add := slices.Index(cmd, "--allowedTools"), slices.Index(cmd, "--add-dir")
 	if at < 0 || cmd[at+1] != "Bash(foreman oracle:*)" || add != at+2 {
 		t.Errorf("claude's args = %q", cmd)

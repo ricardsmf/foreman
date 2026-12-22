@@ -25,6 +25,7 @@ import (
 type Dispatch struct {
 	Issue    jira.Issue
 	Agent    string
+	Effort   string // "" for the level saved for the agent's model
 	Worktree bool
 	Poteto   bool // the agent follows pstack's poteto-mode skill on top of the workflow
 	Repo     string
@@ -64,7 +65,7 @@ func Ticket(ctx context.Context, jira *jira.Jira, d Dispatch, progress func(stri
 		return "", err
 	}
 	return startLaunch(place.Launch{
-		Agent: d.Agent, Key: issue.Key, Title: issue.Summary, Label: state.SessionLabel(issue.Key, issue.Summary), Repo: d.Repo, At: w,
+		Agent: d.Agent, Effort: d.Effort, Key: issue.Key, Title: issue.Summary, Label: state.SessionLabel(issue.Key, issue.Summary), Repo: d.Repo, At: w,
 		Prompt: ticketPromptIn(w.Skills, d, w.Dir, w.Branch, ticket, skill),
 	}, at, note, progress)
 }
@@ -88,6 +89,7 @@ type TaskDispatch struct {
 	// Repo is "" for a task with no repo, which runs in a scratch directory of its own.
 	Repo     string
 	Agent    string
+	Effort   string // as Dispatch's
 	Worktree bool
 	Poteto   bool
 	// Title names the task in its session, branch and the queue; empty takes the task's first line.
@@ -133,7 +135,7 @@ func Task(d TaskDispatch, progress func(string)) (string, error) {
 		return "", err
 	}
 	return startLaunch(place.Launch{
-		Agent: d.Agent, Key: key, Title: title, Label: state.SessionLabel(key, title), Repo: d.Repo, At: w,
+		Agent: d.Agent, Effort: d.Effort, Key: key, Title: title, Label: state.SessionLabel(key, title), Repo: d.Repo, At: w,
 		Prompt: taskPromptIn(w.Skills, key, title, task, w.Dir, w.Branch, d.Worktree, skill),
 	}, at, note, progress)
 }
@@ -151,18 +153,18 @@ func dispatchNoRepoTask(d TaskDispatch, task, title, skill string, progress func
 		return "", err
 	}
 	prompt := noRepoTaskPrompt(key, title, task, cwd, skill)
-	session, name, err := agents.Start(d.Agent, key, prompt, cwd, state.SessionLabel(key, title), progress)
+	session, name, err := agents.Start(d.Agent, d.Effort, key, prompt, cwd, state.SessionLabel(key, title), progress)
 	if err != nil {
 		return "", err
 	}
-	MarkDispatched(key, title, cwd, session, d.Agent, "")
+	MarkDispatched(key, title, cwd, session, d.Agent, d.Effort, "")
 	return fmt.Sprintf("✓ %s is working on %s in session %s · %s (no repo)", d.Agent, key, name, paths.Tilde(cwd)), nil
 }
 
-// MarkDispatched records a dispatch on this machine. from is the commit the agent starts from, ""
-// for none.
-func MarkDispatched(key, title, cwd, session, agent, from string) {
-	recordDispatch(key, state.Dispatched{Dir: cwd, Session: session, Agent: agent, Title: title, StartedFrom: from})
+// MarkDispatched records a dispatch on this machine. effort is the level asked for, "" for none;
+// from is the commit the agent starts from, "" for none.
+func MarkDispatched(key, title, cwd, session, agent, effort, from string) {
+	recordDispatch(key, state.Dispatched{Dir: cwd, Session: session, Agent: agent, Effort: effort, Title: title, StartedFrom: from})
 }
 
 // recordDispatch puts d in the state as key's dispatch, under a new ID, and logs it.

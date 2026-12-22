@@ -22,8 +22,8 @@ func TestPrAndEndLoggedOnce(t *testing.T) {
 	}
 	_ = os.WriteFile(filepath.Join(dir, ".git", "HEAD"), []byte("ref: refs/heads/feat\n"), 0o644)
 	_ = os.WriteFile(filepath.Join(dir, ".git", "refs", "heads", "feat"), []byte("abc\n"), 0o644)
-	MarkDispatched("FLD-1", "One", dir, "s1", agents.Claude, "")
-	MarkDispatched("app#5", "A review", dir, "s2", agents.Claude, "")
+	MarkDispatched("FLD-1", "One", dir, "s1", agents.Claude, "", "")
+	MarkDispatched("app#5", "A review", dir, "s2", agents.Claude, "", "")
 	prs := []github.Pr{{Key: "app#5", URL: "https://github.com/o/app/pull/5", Mine: true, Branch: "feat", Checkout: dir}}
 	s := state.Load()
 	for range 2 {

@@ -39,4 +39,9 @@ func TestPlaceOfADispatch(t *testing.T) {
 	if got := strings.Join(cmd, " "); err != nil || !strings.Contains(got, "FOREMAN_KEY=task:tool-1") || !strings.Contains(got, "--continue") || !strings.HasSuffix(got, "-- go on") {
 		t.Errorf("resumes with %q, %v", got, err)
 	}
+	away.Effort = "high"
+	cmd, err = Of(away).Resume("task:tool-1", away, agents.Claude, "go on")
+	if got := strings.Join(cmd, " "); err != nil || !strings.Contains(got, " claude --continue --effort high ") {
+		t.Errorf("a dispatch at high effort resumes with %q, %v", got, err)
+	}
 }

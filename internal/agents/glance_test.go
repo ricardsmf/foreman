@@ -10,7 +10,7 @@ import (
 // A dispatched Claude Code gets foreman's status line over my settings.
 func TestDispatchedClaudeShowsTheStatusLine(t *testing.T) {
 	for _, agent := range []string{Claude, Auto, "Claude (yolo)"} {
-		for name, cmd := range map[string][]string{"start": Args(agent), "resume": ResumeCommand(agent, "go on")} {
+		for name, cmd := range map[string][]string{"start": Args(agent, ""), "resume": ResumeCommand(agent, "", "go on")} {
 			at := slices.Index(cmd, "--settings")
 			if at < 0 {
 				t.Fatalf("%s, %s: no --settings in %q", agent, name, cmd)

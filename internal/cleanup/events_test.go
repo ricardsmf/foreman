@@ -17,7 +17,7 @@ import (
 func TestEventSurvivesDiscardAndRedispatch(t *testing.T) {
 	testkit.TempState(t)
 	dir := t.TempDir()
-	dispatch.MarkDispatched("FLD-1", "One", dir, "s1", agents.Claude, "abc")
+	dispatch.MarkDispatched("FLD-1", "One", dir, "s1", agents.Claude, "", "abc")
 	if err := eventlog.Append("FLD-1", eventlog.Entry{By: eventlog.ByMe, Kind: eventlog.KindReply, Text: "Use Postgres"}); err != nil {
 		t.Fatal(err)
 	}
@@ -25,7 +25,7 @@ func TestEventSurvivesDiscardAndRedispatch(t *testing.T) {
 	if err := evidence.Reset("FLD-1"); err != nil {
 		t.Fatal(err)
 	}
-	dispatch.MarkDispatched("FLD-1", "One again", dir, "s2", agents.Claude, "def")
+	dispatch.MarkDispatched("FLD-1", "One again", dir, "s2", agents.Claude, "", "def")
 
 	evs := testkit.LoggedEvents(t)
 	var kinds []string

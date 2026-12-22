@@ -194,7 +194,7 @@ func TestReportInAPr(t *testing.T) {
 // Auto mode has a classifier review what the agent runs; only yolo skips every check.
 func TestAgentArgsPermissionMode(t *testing.T) {
 	mode := func(agent string) string {
-		cmd := agents.Args(agent)
+		cmd := agents.Args(agent, "")
 		if n := slices.Index(cmd, "--permission-mode"); n >= 0 {
 			return cmd[n+1]
 		}

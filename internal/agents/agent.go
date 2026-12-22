@@ -50,16 +50,17 @@ fi
 exec "$@" "$p"`
 
 // agentCommand runs the agent with the prompt in file as its last argument (promptScript).
-func agentCommand(agent, file string) []string {
+func agentCommand(agent, effort, file string) []string {
 	// Absolute paths: the fish `claude` function would otherwise add a second --mcp-config.
 	// --add-dir takes a list, so without `--` it swallows the prompt as a second directory.
-	cmd := append(Args(agent), "--")
+	cmd := append(Args(agent, effort), "--")
 	return append([]string{"/bin/sh", "-c", PromptScript, file}, cmd...)
 }
 
-// AgentArgs starts the agent without a prompt.
-func Args(agent string) []string {
-	cmd := []string{shell.Which("claude")}
+// AgentArgs starts the agent without a prompt, at effort, or at the level saved for its model
+// when that is "".
+func Args(agent, effort string) []string {
+	cmd := append([]string{shell.Which("claude")}, EffortArgs(effort)...)
 	// My MCP servers, on a machine that has the file listing them.
 	if paths.Exists(paths.McpConfig) {
 		cmd = append(cmd, "--mcp-config", paths.McpConfig)
@@ -77,12 +78,23 @@ func Args(agent string) []string {
 	return append(cmd, "--add-dir", paths.EvidenceRoot)
 }
 
+// Efforts are the levels Claude Code's --effort takes.
+var Efforts = []string{"low", "medium", "high", "xhigh", "max"}
+
+// EffortArgs has claude run at effort, none for "".
+func EffortArgs(effort string) []string {
+	if effort == "" {
+		return nil
+	}
+	return []string{"--effort", effort}
+}
+
 // resumeCommand continues the agent's latest conversation in its working directory. A worktree is
 // the ticket's alone, so that conversation is the dispatched one. With a message, the agent starts
 // on it as its next turn.
-func ResumeCommand(agent, message string) []string {
+func ResumeCommand(agent, effort, message string) []string {
 	// Before --add-dir, which takes a list.
-	cmd := slices.Insert(Args(agent), 1, "--continue")
+	cmd := slices.Insert(Args(agent, effort), 1, "--continue")
 	if message == "" {
 		return cmd
 	}
@@ -101,13 +113,13 @@ func ClaudeProjectDir(dir string) string {
 }
 
 // start returns the new session's ID, to track it by, and its label, to show.
-func Start(agent, key, prompt, cwd, label string, progress func(string)) (id, name string, err error) {
+func Start(agent, effort, key, prompt, cwd, label string, progress func(string)) (id, name string, err error) {
 	file := PromptFile(key)
 	if err := os.WriteFile(file, []byte(prompt), 0o600); err != nil {
 		return "", "", err
 	}
 	progress(fmt.Sprintf("Starting %s…", agent))
-	return rex.NewSession("", label, cwd, agent, agentCommand(agent, file))
+	return rex.NewSession("", label, cwd, agent, agentCommand(agent, effort, file))
 }
 
 // claudeSettings is what a dispatched Claude Code takes over my own settings: foreman's status

@@ -258,12 +258,12 @@ The form's dispatch from the command line, for scripts and agents. Progress goes
 result line to stdout.
 
 ```
-foreman dispatch --repo foreman [--agent claude|auto|yolo] [--no-worktree] [--poteto] [--title T] [--base B] [--host vps|here] 'what to do'
-foreman dispatch [--agent claude|auto|yolo] [--poteto] [--title T] 'what to ask or do'   # no repo
+foreman dispatch --repo foreman [--agent claude|auto|yolo] [--effort LEVEL] [--no-worktree] [--poteto] [--title T] [--base B] [--host vps|here] 'what to do'
+foreman dispatch [--agent claude|auto|yolo] [--effort LEVEL] [--poteto] [--title T] 'what to ask or do'   # no repo
 foreman dispatch --ticket FLD-1700 [--repo reports-app] [...] ['extra context']
-foreman dispatch --pr reports-app#1185 [--agent claude] ['what to focus on']
-foreman dispatch --pr reports-app#1185 --fix [--agent claude] [--title T] ['what to fix']
-foreman dispatch --review FLD-1700 [--agent claude] ['what to focus on']
+foreman dispatch --pr reports-app#1185 [--agent claude] [--effort LEVEL] ['what to focus on']
+foreman dispatch --pr reports-app#1185 --fix [--agent claude] [--effort LEVEL] [--title T] ['what to fix']
+foreman dispatch --review FLD-1700 [--agent claude] [--effort LEVEL] ['what to focus on']
 foreman repos [--json] [--in DIR] [--origin URL]
 ```
 
@@ -273,6 +273,9 @@ ticket or PR whose agent session is still open needs `--again`, like the form's 
 - `--notify` shows the result line, or why nothing was dispatched, as a
   [notification](#where-it-runs) as well: for a dispatch started where nobody reads its output,
   as [the palette's](#from-rexs-command-palette) is.
+- `--effort LEVEL` (`low`, `medium`, `high`, `xhigh` or `max`) starts the agent at that effort, and
+  resuming it keeps it. Without it, as from the form, the agent runs at the level saved for its
+  model in Claude Code's settings, the host's on an [agent host](#agent-hosts).
 - `--host NAME` runs a ticket's or a task's agent on that [agent host](#agent-hosts), `--host here`
   on this machine, whatever the config says.
 - `foreman repos` lists the repos `--repo` takes, each with the agent a dispatch there starts on.
@@ -998,7 +1001,7 @@ the directories whose checkouts are the repos, `~/work/code` and `~/projects` by
 
 ## State
 
-- State (repo per project, last agent per repo, dispatched tickets, PRs and tasks with their sessions, and titles, the agent host of each that runs on one with its branch, repo here and evidence directory there, each session's agent pane, the last task number per repo, queue items
+- State (repo per project, last agent per repo, dispatched tickets, PRs and tasks with their sessions, titles and the effort asked for, the agent host of each that runs on one with its branch, repo here and evidence directory there, each session's agent pane, the last task number per repo, queue items
   marked reviewed, the branch each cleaned-up ticket's worktree was on, why a finished PR's
   worktree was kept) is in
   `~/.local/state/foreman/state.json`, written atomically. foreman's commands (`dispatch`, `cleanup`…) all write it,

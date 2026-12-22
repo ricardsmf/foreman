@@ -33,7 +33,7 @@ func TestCleanupRemembersTheTicketsBranch(t *testing.T) {
 	if got := state.Load().Branches; !maps.Equal(got, map[string]string{"FLD-1": "rf/fld-1-page"}) {
 		t.Errorf("branches = %v, want FLD-1 on rf/fld-1-page", got)
 	}
-	dispatch.MarkDispatched("FLD-1", "Page", ticket, "", agents.Claude, "")
+	dispatch.MarkDispatched("FLD-1", "Page", ticket, "", agents.Claude, "", "")
 	if got := state.Load().Branches; len(got) != 0 {
 		t.Errorf("after the next dispatch: branches = %v", got)
 	}

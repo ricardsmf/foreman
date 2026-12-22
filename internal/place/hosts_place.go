@@ -76,11 +76,11 @@ func (h onHost) Start(l Launch, progress func(string)) (state.Dispatched, string
 		return state.Dispatched{}, "", err
 	}
 	progress(fmt.Sprintf("Starting %s on %s…", l.Agent, host))
-	session, name, err := rex.NewSession(host, l.Label, p.Dir, l.Agent, hostAgentCommand(l.Agent, l.Key, remoteFile, p.EvidenceRoot, ""))
+	session, name, err := rex.NewSession(host, l.Label, p.Dir, l.Agent, hostAgentCommand(l.Agent, l.Effort, l.Key, remoteFile, p.EvidenceRoot, ""))
 	if err != nil {
 		return state.Dispatched{}, "", err
 	}
-	return state.Dispatched{Dir: p.Dir, Session: session, Agent: l.Agent, Title: l.Title, StartedFrom: p.From,
+	return state.Dispatched{Dir: p.Dir, Session: session, Agent: l.Agent, Effort: l.Effort, Title: l.Title, StartedFrom: p.From,
 		Host: host, Branch: p.Branch, Repo: l.Repo, HostEvidence: p.Evidence}, name, nil
 }
 
@@ -89,7 +89,7 @@ func (h onHost) Resume(key string, d state.Dispatched, agent, message string) ([
 		// Its agent may still run there: a second one would work on the same worktree.
 		return nil, fmt.Errorf("%s doesn't answer, so %s may still be running there", h, key)
 	}
-	return hostAgentCommand(agent, key, "", path.Dir(d.HostEvidence), message), nil
+	return hostAgentCommand(agent, d.Effort, key, "", path.Dir(d.HostEvidence), message), nil
 }
 
 // Work is the branch the host's worktree was given and the commit last fetched from there, in the
@@ -176,8 +176,8 @@ func hostForeman(host, in string, timeout time.Duration, out any, args ...string
 // hostAgentCommand runs the agent on a host: with the prompt read from file, or resumed with
 // --continue and message when file is "". It knows its dispatch by FOREMAN_KEY, as foreman oracle
 // there has no state to find it in, and takes claude from the host's PATH.
-func hostAgentCommand(agent, key, file, evidence, message string) []string {
-	args := []string{"claude"}
+func hostAgentCommand(agent, effort, key, file, evidence, message string) []string {
+	args := append([]string{"claude"}, agents.EffortArgs(effort)...)
 	switch agent {
 	case agents.Auto:
 		args = append(args, "--permission-mode", "auto")

@@ -22,6 +22,7 @@ import (
 type PrDispatch struct {
 	Pr      github.Pr
 	Agent   string
+	Effort  string // as Dispatch's
 	Context string
 	// Fix has the agent fix the PR on its branch rather than review it.
 	Fix bool
@@ -127,12 +128,12 @@ func dispatchReview(ctx context.Context, jira *jira.Jira, d PrDispatch, progress
 	if err := evidence.Reset(pr.Key); err != nil {
 		return "", err
 	}
-	session, name, err := agents.Start(d.Agent, pr.Key, strings.Join(lines, "\n"), cwd, state.SessionLabel(pr.Key, ""), progress)
+	session, name, err := agents.Start(d.Agent, d.Effort, pr.Key, strings.Join(lines, "\n"), cwd, state.SessionLabel(pr.Key, ""), progress)
 	if err != nil {
 		return "", err
 	}
 	// A review changes no code, so it has no work to diff from a start.
-	MarkDispatched(pr.Key, v.Title, cwd, session, d.Agent, "")
+	MarkDispatched(pr.Key, v.Title, cwd, session, d.Agent, d.Effort, "")
 	return fmt.Sprintf("✓ %s is reviewing %s in session %s · %s", d.Agent, pr.Key, name, paths.Tilde(cwd)), nil
 }
 
@@ -174,10 +175,10 @@ func dispatchFix(ctx context.Context, jira *jira.Jira, d PrDispatch, progress fu
 	// Unknown, the PR reads as someone else's, and the agent leaves publishing to me.
 	me, _ := github.GhLogin()
 	prompt := fixPrompt(d, v, github.DiscussionMarkdown(discussion), ticketKey, ticket, cwd, me, reused)
-	session, name, err := agents.Start(d.Agent, key, prompt, cwd, state.SessionLabel(key, title), progress)
+	session, name, err := agents.Start(d.Agent, d.Effort, key, prompt, cwd, state.SessionLabel(key, title), progress)
 	if err != nil {
 		return "", err
 	}
-	MarkDispatched(key, title, cwd, session, d.Agent, from)
+	MarkDispatched(key, title, cwd, session, d.Agent, d.Effort, from)
 	return fmt.Sprintf("✓ %s is fixing %s in session %s · %s (%s)", d.Agent, pr.Key, name, paths.Tilde(cwd), v.HeadRefName), nil
 }
