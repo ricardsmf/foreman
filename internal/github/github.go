@@ -34,9 +34,12 @@ type Pr struct {
 	Requested bool
 	Mine      bool
 
-	// What my PR waits on; others' PRs have none of it.
-	Head  string    // its head commit
-	Since time.Time // when it was opened for review: made, or last taken out of draft
+	// What my PR waits on; others' PRs have none of it, but for Since and Draft of one that asks for my
+	// review.
+	Head string // its head commit
+	// Since is when it was opened for review: made, or last taken out of draft. Of a PR that asks for
+	// my review, when it asked.
+	Since time.Time
 	// News is the last thing someone else did on it, a bot aside ("ana approved"), and NewsAt when.
 	News      string
 	NewsAt    time.Time
@@ -137,7 +140,12 @@ const prsQuery = `query($all: String!, $requested: String!, $mine: String!, $fir
     nodes { ... on PullRequest { number title url headRefName isDraft updatedAt repository { name nameWithOwner } author { __typename login } } }
   }
   requested: search(query: $requested, type: ISSUE, first: 100) @include(if: $first) {
-    nodes { ... on PullRequest { number repository { nameWithOwner } } }
+    nodes { ... on PullRequest {
+      number createdAt repository { nameWithOwner }
+      timelineItems(last: 20, itemTypes: [REVIEW_REQUESTED_EVENT]) { nodes { ... on ReviewRequestedEvent {
+        createdAt requestedReviewer { ... on User { login } ... on Team { slug } }
+      } } }
+    } }
   }
   mine: search(query: $mine, type: ISSUE, first: 100) @include(if: $first) {
     nodes { ... on PullRequest {
@@ -176,7 +184,11 @@ type PrNode struct {
 	CreatedAt      string `json:"createdAt"`
 	TimelineItems  struct {
 		Nodes []struct {
-			CreatedAt string `json:"createdAt"`
+			CreatedAt         string `json:"createdAt"`
+			RequestedReviewer *struct {
+				Login string `json:"login"`
+				Slug  string `json:"slug"`
+			} `json:"requestedReviewer"`
 		} `json:"nodes"`
 	} `json:"timelineItems"`
 	Comments struct {
@@ -261,6 +273,23 @@ func (p PrNode) News(me string) (string, time.Time) {
 	}
 	at, _ := time.Parse(time.RFC3339, newest)
 	return what, at
+}
+
+// AskedAt is when the PR last asked for my review: of me by name, else of a team, one of mine being
+// why it is listed, else when it was made.
+func (p PrNode) AskedAt(me string) time.Time {
+	at, team := "", ""
+	for _, e := range p.TimelineItems.Nodes {
+		switch who := e.RequestedReviewer; {
+		case who == nil:
+		case strings.EqualFold(who.Login, me):
+			at = e.CreatedAt
+		case who.Slug != "":
+			team = e.CreatedAt
+		}
+	}
+	asked, _ := time.Parse(time.RFC3339, cmp.Or(at, team, p.CreatedAt))
+	return asked
 }
 
 func (p PrNode) id() string {
@@ -427,9 +456,9 @@ func OpenPrs() (prs []Pr, truncated bool, err error) {
 		after = res.Data.All.PageInfo.EndCursor
 	}
 
-	wanted := map[string]bool{}
+	wanted := map[string]PrNode{}
 	for _, p := range requested {
-		wanted[p.id()] = true
+		wanted[p.id()] = p
 	}
 	status := map[string]PrNode{}
 	for _, p := range mine {
@@ -445,7 +474,7 @@ func OpenPrs() (prs []Pr, truncated bool, err error) {
 			continue
 		}
 		own, isMine := status[p.id()]
-		isRequested := wanted[p.id()]
+		asked, isRequested := wanted[p.id()]
 		author := ""
 		if p.Author != nil {
 			author = p.Author.Login
@@ -469,6 +498,7 @@ func OpenPrs() (prs []Pr, truncated bool, err error) {
 			pr.Status, pr.Category = MyStatus(pr)
 		case isRequested:
 			pr.Status, pr.Category = "requested", "In Progress"
+			pr.Since, pr.Draft = asked.AskedAt(me), p.IsDraft
 		case p.IsDraft:
 			pr.Status, pr.Category = "draft", "To Do"
 		default:

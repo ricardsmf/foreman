@@ -75,6 +75,8 @@ func run() error {
 		return cli.RunCleanup(rest, os.Stdout)
 	case "oracle":
 		return cli.RunOracle(rest, os.Stdout)
+	case "draft-review":
+		return cli.RunDraftReview(rest, os.Stdout)
 	case "today":
 		return cli.RunToday(rest, os.Stdout)
 	case "stats":

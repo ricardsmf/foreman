@@ -160,7 +160,8 @@ func TestPromptsNameTheOracleFirst(t *testing.T) {
 	}
 }
 
-// Every agent asks in its report and stops, and runs foreman oracle without a permission prompt.
+// Every agent asks in its report and stops, and runs foreman's own commands for it without a
+// permission prompt.
 func TestAgentsAsk(t *testing.T) {
 	testkit.TempState(t)
 	p := TaskPrompt("task:app-1", "t", "do it", "/w", "b", true, "")
@@ -169,7 +170,7 @@ func TestAgentsAsk(t *testing.T) {
 	}
 	cmd := agents.Args(agents.Claude, "")
 	at, add := slices.Index(cmd, "--allowedTools"), slices.Index(cmd, "--add-dir")
-	if at < 0 || cmd[at+1] != "Bash(foreman oracle:*)" || add != at+2 {
+	if at < 0 || cmd[at+1] != "Bash(foreman oracle:*)" || cmd[at+2] != "Bash(foreman draft-review:*)" || add != at+3 {
 		t.Errorf("claude's args = %q", cmd)
 	}
 }

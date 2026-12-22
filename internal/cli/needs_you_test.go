@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -238,8 +237,8 @@ func (h *stripHost) run(argv []string, env map[string]string) (stdout, stderr st
 			"agents":[{"label":"Claude","note":""},{"label":"Claude (auto)","note":""}],"noRepoAgent":"Claude","projects":{"FLD":"/w/app"}}`, ""
 	case `rex api call -s "$BLOCK" session.list_blocks`:
 		return `{"blocks":[{"block_id":"block:other","owner":"client:cli"},{"block_id":"` + env["BLOCK"] + `","owner":"` + h.owner + `"}]}`, ""
-	case `"$FOREMAN_BIN" agents --json --prs --upkeep`:
-		b, _ := json.Marshal(slices.Concat([]map[string]any{}, h.agents, h.prs))
+	case `"$FOREMAN_BIN" agents --json --prs --upkeep`, `"$FOREMAN_BIN" agents --json --last-prs --upkeep`:
+		b, _ := json.Marshal(append(append([]map[string]any{}, h.agents...), h.prs...))
 		return string(b), ""
 	case `"$FOREMAN_BIN" report "$KEY"`:
 		return "# Report of " + env["KEY"] + "\n\nBody\n", ""
@@ -255,7 +254,7 @@ func (h *stripHost) run(argv []string, env map[string]string) (stdout, stderr st
 		return "session:new\n", ""
 	case `"$FOREMAN_BIN" reply --now "$KEY" "$TEXT"`:
 		h.ran = append(h.ran, "reply now "+env["KEY"]+" "+env["TEXT"])
-	case `"$FOREMAN_BIN" agents --json`, `"$FOREMAN_BIN" agents --json --upkeep`:
+	case `"$FOREMAN_BIN" agents --json`:
 		b, _ := json.Marshal(append([]map[string]any{}, h.agents...))
 		return string(b), ""
 	case `"$FOREMAN_BIN" screen --lines 60 "$KEY"`:

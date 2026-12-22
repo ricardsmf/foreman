@@ -146,6 +146,52 @@ func TestQueueGroupsByRepo(t *testing.T) {
 	}
 }
 
+// A PR that asks for my review is listed, the longest-waiting first, until I mark it, and again once
+// it asks anew. The agent reviewing it stands for it while that one works or has something for me.
+func TestQueueListsReviewsOwed(t *testing.T) {
+	old := paths.EvidenceRoot
+	paths.EvidenceRoot = t.TempDir()
+	t.Cleanup(func() { paths.EvidenceRoot = old })
+	at := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+	ask := func(key string, on time.Time) github.Pr {
+		return github.Pr{Key: key, Requested: true, Assignee: "ana", Since: on}
+	}
+	draft, mine := ask("app#4", at), ask("app#5", at)
+	draft.Draft, mine.Mine = true, true
+	prs := []github.Pr{ask("app#1", at.Add(time.Hour)), ask("tool#2", at), {Key: "app#3", Assignee: "ana"}, draft, mine}
+	s := state.State{Dispatched: map[string]state.Dispatched{}, Dismissed: map[string]string{}}
+	owed := func(sessions ...rex.Session) string {
+		var out []string
+		for _, it := range Items(s, sessions, prs) {
+			if it.Group == Owed {
+				out = append(out, it.Key+" "+it.Wait)
+			}
+		}
+		return strings.Join(out, ", ")
+	}
+	if got := owed(); got != "tool#2 ana asks, app#1 ana asks" {
+		t.Errorf("owed: %q", got)
+	}
+	s.Dismissed["pr:app#1"] = Items(s, nil, prs[:1])[0].Sig
+	if got := owed(); got != "tool#2 ana asks" {
+		t.Errorf("one marked: %q", got)
+	}
+	if got := StaleDismissals(s, prs); len(got) != 0 {
+		t.Errorf("forgets %q, which would show again", got)
+	}
+	prs[0].Since = at.Add(2 * time.Hour)
+	if got := owed(); got != "tool#2 ana asks, app#1 ana asks" {
+		t.Errorf("asked again: %q", got)
+	}
+	s.Dispatched["tool#2"] = state.Dispatched{Dir: "/w/2", Session: "s2", Drafted: "https://x/2#r"}
+	if got := owed(rex.Session{ID: "s2", State: "working"}); got != "app#1 ana asks" {
+		t.Errorf("under review: %q", got)
+	}
+	if got := owed(rex.Session{ID: "s2", State: "idle"}); got != "tool#2 draft to submit, app#1 ana asks" {
+		t.Errorf("drafted: %q", got)
+	}
+}
+
 func TestFindSession(t *testing.T) {
 	sessions := []rex.Session{
 		{ID: "session:a", Label: "fld-1704", State: "done"},

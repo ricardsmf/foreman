@@ -445,7 +445,7 @@ func TestPluginDeclaration(t *testing.T) {
 	os.MkdirAll(filepath.Dir(bin), 0o755)
 	os.WriteFile(bin, []byte("an older foreman"), 0o755)
 	if h := newRexHost(t); len(h.plugins) != 0 {
-		t.Fatalf("declared %v for a foreman without --upkeep", h.plugins)
+		t.Fatalf("declared %v for a foreman without --last-prs", h.plugins)
 	}
 	// The marker the file looks for is in the command's own text.
 	os.WriteFile(bin, []byte(CommandsUsage), 0o755)

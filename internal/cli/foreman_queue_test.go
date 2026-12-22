@@ -87,19 +87,31 @@ func TestQueueBlockLists(t *testing.T) {
 	wantHas(t, h.press("c"), "◇ FLD-4")
 }
 
-// What the PRs say of an agent, that its work is in one, holds between their loads, until it
-// writes a new report.
-func TestQueueBlockHoldsWhatPrsSay(t *testing.T) {
-	inPr := queued("FLD-2", "idle", "done", "report", "/r", "reportAt", "a", "inPr", "app#7")
-	h := queueBlock(t, nil, inPr)
-	h.agents = []map[string]any{queued("FLD-2", "review", "done", "report", "/r", "reportAt", "a")}
-	h.now += 6
-	h.settle()
-	wantHas(t, h.draw(), "Nothing waits on you.", "in #7")
-	h.agents[0]["reportAt"] = "b"
-	h.now += 6
-	h.settle()
-	wantHas(t, h.draw(), "Your move  1")
+// The PRs that ask for my review have a heading of their own, which "Your move" doesn't count, and >
+// has an agent draft the review, then opens the draft to submit.
+func TestQueueBlockReviewsOwed(t *testing.T) {
+	owed := map[string]any{"key": "app#7", "kind": "pr", "group": "owed", "title": "Fix FLD-1 at last", "waitsFor": "ana asks", "since": "a", "url": "https://x/7"}
+	h := queueBlock(t, []map[string]any{owed}, queued("FLD-1", "idle", "idle"))
+	wantHas(t, h.draw(), "Nothing waits on you.", "Reviews you owe  1", "○ app#7  ana asks  ·  2h  Fix FLD-1", "> have it drafted")
+	// enter opens the PR, and not the agent on a ticket its title names.
+	h.press("enter", "m", ">", "x")
+	want := []string{"page https://x/7 beside block:strip", "dispatch --notify --pr app#7 --draft", "reviewed --pr app#7"}
+	if !slices.Equal(h.ran, want) || len(h.calls) != 0 {
+		t.Errorf("ran %q, want %q; called %q", h.ran, want, h.calls)
+	}
+	owed["drafted"], h.ran = "https://x/7#r1", nil
+	h.press("ctrl+r")
+	h.now += 11 // past what it said
+	wantHas(t, h.settle().draw(), "> submit the draft")
+	if h.press(">"); !slices.Equal(h.ran, []string{"page https://x/7#r1 beside block:strip"}) {
+		t.Errorf("with a draft ran %q", h.ran)
+	}
+	// Its agent's row, while it has one, takes enter.
+	h.agents = append(h.agents, map[string]any{"key": "app#7", "kind": "review", "group": "idle", "state": "done", "title": "Fix", "session": "session:r"})
+	h.press("ctrl+r")
+	if h.press("enter"); !slices.Equal(h.calls, []string{"client.perform client:app session.select session:r"}) {
+		t.Errorf("enter called %q, want the review's session", h.calls)
+	}
 }
 
 func TestQueueBlockKeys(t *testing.T) {

@@ -57,6 +57,8 @@ const (
 	KindCleanedUp       = "cleaned-up"
 	// KindReply is a message I had foreman type into the agent's pane: m's merge, t's threads.
 	KindReply = "reply"
+	// KindDrafted is a review's agent leaving its findings on the PR, pending until I submit them.
+	KindDrafted = "review-drafted"
 )
 
 // endedKinds name the event for each of finished's reasons.

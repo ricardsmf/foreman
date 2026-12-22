@@ -1,7 +1,7 @@
 package queue
 
-// What the queue lists: an item for each dispatched agent and each open PR of mine, in the group
-// that says what it waits on.
+// What the queue lists: an item for each dispatched agent, each open PR of mine and each that asks
+// for my review, in the group that says what it waits on.
 
 import (
 	"cmp"
@@ -36,13 +36,14 @@ type Group int
 const (
 	NeedsYou Group = iota // an agent that asks something or failed, a PR of mine that's blocked
 	ToReview              // a finished agent's report I haven't marked reviewed, an approved PR of mine
+	Owed                  // someone else's PR that asks for my review
 	Working               // an agent still working
 	Waiting               // a PR of mine that waits on someone else: reviewers, CI, the PR under it
 	Idle                  // an agent with an open session and nothing new for me
 	Closed                // an agent whose session is closed
 )
 
-// A QueueItem is one dispatched agent, or one of my open PRs.
+// A QueueItem is one dispatched agent, or an open PR, mine or one that asks for my review.
 type Item struct {
 	Kind    ItemKind
 	Group   Group
@@ -67,6 +68,8 @@ type Item struct {
 	InPr string
 	// Kept is why its worktree stayed when its PR ended (Dispatched.Kept).
 	Kept string
+	// Drafted is the page of the pending review its agent left on the PR, "" for none.
+	Drafted string
 	// News is what someone else did on a PR that I haven't marked seen, which lifts it to review.
 	News string
 	// Wait is what a PR waits on, in a few words, and On the PR of mine it is stacked on, "" for
@@ -101,8 +104,11 @@ func PrDismissKey(key string) string { return "pr:" + key }
 
 func (it Item) Review() bool { return state.IsReview(it.Key) }
 
-// Pending is whether the item waits on me: it asks something or has a report to read.
-func (it Item) Pending() bool { return it.Group == NeedsYou || it.Group == ToReview }
+// Pending is whether the item waits on me: it asks something, has a report to read or asks for my
+// review.
+func (it Item) Pending() bool {
+	return it.Group == NeedsYou || it.Group == ToReview || it.Group == Owed
+}
 
 // Urgent is whether the item is blocked on me rather than done: an agent that asks or failed.
 func (it Item) Urgent() bool {
@@ -117,6 +123,9 @@ func (it Item) Urgent() bool {
 func queuedPr(p github.Pr) bool {
 	return p.Mine && (p.Category == "Blocked" || p.Category == "Done")
 }
+
+// asksReview is whether the PR is someone else's that asks for my review now, a draft aside.
+func asksReview(p github.Pr) bool { return p.Requested && !p.Mine && !p.Draft }
 
 // A stacked is one of my PRs' place among them: stacks together, each PR after the one it is
 // stacked on.
@@ -238,13 +247,15 @@ func Listed(names []string, n int) string {
 	return fmt.Sprintf("%s +%d", strings.Join(names[:n], ", "), len(names)-n)
 }
 
-// QueueItems builds the list from the state file, the open Rex sessions and my PRs: every
-// dispatched agent, whatever its state, and every open PR of mine, by what it waits on. Within a
-// group, by repo, then newest report first, and my PRs by ticket and stack.
+// QueueItems builds the list from the state file, the open Rex sessions and the open PRs: every
+// dispatched agent, whatever its state, every open PR of mine, by what it waits on, and those that
+// ask for my review. Within a group, by repo, then newest report first, and my PRs by ticket and
+// stack.
 func Items(s state.State, sessions []rex.Session, prs []github.Pr) []Item {
 	var items []Item
+	reviewing := map[string]bool{}
 	for key, d := range s.Dispatched {
-		it := Item{Kind: AgentItem, Key: key, Title: d.Title, Session: d.Session, Dir: d.Dir, Kept: d.Kept, Host: d.Host}
+		it := Item{Kind: AgentItem, Key: key, Title: d.Title, Session: d.Session, Dir: d.Dir, Kept: d.Kept, Drafted: d.Drafted, Host: d.Host}
 		if rs, ok := rex.FindSession(rex.SessionsOn(sessions, d.Host), key, d.Session); ok {
 			it.on(rs)
 		} else if d.Hidden {
@@ -282,10 +293,24 @@ func Items(s state.State, sessions []rex.Session, prs []github.Pr) []Item {
 		default:
 			it.Group = Closed
 		}
+		reviewing[key] = it.Review() && (it.Group == Working || it.Pending())
 		items = append(items, it)
 	}
 	stacks := StackOrder(prs)
 	for _, p := range prs {
+		if asksReview(p) {
+			it := Item{Kind: PrItem, Group: Owed, Key: p.Key, Title: p.Summary, Pr: &p, When: p.Since,
+				Wait: p.Assignee + " asks", Drafted: s.Dispatched[p.Key].Drafted, Sig: "asked " + p.Since.UTC().Format(time.RFC3339)}
+			if it.Drafted != "" {
+				it.Wait = "draft to submit"
+			}
+			// Its agent's row stands for it while that one works or has something for me. Marked, it is
+			// left out until my review is asked for again: it isn't mine to follow.
+			if !reviewing[p.Key] && s.Dismissed[it.DismissKey()] != it.Sig {
+				items = append(items, it)
+			}
+			continue
+		}
 		if !p.Mine {
 			continue
 		}
@@ -325,6 +350,10 @@ func Items(s state.State, sessions []rex.Session, prs []github.Pr) []Item {
 	slices.SortFunc(items, func(a, b Item) int {
 		if d := int(a.Group) - int(b.Group); d != 0 {
 			return d
+		}
+		// Who has waited longest for my review comes first, whatever the repo.
+		if a.Group == Owed {
+			return cmp.Or(a.When.Compare(b.When), strings.Compare(a.Key, b.Key))
 		}
 		if d := newest[run{b.Group, b.Repo}].Compare(newest[run{a.Group, a.Repo}]); d != 0 {
 			return d
@@ -373,13 +402,13 @@ func SessionFixes(s state.State, sessions []rex.Session) map[string]string {
 }
 
 // StaleDismissals are the dismissed keys that can't show again: neither a dispatched ticket or
-// review nor one of my PRs still blocked on me or approved. Without pruning, every PR I ever dismissed stays
+// review nor one of my PRs still blocked on me or approved, nor one that asks for my review. Without pruning, every PR I ever dismissed stays
 // in the state file. Called only after a successful PR load, so a failed one prunes nothing.
 func StaleDismissals(s state.State, prs []github.Pr) []string {
 	var out []string
 	for key := range s.Dismissed {
 		if pr, ok := strings.CutPrefix(key, "pr:"); ok {
-			if slices.ContainsFunc(prs, func(p github.Pr) bool { return p.Key == pr && queuedPr(p) }) {
+			if slices.ContainsFunc(prs, func(p github.Pr) bool { return p.Key == pr && (queuedPr(p) || asksReview(p)) }) {
 				continue
 			}
 		} else if _, ok := s.Dispatched[key]; ok {
@@ -417,6 +446,9 @@ func itemState(it Item) (string, string) {
 	what := "done"
 	if it.Review() {
 		what = "reviewed"
+	}
+	if it.Drafted != "" {
+		what = "review drafted"
 	}
 	if it.Report == "" {
 		what = "no report"

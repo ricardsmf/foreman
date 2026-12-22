@@ -159,7 +159,7 @@ local foreman_bin = (os.getenv("HOME") or "") .. "/.local/bin/foreman"
 local function serves_blocks()
   local f = io.open(foreman_bin, "rb")
   if not f then return false end
-  local found = f:read("*a"):find("--upkeep", 1, true) ~= nil
+  local found = f:read("*a"):find("--last-prs", 1, true) ~= nil
   f:close()
   return found
 end

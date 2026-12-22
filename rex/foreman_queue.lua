@@ -1,5 +1,5 @@
--- foreman as a block Rex draws: the queue, every dispatched agent and every open PR of mine by what
--- it waits on, with what the selected one holds beside them; the board's two views, which
+-- foreman as a block Rex draws: the queue, every dispatched agent, every open PR of mine by what it
+-- waits on and the reviews asked of me, with what the selected one holds beside them; the board's two views, which
 -- foreman_board.lua has; today and the stats, in foreman_day.lua; and the menus of foreman_menu.lua. rex/foreman.lua declares it where the server has block types in Lua. The
 -- engine is foreman's commands; README's "The block" says what the keys and the methods do.
 --
@@ -23,6 +23,7 @@ local HELP = {
   queue = {
     "enter        go to its session, resuming a closed one", "y n          answer the prompt it waits on: enter, or esc",
     "f            type a reply to the agent", "x            mark reviewed",
+    ">            have an agent draft the review a PR asks of you, or open the draft to submit",
     "K twice      close its session, or drop a closed one", "c            list or fold the closed agents",
     "d            its diff beside", "r            its diff in codiff, beside the agent", "v            its screenshots and video",
     "p            the port it serves on, in a browser beside", "m            have a conflicting PR's base merged in",
@@ -112,24 +113,16 @@ end
 
 -- Items --------------------------------------------------------------------------------------------
 
-local GROUPS = { "needs you", "review", "working", "waiting", "idle", "closed" }
+local GROUPS = { "needs you", "review", "owed", "working", "waiting", "idle", "closed" }
 
 -- Today may list two dispatches of one key.
 local function id_of(it) return it.kind .. " " .. it.key .. (it.dispatch and " " .. it.dispatch or "") end
 
--- The rows: the agents as last listed and the PRs as last loaded, by group. An agent whose work is
--- in a PR is known only with the PRs, so what they said of it holds until its report changes.
+-- The rows, by group, as foreman agents last listed them.
 local function arrange(self)
   local by = {}
   for _, g in ipairs(GROUPS) do by[g] = {} end
-  for _, it in ipairs(self.cache.agents or {}) do
-    local held = self.cache.held[it.key]
-    if held and it.group == "review" and held.reportAt == it.reportAt then
-      it.group, it.inPr = it.state == "closed" and "closed" or "idle", held.inPr
-    end
-    table.insert(by[it.group] or by.idle, it)
-  end
-  for _, it in ipairs(self.cache.prs or {}) do table.insert(by[it.group] or by.waiting, it) end
+  for _, it in ipairs(self.cache.listing or {}) do table.insert(by[it.group] or by.idle, it) end
   local items, closed = {}, #by.closed
   for _, g in ipairs(GROUPS) do
     if g == "closed" and not self.state.closed then
@@ -230,14 +223,21 @@ local function noted(self, more)
   if what then say(self, what) end
 end
 
+-- Takes what foreman agents listed. A review's agent and its PR share a key, so what looks for an
+-- agent by its key looks among the agents alone.
+local function take_list(self, list)
+  self.cache.listing, self.cache.agents, self.cache.err = list, {}, nil
+  for _, it in ipairs(list) do if it.kind ~= "pr" then table.insert(self.cache.agents, it) end end
+  arrange(self)
+end
+
 local function list_agents(self)
   if self.cache.jobs.agents then return end
-  load(self, "agents", '"$FOREMAN_BIN" agents --json --upkeep', nil, function(out, err)
+  load(self, "agents", '"$FOREMAN_BIN" agents --json --last-prs --upkeep', nil, function(out, err)
     self.cache.listed = rex.time.monotonic()
     local list = out and decode(out)
     if not list then self.cache.err = "foreman agents: " .. first_line(err or "it printed no list") return end
-    self.cache.agents, self.cache.err = list, nil
-    arrange(self)
+    take_list(self, list)
     read(self, true)
   end)
 end
@@ -248,13 +248,8 @@ local function list_prs(self)
     self.cache.prs_at = rex.time.monotonic()
     local list = out and decode(out)
     if not list then say(self, "PRs: " .. first_line(err or "foreman printed no list")) return end
-    local prs, held = {}, {}
-    for _, it in ipairs(list) do
-      if it.kind == "pr" then prs[#prs + 1] = it
-      elseif it.inPr then held[it.key] = { reportAt = it.reportAt, inPr = it.inPr } end
-    end
-    self.cache.prs, self.cache.held = prs, held
-    if self.cache.agents then arrange(self) read(self) end
+    take_list(self, list)
+    read(self)
     noted(self, more)
   end)
 end
@@ -291,7 +286,7 @@ local function watch(self, now)
 end
 
 local function start(self)
-  self.cache.jobs, self.cache.job_count, self.cache.held = {}, 0, {}
+  self.cache.jobs, self.cache.job_count = {}, 0
   -- What this block left before a restart, and what blocks closed for a day did.
   rex.exec({ "/bin/sh", "-c", 'rm -rf "$JOB_DIR"; find "$JOBS" -mindepth 1 -maxdepth 1 -mtime +0 -exec rm -rf {} +' },
     { env = { JOB_DIR = job_dir(self), JOBS = JOBS }, timeout = 5 })
@@ -339,7 +334,7 @@ local function dispatch(self, want)
       env["FOREMAN_" .. name:upper()] = want[name]
     end
   end
-  for _, name in ipairs{ "fix", "poteto", "no_worktree", "again" } do
+  for _, name in ipairs{ "fix", "draft", "poteto", "no_worktree", "again" } do
     if want[name] then command = command .. " --" .. name:gsub("_", "-") end
   end
   if want.task then command, env.FOREMAN_TASK = command .. ' -- "$FOREMAN_TASK"', want.task end
@@ -419,7 +414,7 @@ keys["pagedown"], keys["pageup"] = step(10), step(-10)
 
 local function fold(self)
   self.state.closed = not self.state.closed
-  if self.cache.agents then arrange(self) end
+  if self.cache.listing then arrange(self) end
   local _, i = current(self)
   pick(self, i)
 end
@@ -453,12 +448,14 @@ keys["ctrl+r"] = function(self)
   say(self, "Reading everything again…")
 end
 
--- The agent on a PR: the one fixing it, else its ticket's, named in the PR's title.
+-- The agent on a PR: the one reviewing it, for one that asks for my review; else the one fixing it, or
+-- its ticket's, named in the PR's title.
 local function agent_on(self, pr)
-  local ticket = (pr.title or ""):match("%f[%w]%u[%u%d]+%-%d+")
+  local owed = pr.group == "owed"
+  local ticket = not owed and (pr.title or ""):match("%f[%w]%u[%u%d]+%-%d+")
   local found
   for _, it in ipairs(self.cache.agents or {}) do
-    if it.key == "fix:" .. pr.key then return it end
+    if it.key == (owed and "" or "fix:") .. pr.key then return it end
     if it.key == ticket then found = it end
   end
   return found
@@ -542,7 +539,7 @@ end)
 -- Tells the agent on a PR's branch what the PR needs, or with none there opens the form on a fix.
 local function tell(what, doing)
   return function(self, it)
-    if it.kind ~= "pr" then say(self, "That is for a PR of yours; " .. it.key .. " isn't one") return end
+    if it.kind ~= "pr" or it.group == "owed" then say(self, "That is for a PR of yours; " .. it.key .. " isn't one") return end
     say(self, doing .. " " .. it.key .. "…")
     load(self, "tell", '"$FOREMAN_BIN" tell ' .. what .. ' "$KEY"', { KEY = it.key }, function(out, err, more)
       if more.code == 3 and not self.cache.form and not self.cache.menu then
@@ -565,9 +562,19 @@ on_row("ctrl+w", nil, on_ticket(menu.status), function(self, it) if it.kind == "
 on_row("ctrl+y", nil, on_ticket(menu.assign), function(self, it) if it.kind == "issue" then menu.assign(self, it) end end)
 keys["ctrl+x"] = function(self) menu.cleanup(self) end
 
+-- Whether the row waits on me.
+local function mine(it) return it.group == "needs you" or it.group == "review" end
+
+on_row(">", function(self, it)
+  if it.group ~= "owed" then say(self, "> is for a PR that asks for your review") return end
+  if it.drafted then browse(self, { key = it.key, url = it.drafted }) return end
+  say(self, "Starting an agent to draft your review of " .. it.key .. "…")
+  dispatch(self, { pr = it.key, draft = true })
+end)
+
 on_row("x", function(self, it)
-  if it.group ~= "needs you" and it.group ~= "review" then say(self, it.key .. " has nothing waiting for you") return end
-  say(self, "Marking " .. it.key .. " reviewed…")
+  if not mine(it) and it.group ~= "owed" then say(self, it.key .. " has nothing waiting for you") return end
+  say(self, it.group == "owed" and "Leaving " .. it.key .. " out until it asks again…" or "Marking " .. it.key .. " reviewed…")
   act(self, "reviewed", '"$FOREMAN_BIN" reviewed ' .. (it.kind == "pr" and "--pr " or "") .. '"$KEY"', { KEY = it.key }, it.kind == "pr")
 end)
 
@@ -716,7 +723,7 @@ local function label(it)
   if it.state == "blocked" or it.state == "error" then return "●", agents.asks(it), red end
   if it.state == "working" then return "●", it.doing or "working", yellow end
   local what = it.kept and "worktree kept: " .. it.kept or it.inPr and "in #" .. (it.inPr:match("#(%d+)") or it.inPr)
-    or it.report and "done" or "no report"
+    or it.drafted and "review drafted" or it.report and "done" or "no report"
   if it.group == "review" then return "✓", what, green end
   return it.group == "idle" and "○" or "◇", what, dim
 end
@@ -733,9 +740,9 @@ local function list_lines(self)
   local function add(row, ...) out[#out + 1] = { row = row, ... } end
   local counts = {}
   for _, it in ipairs(self.cache.items) do counts[it.group] = (counts[it.group] or 0) + 1 end
-  local mine = (counts["needs you"] or 0) + (counts["review"] or 0)
-  add(nil, mine > 0 and { bold, "Your move  " .. mine } or { dim, "Nothing waits on you." })
-  local heads = { working = "Agents at work", waiting = "Waiting on others", idle = "At rest", closed = "At rest" }
+  local yours = (counts["needs you"] or 0) + (counts["review"] or 0)
+  add(nil, yours > 0 and { bold, "Your move  " .. yours } or { dim, "Nothing waits on you." })
+  local heads = { owed = "Reviews you owe  " .. (counts.owed or 0), working = "Agents at work", waiting = "Waiting on others", idle = "At rest", closed = "At rest" }
   local head
   for i, it in ipairs(self.cache.items) do
     if heads[it.group] and heads[it.group] ~= head then
@@ -751,7 +758,7 @@ local function list_lines(self)
     else
       local mark, what, colour = label(it)
       local when = age(it.reportAt or it.since)
-      if it.group == "needs you" or it.group == "review" then
+      if mine(it) then
         local facts = { what, oracles(it), when ~= "" and when or nil }
         local said = {}
         for n = 1, 3 do if facts[n] then said[#said + 1] = facts[n] end end
@@ -760,6 +767,8 @@ local function list_lines(self)
       elseif it.group == "working" then
         add(i, bar, { colour, mark .. " " }, title)
         add(i, bar, { dim, "  " .. it.key .. "  " .. what .. (oracles(it) and "  ·  " .. oracles(it) or "") })
+      elseif it.group == "owed" then
+        add(i, bar, { colour, mark .. " " }, { plain, it.key }, { dim, "  " .. what .. (when ~= "" and "  ·  " .. when or "") .. "  " }, title)
       else
         add(i, bar, { colour, mark .. " " }, { dim, it.key .. "  " }, title, { dim, "  " .. what })
       end
@@ -821,11 +830,11 @@ end
 -- The first line: the views, the one shown in bold, and what it holds.
 local function draw_header(self, frame, w)
   local view, cache = self.state.view or "queue", self.cache
-  local mine = 0
-  for _, it in ipairs(cache.items or {}) do if it.group == "needs you" or it.group == "review" then mine = mine + 1 end end
+  local yours = 0
+  for _, it in ipairs(cache.items or {}) do if mine(it) then yours = yours + 1 end end
   local pieces, taken = {}, 0
   for _, v in ipairs(VIEWS) do
-    local name = v[2] .. (v[1] == "queue" and mine > 0 and " " .. mine or "")
+    local name = v[2] .. (v[1] == "queue" and yours > 0 and " " .. yours or "")
     pieces[#pieces + 1] = { v[1] == view and bold or dim, name }
     pieces[#pieces + 1] = { plain, "   " }
     taken = taken + rex.text.width(name) + 3
@@ -881,9 +890,11 @@ function Queue:draw(frame)
   elseif self.state.view == "today" then foot = { dim, (it and "enter go  o open  space read  " or "") .. "tab views  ? keys" }
   elseif lists then foot = { dim, (it and "enter dispatch  o open  space read  " or "") .. "/ filter  m mine  tab views  ? keys" }
   elseif not it or it.kind == "fold" then foot = { dim, "enter lists them  tab views  ? keys" }
+  elseif it.group == "owed" then
+    foot = { dim, (it.drafted and "> submit the draft" or "> have it drafted") .. "  o open  x not now  space read  tab views  ? keys" }
   else
     foot = { dim, "enter go  " .. (it.kind == "pr" and "o open" or agents.on_prompt(it) and "y yes  n no" or "f reply")
-      .. ((it.group == "needs you" or it.group == "review") and "  x reviewed" or "") .. "  space read  tab views  ? keys" }
+      .. (mine(it) and "  x reviewed" or "") .. "  space read  tab views  ? keys" }
   end
   put(frame, 1, h, w, { foot })
 end

@@ -1,8 +1,10 @@
 package github_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"foreman/internal/github"
 	"foreman/internal/github/githubtest"
@@ -65,5 +67,64 @@ func TestDiscussionMarkdown(t *testing.T) {
 	}
 	if md := github.DiscussionMarkdown(github.PrDiscussion{}); !strings.Contains(md, "## Unresolved review threads\n\n_None._") {
 		t.Errorf("an empty discussion:\n%s", md)
+	}
+}
+
+// When a PR asked for my review: of me by name, else of my team, else since it was made.
+func TestAskedAt(t *testing.T) {
+	for _, tc := range []struct{ name, events, want string }{
+		{"by name", `{"createdAt":"2026-12-18T10:00:00Z","requestedReviewer":{"login":"Me"}},{"createdAt":"2026-12-19T10:00:00Z","requestedReviewer":{"slug":"fld"}}`, "2026-12-18T10:00:00Z"},
+		{"again", `{"createdAt":"2026-12-18T10:00:00Z","requestedReviewer":{"login":"me"}},{"createdAt":"2026-12-20T10:00:00Z","requestedReviewer":{"login":"me"}}`, "2026-12-20T10:00:00Z"},
+		{"of my team, then someone else", `{"createdAt":"2026-12-18T10:00:00Z","requestedReviewer":{"slug":"fld"}},{"createdAt":"2026-12-19T10:00:00Z","requestedReviewer":{"login":"ana"}}`, "2026-12-18T10:00:00Z"},
+		{"unsaid", `{"createdAt":"2026-12-19T10:00:00Z","requestedReviewer":null}`, "2026-12-17T10:00:00Z"},
+	} {
+		var p github.PrNode
+		if err := json.Unmarshal([]byte(`{"createdAt":"2026-12-17T10:00:00Z","timelineItems":{"nodes":[`+tc.events+`]}}`), &p); err != nil {
+			t.Fatal(err)
+		}
+		if got := p.AskedAt("me").Format(time.RFC3339); got != tc.want {
+			t.Errorf("%s: %s, want %s", tc.name, got, tc.want)
+		}
+	}
+}
+
+// A comment stays where the diff shows its line, on the side it names; another goes to the body.
+func TestReviewDraftOnDiff(t *testing.T) {
+	const diff = `diff --git a/a.ts b/a.ts
+--- a/a.ts
++++ b/a.ts
+@@ -10,3 +10,4 @@ func x
+ ten
+-eleven
++--- a/not-a-file
++twelve
+ thirteen
+\ No newline at end of file
+diff --git a/gone.ts b/gone.ts
+--- a/gone.ts
++++ /dev/null
+@@ -1 +0,0 @@
+-only
+`
+	d := github.ReviewDraft{Body: "Fine.", Comments: []github.ReviewComment{
+		{Path: "a.ts", Line: 12, StartLine: 11, Body: "both"},
+		{Path: "a.ts", Line: 13, StartLine: 2, Body: "context"},
+		{Path: "a.ts", Line: 11, Side: "left", Body: "removed"},
+		{Path: "gone.ts", Line: 1, Side: "LEFT", Body: "deleted"},
+		{Path: "a.ts", Line: 14, Body: "past the hunk"},
+		{Path: "b.ts", Line: 1, Body: "another file"},
+	}}.OnDiff(diff)
+	var got []string
+	for _, c := range d.Comments {
+		got = append(got, c.Body+" "+c.Side)
+	}
+	if want := "both RIGHT, context RIGHT, removed LEFT, deleted LEFT"; strings.Join(got, ", ") != want {
+		t.Errorf("on the diff: %q, want %s", got, want)
+	}
+	if d.Comments[0].StartLine != 11 || d.Comments[1].StartLine != 0 {
+		t.Errorf("starts at %d and %d", d.Comments[0].StartLine, d.Comments[1].StartLine)
+	}
+	if want := "Fine.\n\nOn lines outside the diff:\n\n- `a.ts:14`: past the hunk\n- `b.ts:1`: another file"; d.Body != want {
+		t.Errorf("body %q, want %q", d.Body, want)
 	}
 }

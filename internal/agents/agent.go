@@ -72,8 +72,9 @@ func Args(agent, effort string) []string {
 	case "Claude (yolo)":
 		cmd = append(cmd, "--dangerously-skip-permissions")
 	}
-	// foreman oracle without a permission prompt: a prompt would park a result on me.
-	cmd = append(cmd, "--allowedTools", "Bash(foreman oracle:*)")
+	// Without a permission prompt, which would park a result on me: recording an oracle, and leaving a
+	// review pending, which foreman refuses an agent I didn't dispatch for it.
+	cmd = append(cmd, "--allowedTools", "Bash(foreman oracle:*)", "Bash(foreman draft-review:*)")
 	// The report and evidence go outside the working directory.
 	return append(cmd, "--add-dir", paths.EvidenceRoot)
 }

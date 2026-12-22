@@ -300,6 +300,27 @@ func reportSection(key string, implementing bool) []string {
 	)
 }
 
+// DraftFile is where a review's agent writes the review foreman draft-review leaves on the PR.
+func DraftFile(key string) string { return filepath.Join(state.EvidenceDir(key), "review.json") }
+
+// draftSection tells a review's agent how to leave its findings on the PR for me to submit.
+func draftSection(key, author string) []string {
+	return []string{
+		"",
+		"## Drafting the review",
+		"",
+		"Write the review to `" + DraftFile(key) + "`:",
+		"",
+		"```json",
+		`{"body": "the PR as a whole, in a few sentences", "comments": [{"path": "src/a.ts", "line": 12, "body": "what is wrong here"}]}`,
+		"```",
+		"",
+		"`line` is the line in the PR's version of the file. For a line the PR removed add `\"side\": \"LEFT\"` and give its number in the base, and for several lines add `startLine`. Comment on lines the diff shows; one elsewhere ends up in the body.",
+		"Write each comment as I would say it to " + author + ": what is wrong, why it matters and the fix you suggest, in a sentence or two. Leave out what you couldn't confirm in the code and what a linter catches. With nothing to say on a line, leave `comments` empty.",
+		"Then run `foreman draft-review`. It leaves the review on the PR as a pending one of mine, which only I see. If it fails, say why in the report and leave the PR as it is.",
+	}
+}
+
 // PublishesFix is whether an agent fixing a PR finishes the job once the build, tests and linters
 // are green: pushes without force, answers and resolves the review threads it fixed, and corrects
 // the PR description. Only on a PR of mine, on a branch of its own: on someone else's, or on a

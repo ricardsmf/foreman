@@ -6,6 +6,7 @@ package cli
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -27,10 +28,12 @@ import (
 	"foreman/internal/today"
 )
 
-const CommandsUsage = `usage: foreman agents [--json] [--prs] [--upkeep]
-                                          every dispatched agent, by queue group. --upkeep: do what the
-                                          queue does as it reads, too: log new reports and, with --prs,
-                                          the PRs that opened or ended, and clean up after those
+const CommandsUsage = `usage: foreman agents [--json] [--prs | --last-prs] [--upkeep]
+                                          every dispatched agent, by queue group. --prs: my open PRs too,
+                                          and those that ask for my review; --last-prs: as --prs --upkeep
+                                          last loaded them. --upkeep: do what the queue does as it reads,
+                                          too: log new reports and, with --prs, the PRs that opened or
+                                          ended, and clean up after those
        foreman repos [--json] [--in DIR] [--origin URL]
                                           the repos a dispatch takes, each with the agent it starts
                                           on; the one DIR is in (default: this directory) reads here,
@@ -46,6 +49,9 @@ const CommandsUsage = `usage: foreman agents [--json] [--prs] [--upkeep]
                                           from an agent: record the result of running the oracle NAME, which
                                           my queue counts (3/5 green). --stays-green: nothing can make it
                                           red first, as for a refactor
+       foreman draft-review               from the agent of a review dispatched with --draft: leave what it wrote
+                                          to review.json, beside its report, on the PR as a pending review of
+                                          mine. It never submits one
        foreman wait [--timeout D] KEY     block until the agent stops working (default 30m); print
                                           KEY and its state, then why it stopped, by exit code:
                                           0 done (idle, done, closed): the report's first line
@@ -75,7 +81,7 @@ const CommandsUsage = `usage: foreman agents [--json] [--prs] [--upkeep]
        foreman codiff KEY                 that diff in codiff, right of the agent's pane
        foreman evidence KEY               its screenshots, videos and captures in a browser beside this pane
        foreman log [--dispatch ID] KEY    what the event log has of KEY's last dispatch, or of ID
-       foreman reviewed [--pr] KEY        take the agent, or with --pr my PR, out of what waits on me until
+       foreman reviewed [--pr] KEY        take the agent, or with --pr a PR, out of what waits on me until
                                           it has something new, as x in the queue
        foreman resume KEY                 reopen a closed agent on its latest conversation; print its session
        foreman close [--now] KEY          close the agent's session (--now: even while it works)
@@ -103,7 +109,7 @@ any case.`
 type agentInfo struct {
 	Key   string `json:"key"`
 	Kind  string `json:"kind"`  // ticket, review, fix, task, pr
-	Group string `json:"group"` // needs you, review, working, waiting, idle, closed
+	Group string `json:"group"` // needs you, review, owed, working, waiting, idle, closed
 	// State is what the agent reports to Rex (working, blocked, error, done, idle, open), or
 	// closed when its session is.
 	State string `json:"state"`
@@ -137,7 +143,10 @@ type agentInfo struct {
 	URL     string            `json:"url,omitempty"`    // a PR's
 	Status  string            `json:"status,omitempty"` // a PR's: approved, changes, conflict…
 	News    string            `json:"news,omitempty"`   // what someone else did on a PR that I haven't seen
-	Since   *time.Time        `json:"since,omitempty"`  // when a PR was made, or left draft
+	// Since is when a PR was made, or left draft, or when one asked for my review.
+	Since *time.Time `json:"since,omitempty"`
+	// Drafted is the page of the pending review an agent left on the PR.
+	Drafted string `json:"drafted,omitempty"`
 }
 
 // An agentPort is a TCP port the agent's session listens on, the program that holds it and where
@@ -160,7 +169,7 @@ func AgentInfoOf(it queue.Item, s state.State) agentInfo {
 		Key: it.Key, Kind: KindName(it), Group: GroupNames[it.Group], State: cmp.Or(it.Agent, "closed"),
 		Title: it.Title, Session: it.Session, Pane: it.Block, WaitsFor: it.Waits, Dir: it.Dir, Report: it.Report,
 		Screenshots: it.Shots, Videos: it.Videos, Oracles: it.Oracles, Agent: s.Dispatched[it.Key].Agent,
-		Doing: it.Doing, Repo: it.Repo, InPr: it.InPr, Kept: it.Kept,
+		Doing: it.Doing, Repo: it.Repo, InPr: it.InPr, Kept: it.Kept, Drafted: it.Drafted,
 	}
 	if it.Kind == queue.PrItem {
 		since := it.When
@@ -212,9 +221,13 @@ func RunAgents(argv []string, out io.Writer) error {
 	fs := newFlags("agents")
 	asJSON := fs.Bool("json", false, "")
 	withPrs := fs.Bool("prs", false, "")
+	withLast := fs.Bool("last-prs", false, "")
 	upkeep := fs.Bool("upkeep", false, "")
 	if _, err := parseFlags(fs, argv, 0); err != nil {
 		return err
+	}
+	if *withPrs && *withLast {
+		return usageError(errors.New("--prs and --last-prs don't go together"))
 	}
 	place.SyncHosts(state.Load())
 	sessions, err := rex.AgentSessions()
@@ -223,9 +236,11 @@ func RunAgents(argv []string, out io.Writer) error {
 	}
 	var prs []github.Pr
 	if *withPrs {
-		if prs, _, err = github.OpenPrs(); err != nil {
+		if prs, _, err = openPrs(); err != nil {
 			return fmt.Errorf("PRs: %w", err)
 		}
+	} else if *withLast {
+		prs = lastPrs()
 	}
 	if *upkeep {
 		keepAgents(sessions)
@@ -357,7 +372,7 @@ func ParseArgs(argv []string) (jql, title string) {
 	return fmt.Sprintf("project = %s AND statusCategory != Done ORDER BY updated DESC", project), project + " open tickets"
 }
 
-var GroupNames = map[queue.Group]string{queue.NeedsYou: "needs you", queue.ToReview: "review", queue.Working: "working", queue.Waiting: "waiting", queue.Idle: "idle", queue.Closed: "closed"}
+var GroupNames = map[queue.Group]string{queue.NeedsYou: "needs you", queue.ToReview: "review", queue.Owed: "owed", queue.Working: "working", queue.Waiting: "waiting", queue.Idle: "idle", queue.Closed: "closed"}
 
 // addSeen gives each agent with an open session its seen token, reading the panes side by side.
 // An agent whose pane can't be read gets none.

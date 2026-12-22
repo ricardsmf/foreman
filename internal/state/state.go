@@ -45,6 +45,10 @@ type Dispatched struct {
 	// Kept is why its worktree stayed when its PR ended, which cleanup.Auto would have removed:
 	// "uncommitted changes", "agent working"…
 	Kept string `json:"kept,omitempty"`
+	// Drafts is whether a review's agent may leave what it found on the PR as a pending review of
+	// mine, and Drafted that review's page once it has.
+	Drafts  bool   `json:"drafts,omitempty"`
+	Drafted string `json:"drafted,omitempty"`
 	// Host is the agent host it runs on, "" for this machine. Dir is then a path there, and Branch
 	// the branch its worktree is on, Repo the repo's checkout here, which its commits are fetched
 	// into (hostWorkRef), and HostEvidence its evidence directory there.

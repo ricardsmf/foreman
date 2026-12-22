@@ -26,6 +26,8 @@ type PrDispatch struct {
 	Context string
 	// Fix has the agent fix the PR on its branch rather than review it.
 	Fix bool
+	// Draft has a review's agent leave what it found on the PR as a pending review of mine.
+	Draft bool
 	// Title names a fix in its session and the queue; empty takes the PR's title.
 	Title string
 }
@@ -119,10 +121,20 @@ func dispatchReview(ctx context.Context, jira *jira.Jira, d PrDispatch, progress
 		"1. **Understand.** Read the repo's AGENTS.md / CLAUDE.md, the PR description"+acceptance+", and the code around each change.",
 		"2. **Review** the diff for correctness, missed cases, regressions, security, tests, and fit with the codebase's conventions"+against+".",
 		"3. **Verify** where it helps: run the tests and linters that cover the changed code. Don't edit tracked files.",
-		"4. **Report**: a verdict, then findings ordered by severity, each with `file:line`, what is wrong and a suggested fix. Separate blocking issues from nits. Write it as described below and end your final message with it.",
-		"",
-		"Do not commit, push, comment on, approve or request changes on the PR, or touch the Jira ticket. I'll post the review myself.",
 	)
+	report := "**Report**: a verdict, then findings ordered by severity, each with `file:line`, what is wrong and a suggested fix. Separate blocking issues from nits. Write it as described below and end your final message with it."
+	if d.Draft {
+		lines = append(lines,
+			"4. **Draft the review**, as described below.",
+			"5. "+report,
+			"",
+			"Do not commit, push, or touch the Jira ticket, and leave everything else on the PR to me: don't comment on it, approve it, request changes or submit the review. I edit the draft and submit it.",
+		)
+		lines = append(lines, draftSection(pr.Key, v.Author.Login)...)
+	} else {
+		lines = append(lines, "4. "+report, "",
+			"Do not commit, push, comment on, approve or request changes on the PR, or touch the Jira ticket. I'll post the review myself.")
+	}
 	lines = append(lines, reportSection(pr.Key, false)...)
 
 	if err := evidence.Reset(pr.Key); err != nil {
@@ -133,7 +145,7 @@ func dispatchReview(ctx context.Context, jira *jira.Jira, d PrDispatch, progress
 		return "", err
 	}
 	// A review changes no code, so it has no work to diff from a start.
-	MarkDispatched(pr.Key, v.Title, cwd, session, d.Agent, d.Effort, "")
+	recordDispatch(pr.Key, state.Dispatched{Dir: cwd, Session: session, Agent: d.Agent, Effort: d.Effort, Title: v.Title, Drafts: d.Draft})
 	return fmt.Sprintf("✓ %s is reviewing %s in session %s · %s", d.Agent, pr.Key, name, paths.Tilde(cwd)), nil
 }
 

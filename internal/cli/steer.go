@@ -21,8 +21,7 @@ var myPrs = func() ([]github.Pr, error) {
 	return prs, err
 }
 
-// RunReviewed takes an agent, or with --pr a PR of mine, out of what waits on me until it has
-// something new.
+// RunReviewed takes an agent, or with --pr a PR, out of what waits on me until it has something new.
 func RunReviewed(argv []string, out io.Writer) error {
 	fs := newFlags("reviewed")
 	pr := fs.Bool("pr", false, "")
@@ -43,7 +42,7 @@ func RunReviewed(argv []string, out io.Writer) error {
 			}
 		}
 		if !found {
-			return fmt.Errorf("%s is no open PR of yours", args[0])
+			return fmt.Errorf("%s is no open PR of yours, nor one that asks for your review", args[0])
 		}
 	} else if _, it, err = lookup(args[0]); err != nil {
 		return err
