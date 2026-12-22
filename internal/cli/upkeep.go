@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -58,9 +59,31 @@ func keepPrs(prs []github.Pr, says io.Writer) {
 		})
 	}
 	eventlog.NoteOwnPrsEnded(eventlog.GoneOwnPrs(s, prs))
+	keepOnMain(time.Now())
 	if said := cleanup.Auto(prs); said != "" {
 		fmt.Fprintln(says, upkeepSays+said)
 	}
+}
+
+// mainFor is how long after its merge a PR is still looked for on main.
+const mainFor = 30 * 24 * time.Hour
+
+// onMain is github.OnMain, replaced in tests.
+var onMain = github.OnMain
+
+// keepOnMain logs the merged PRs that have reached main. What GitHub can't say now it is asked again
+// at the next load.
+func keepOnMain(now time.Time) {
+	merges := eventlog.AwaitingMain(eventlog.Read(), now.Add(-mainFor))
+	if len(merges) == 0 {
+		return
+	}
+	var keys []string
+	for _, m := range merges {
+		keys = append(keys, eventlog.PrMerged(m))
+	}
+	on, _ := onMain(keys)
+	eventlog.NoteOnMain(slices.DeleteFunc(merges, func(m eventlog.Entry) bool { return !on[eventlog.PrMerged(m)] }))
 }
 
 // keepTickets logs the dispatched tickets that are Done, and drops from the queue the closed agents
@@ -90,7 +113,7 @@ func lastPrs() []github.Pr {
 // keepGlance writes the glance when it says something new or the one there is about to go stale.
 func keepGlance(g queue.Glance, now time.Time) {
 	if old := ReadGlance(); old != nil && now.Sub(old.At) < queue.GlanceKept/4 {
-		same := slices.Equal(old.Needs, g.Needs) && slices.Equal(old.Review, g.Review) && len(old.Prs) == len(g.Prs)
+		same := slices.Equal(old.Needs, g.Needs) && slices.Equal(old.Review, g.Review) && len(old.Prs) == len(g.Prs) && maps.Equal(old.Stages, g.Stages)
 		for k, p := range g.Prs {
 			same = same && old.Prs[k] == p
 		}

@@ -6,6 +6,7 @@ package eventlog
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -56,13 +57,16 @@ const (
 	KindPrOpened        = "pr-opened"
 	KindCleanedUp       = "cleaned-up"
 	// KindReply is a message I had foreman type into the agent's pane: m's merge, t's threads.
-	KindReply = "reply"
+	KindReply  = "reply"
+	kindMerged = "pr-merged"
+	// KindOnMain is the merge of a dispatch's PR reaching the repo's main branch.
+	KindOnMain = "on-main"
 	// KindDrafted is a review's agent leaving its findings on the PR, pending until I submit them.
 	KindDrafted = "review-drafted"
 )
 
 // endedKinds name the event for each of finished's reasons.
-var endedKinds = map[string]string{"merged": "pr-merged", "closed": "pr-closed", "done": "ticket-done"}
+var endedKinds = map[string]string{"merged": kindMerged, "closed": "pr-closed", "done": "ticket-done"}
 
 func eventsFile() string { return filepath.Join(filepath.Dir(paths.StateFile), "events.jsonl") }
 
@@ -228,7 +232,7 @@ func NotePrs(s state.State, prs []github.Pr) state.State {
 		for key, p := range seen {
 			if d, ok := s.Dispatched[key]; ok && d.Pr != p.Key {
 				events = append(events, Entry{Key: key, Dispatch: d.ID, By: ByForeman, Kind: KindPrOpened, Text: p.Key + " " + p.URL})
-				s.Change(key, func(d *state.Dispatched) { d.Pr, d.PrEnded = p.Key, "" })
+				s.Change(key, func(d *state.Dispatched) { d.Pr, d.PrEnded, d.OnMain = p.Key, "", false })
 			}
 		}
 	})
@@ -317,6 +321,47 @@ func NoteOwnPrsEnded(gone map[string]state.Dispatched) {
 		if err == nil && event != nil {
 			_ = Write(*event)
 		}
+	}
+}
+
+// PrMerged is the PR a merged event is of: the one it names, else the one a fix's key does.
+func PrMerged(e Entry) string { return cmp.Or(e.Text, strings.TrimPrefix(e.Key, state.FixPrefix)) }
+
+// AwaitingMain are the merges logged after since, of PRs of mine, that the log doesn't say have
+// reached main.
+func AwaitingMain(events []Entry, since time.Time) []Entry {
+	type merge struct{ key, dispatch, pr string }
+	reached := map[merge]bool{}
+	for _, e := range events {
+		if e.Kind == KindOnMain {
+			reached[merge{e.Key, e.Dispatch, e.Text}] = true
+		}
+	}
+	var out []Entry
+	for _, e := range events {
+		if e.Kind == kindMerged && !state.IsReview(e.Key) && e.At.After(since) && !reached[merge{e.Key, e.Dispatch, PrMerged(e)}] {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// NoteOnMain logs that those merges have reached main, and marks the dispatches still here.
+func NoteOnMain(merges []Entry) {
+	if len(merges) == 0 {
+		return
+	}
+	var events []Entry
+	_, err := state.Update(func(s *state.State) {
+		for _, m := range merges {
+			events = append(events, Entry{Key: m.Key, Dispatch: m.Dispatch, By: ByForeman, Kind: KindOnMain, Text: PrMerged(m)})
+			if d, ok := s.Dispatched[m.Key]; ok && d.ID == m.Dispatch && (d.PrEnded == "merged" || d.Ended == "merged") {
+				s.Change(m.Key, func(d *state.Dispatched) { d.OnMain = true })
+			}
+		}
+	})
+	if err == nil {
+		_ = Write(events...)
 	}
 }
 

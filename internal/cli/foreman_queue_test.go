@@ -114,6 +114,44 @@ func TestQueueBlockReviewsOwed(t *testing.T) {
 	}
 }
 
+// > has foreman bring the change to its next stage, asking again before what others see, and opens the
+// form on a fix when no agent is on the PR's branch.
+func TestQueueBlockNext(t *testing.T) {
+	step := func(do, says string, twice bool) map[string]any {
+		return map[string]any{"do": do, "says": says, "twice": twice}
+	}
+	built := queued("FLD-1", "review", "done", "report", "/r", "stage", "built")
+	built["next"] = step("check", "have it run its oracles", false)
+	h := queueBlock(t, nil, built)
+	wantHas(t, h.draw(), "✓ FLD-1  built", "scoped › built › checked › PR › in review › merged › on main", "> have it run its oracles")
+	if got := h.press(">"); !slices.Equal(h.ran, []string{"next check FLD-1"}) || !strings.Contains(got, "✓ Told FLD-1") {
+		t.Errorf("ran %q:\n%s", h.ran, got)
+	}
+
+	draft := map[string]any{"key": "app#7", "kind": "pr", "group": "waiting", "title": "A PR", "waitsFor": "draft", "url": "https://x/7", "stage": "PR",
+		"next": step("ready", "mark #7 ready for review", true)}
+	h = queueBlock(t, []map[string]any{draft})
+	wantHas(t, h.press(">"), "> again: mark #7 ready for review")
+	if len(h.ran) != 0 {
+		t.Errorf("one > ran %q", h.ran)
+	}
+	// What the row does now isn't what the first > asked about.
+	draft["next"] = step("ci", "have its CI fixed", true)
+	h.press("ctrl+r")
+	if h.press(">"); len(h.ran) != 0 {
+		t.Errorf("> on another step ran %q", h.ran)
+	}
+	h.nobody = true
+	wantHas(t, h.press(">"), "merge it in")
+	if !slices.Equal(h.ran, []string{"next ci app#7"}) || h.self.RawGetString("cache").(*lua.LTable).RawGetString("form") == lua.LNil {
+		t.Errorf("ran %q; want the form on a fix", h.ran)
+	}
+
+	asks := queued("FLD-2", "review", "done", "report", "/r", "stage", "built", "asks", "Which one?")
+	h = queueBlock(t, nil, asks)
+	wantHas(t, h.press(">"), "✓ FLD-2  has a question", "FLD-2 has no next step now")
+}
+
 func TestQueueBlockKeys(t *testing.T) {
 	review := queued("FLD-2", "review", "done", "report", "/r", "seen", "done-1")
 	for _, tc := range []struct {

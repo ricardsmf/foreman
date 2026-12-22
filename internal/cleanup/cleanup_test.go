@@ -66,10 +66,10 @@ func TestCleanupListsClosedTasks(t *testing.T) {
 	testkit.Git(t, repo, "commit", "-q", "--allow-empty", "-m", "base")
 	testkit.Git(t, repo, "worktree", "add", "-q", worktree)
 
-	if _, ok, err := Check(context.Background(), nil, "task:repo-1", worktree, "", true); ok || err != nil {
+	if _, ok, err := Check(context.Background(), nil, "task:repo-1", state.Dispatched{Dir: worktree}, true); ok || err != nil {
 		t.Errorf("open session: candidate %t, %v", ok, err)
 	}
-	c, ok, err := Check(context.Background(), nil, "task:repo-1", worktree, "", false)
+	c, ok, err := Check(context.Background(), nil, "task:repo-1", state.Dispatched{Dir: worktree}, false)
 	if !ok || err != nil || c.Reason != "session closed" || c.Main || c.Dirty {
 		t.Errorf("closed session: %+v, %t, %v", c, ok, err)
 	}

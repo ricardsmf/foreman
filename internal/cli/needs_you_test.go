@@ -114,7 +114,7 @@ func newLuaBlock(t *testing.T, file string, agents ...map[string]any) *stripHost
 				if errs != "" && errs != h.notes {
 					code = "1\n"
 				}
-				if h.nobody && strings.Contains(argv[4], " tell ") {
+				if h.nobody && (strings.Contains(argv[4], " tell ") || strings.Contains(argv[4], " next ")) {
 					code = "3\n"
 				}
 				if err := os.MkdirAll(env["JOB_DIR"], 0o755); err != nil {
@@ -225,6 +225,12 @@ func (h *stripHost) run(argv []string, env map[string]string) (stdout, stderr st
 		return "session:" + env["KEY"] + "\n", ""
 	case `"$FOREMAN_BIN" tell merge-base "$KEY"`, `"$FOREMAN_BIN" tell threads "$KEY"`:
 		h.ran = append(h.ran, strings.Join(strings.Fields(argv[2])[1:3], " ")+" "+env["KEY"])
+		if h.nobody {
+			return "merge it in\n", "no agent is on the branch"
+		}
+		return "✓ Told FLD-1\n", ""
+	case `"$FOREMAN_BIN" next --step "$STEP" "$KEY"`:
+		h.ran = append(h.ran, "next "+env["STEP"]+" "+env["KEY"])
 		if h.nobody {
 			return "merge it in\n", "no agent is on the branch"
 		}

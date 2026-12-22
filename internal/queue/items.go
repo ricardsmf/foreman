@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"foreman/internal/eventlog"
 	"foreman/internal/evidence"
 	"foreman/internal/git"
 	"foreman/internal/github"
@@ -63,8 +62,12 @@ type Item struct {
 	Shots   int // images and terminal captures
 	Videos  int
 	Pr      *github.Pr
-	// InPr is the open PR of mine whose head is the commit the agent's worktree is on: its work is
-	// there to review, so its report no longer waits on me.
+	// Stage is how far its change has come, and Next what brings it further, "" to do for nothing.
+	Stage Stage
+	Next  Step
+	// OnPr is the open PR of mine on the agent's branch, and InPr that PR's key while it holds the
+	// agent's work: that is there to review, so its report no longer waits on me.
+	OnPr *github.Pr
 	InPr string
 	// Kept is why its worktree stayed when its PR ended (Dispatched.Kept).
 	Kept string
@@ -222,17 +225,6 @@ func PrWait(p github.Pr, on *github.Pr) (Group, string) {
 // onCommit is a status naming the commit it speaks of, which the PR's row has no use for.
 var onCommit = regexp.MustCompile(` on [0-9a-f]{7,40}\b`)
 
-// PrHolding is the open PR of mine that holds the dispatch's work: its branch is the one the agent
-// works on, in the same repo, and its head the commit the agent has reached, so nothing of it is
-// still unpushed. Where those are is the dispatch's place's to say.
-func PrHolding(prs []github.Pr, key string, d state.Dispatched) string {
-	repo, branch, head := place.Of(d).Work(key, d)
-	if p, ok := eventlog.PrOnBranch(prs, repo, branch); ok && head != "" && p.Head == head {
-		return p.Key
-	}
-	return ""
-}
-
 // cutLast cuts s around the last sep.
 func cutLast(s, sep string) (before, after string, found bool) {
 	if i := strings.LastIndex(s, sep); i >= 0 {
@@ -255,6 +247,7 @@ func Listed(names []string, n int) string {
 // stack.
 func Items(s state.State, sessions []rex.Session, prs []github.Pr) []Item {
 	var items []Item
+	stacks := StackOrder(prs)
 	reviewing := map[string]bool{}
 	for key, d := range s.Dispatched {
 		it := Item{Kind: AgentItem, Key: key, Title: d.Title, Session: d.Session, Dir: d.Dir, Kept: d.Kept, Drafted: d.Drafted, Host: d.Host}
@@ -288,15 +281,21 @@ func Items(s state.State, sessions []rex.Session, prs []github.Pr) []Item {
 		repo, _, head := place.Of(d).Work(key, d)
 		it.Oracles = evidence.ReadOracles(key, repo, head)
 		reviewed := evidence.Told(s.Dismissed[key], it.Sig)
-		if !it.Review() {
-			it.InPr = PrHolding(prs, key, d)
+		if it.Stage, it.OnPr = StageOf(key, d, it.Oracles, prs); it.Stage.inPr() {
+			it.InPr = it.OnPr.Key
+		}
+		if it.OnPr != nil {
+			it.Next = nextOf(it, stacks[it.OnPr.Key].Parent)
+		} else {
+			it.Next = nextOf(it, nil)
 		}
 		switch {
 		case it.Urgent() && !reviewed:
 			it.Group = NeedsYou
 		case it.Agent == "working":
 			it.Group = Working
-		case it.Report != "" && !reviewed && it.InPr == "":
+		// What it asks waits on me wherever its work is.
+		case it.Report != "" && !reviewed && (it.InPr == "" || it.Asks != ""):
 			it.Group = ToReview
 		case it.Agent != "":
 			it.Group = Idle
@@ -306,7 +305,6 @@ func Items(s state.State, sessions []rex.Session, prs []github.Pr) []Item {
 		reviewing[key] = it.Review() && (it.Group == Working || it.Pending())
 		items = append(items, it)
 	}
-	stacks := StackOrder(prs)
 	for _, p := range prs {
 		if asksReview(p) {
 			it := Item{Kind: PrItem, Group: Owed, Key: p.Key, Title: p.Summary, Pr: &p, When: p.Since,
@@ -327,6 +325,10 @@ func Items(s state.State, sessions []rex.Session, prs []github.Pr) []Item {
 		st := stacks[p.Key]
 		it := Item{Kind: PrItem, Key: p.Key, Title: p.Summary, Pr: &p, When: p.Since, Order: st.Order}
 		it.Group, it.Wait = PrWait(p, st.Parent)
+		it.Next = prNext(p, st.Parent)
+		if it.Stage = InReview; p.Draft {
+			it.Stage = PrDraft
+		}
 		if st.Parent != nil {
 			it.On = st.Parent.Key
 		}
@@ -454,6 +456,9 @@ func itemState(it Item) (string, string) {
 		return tui.Fg(tui.Overlay, "○"), tui.Fg(tui.Overlay, what)
 	}
 	what := "done"
+	if it.Stage == Built || it.Stage == Checked {
+		what = it.Stage.String()
+	}
 	if it.Review() {
 		what = "reviewed"
 	}
@@ -466,6 +471,9 @@ func itemState(it Item) (string, string) {
 	// Its work is in a PR of mine, which the queue lists: the row says which.
 	if _, n, ok := strings.Cut(it.InPr, "#"); ok {
 		what = "in #" + n
+	}
+	if it.Asks != "" {
+		what = "has a question"
 	}
 	// Its PR is over, but its worktree stayed: the row says why, as ^x does.
 	if it.Kept != "" {

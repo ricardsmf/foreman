@@ -72,12 +72,13 @@ func keyURL(key string) string {
 }
 
 // inProgress are the dispatches with something still going on: an open session, or a report or
-// a question that waits on me. One whose PR merged, or that is over, is done whatever it shows.
+// a question that waits on me. One whose change is over is done whatever it
+// shows, but for a ticket whose PR was closed without merging: that is still to do.
 func inProgress(s state.State, items []queue.Item) []Row {
 	rows := []Row{}
 	for _, it := range items {
 		d, ok := s.Dispatched[it.Key]
-		if it.Kind != queue.AgentItem || !ok || it.Group == queue.Closed || d.Ended != "" || d.PrEnded == "merged" {
+		if it.Kind != queue.AgentItem || !ok || it.Group == queue.Closed || it.Stage.Over() && d.PrEnded != "closed" {
 			continue
 		}
 		_, what := queue.ItemLabel(it)
@@ -106,7 +107,7 @@ func upNext(s state.State, issues []jira.Issue) []Row {
 }
 
 // doneSince are the dispatches the log says got done since since, newest first: a ticket done,
-// a PR of mine merged. One dispatch is one row, whatever of the two happened to it. A review's
+// a PR of mine merged, that merge on main. One dispatch is one row, whatever of those happened to it. A review's
 // PR merging is someone else's work done.
 func doneSince(s state.State, events []eventlog.Entry, since time.Time) []Row {
 	type run struct{ key, dispatch string }
@@ -126,7 +127,11 @@ func doneSince(s state.State, events []eventlog.Entry, since time.Time) []Row {
 			what = "ticket done"
 		case "pr-merged":
 			if !state.IsReview(e.Key) {
-				what = cmp.Or(e.Text, strings.TrimPrefix(e.Key, state.FixPrefix)) + " merged"
+				what = eventlog.PrMerged(e) + " merged"
+			}
+		case eventlog.KindOnMain:
+			if what = queue.OnMain.String(); rows[r] == nil {
+				what = e.Text + " " + what
 			}
 		}
 		if what == "" || e.At.Before(since) {

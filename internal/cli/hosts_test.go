@@ -166,8 +166,8 @@ func TestHostWorkComesBack(t *testing.T) {
 		t.Errorf("%s is at %s, want %s", ref, at, head)
 	}
 	pr := github.Pr{Key: "tool#3", Mine: true, Branch: d.Branch, Checkout: repo, Head: head}
-	if got := queue.PrHolding([]github.Pr{pr}, "task:tool-1", d); got != "tool#3" {
-		t.Errorf("held by %q", got)
+	if stage, on := queue.StageOf("task:tool-1", d, nil, []github.Pr{pr}); stage != queue.InReview || on.Key != "tool#3" {
+		t.Errorf("%s, in %v", stage, on)
 	}
 	it, err := findItem(queue.Items(state.Load(), nil, []github.Pr{pr}), "task:tool-1")
 	if err != nil {

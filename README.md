@@ -126,7 +126,7 @@ On the queue:
 | `y` `n` | answer the prompt the agent waits on, by the strip's rules: all of it in view, and still in the pane |
 | `f` | reply, held to what the pane showed unless the agent is working; refused on a prompt |
 | `x` | mark reviewed (`foreman reviewed`); on a review you owe, leave it out until it is asked for again |
-| `>` | on a review you owe, have an agent [draft it](#drafting-a-review); with a draft there, open it to submit |
+| `>` | bring its change to the next [stage](#stages), as the last line says; on a review you owe, have an agent [draft it](#drafting-a-review), and with a draft there, open it to submit |
 | `K` twice | close the session (`foreman close`), or drop a closed agent |
 | `c` | list the closed agents, or fold them |
 | `d` | its diff, in git's pager in a pane beside the block (`foreman diff`) |
@@ -136,7 +136,7 @@ On the queue:
 | `m` | have the agent on a PR that [conflicts](#a-pr-that-conflicts) merge its base in |
 | `T` | have the agent on a PR with [review threads](#a-pr-with-review-threads) address them |
 
-With no agent on the PR's branch, `m` and `T` open the form on a fix.
+With no agent on the PR's branch, `m`, `T` and `>` open the form on a fix.
 
 On today, `enter` goes to the agent of a dispatch in progress, opens the form on a ticket up next and
 the page of what is done; `s` goes to the agent. On the stats, `←``→` turn to today, 7 days or 30
@@ -368,7 +368,9 @@ foreman diff [--beside] KEY         the agent's work in git's pager, here or in 
 foreman codiff KEY                  that work in codiff beside the agent's pane, as the queue's r
 foreman evidence KEY                its screenshots, videos and captures in a browser beside this pane
 foreman log [--dispatch ID] KEY     what the event log has of KEY's last dispatch, or of ID
-foreman tell merge-base|threads PR  have the agent on my PR's branch merge its base in, or address its
+foreman next [--step STEP] KEY      bring a dispatch's change, or my PR, to its next stage, as the queue's >
+foreman tell merge-base|threads|ci PR
+                                    have the agent on my PR's branch merge its base in, fix its CI or address its
                                     review threads, as the queue's m and T
 foreman reviewed [--pr] KEY         take the agent, or the PR, out of what waits on me, as the queue's x
 foreman resume KEY                  reopen a closed agent on its latest conversation, print its session
@@ -395,9 +397,10 @@ foreman stats [--days N] [--by ticket|repo] [--json]
   `report` and `reportAt`, `doing` (what a working agent says it is doing), `repo`, `inPr` (with
   `--prs` or `--last-prs`, the open PR of mine that holds its work), `kept` (why its worktree stayed when its PR
   ended), a PR's `news` and `since`, `drafted` (the page of the pending review an agent left), evidence counts, `seen`, the seen token of an agent whose session
-  is open, and `oracles`, the
-  [checks it recorded](#oracles), and `oracleCount` (how they stand, as its row says it),
-  each with its `name`, last `result` and `note`, `wasRed` and `staysGreen`. The plain listing ends a row with those URLs.
+  is open, `stage` (how far its change [has come](#stages)) and `next` (what `>` would do: `do`, `says` and whether
+  it asks `twice`), `asks` (what its report asks me), `oracleCount` (how its oracles stand, as its row says it) and `oracles`, the
+  [checks it recorded](#oracles), each with its `name`, last `result` and `note`, `wasRed`, `staysGreen`, `stale`, and the `cmd`,
+  `exit` code and `commit` of one foreman ran. The plain listing ends a row with those URLs.
 - `reply` refuses a closed session, and a working agent unless `--now`: Claude Code handles text
   typed mid-turn its own way.
 - `reply`, and the queue's `f`, `m` and `T`, send the text with `rex send --submit`: Rex pastes it
@@ -709,7 +712,8 @@ rest** the idle and closed agents.
    one comes back when its report states another outcome, in its first line, or [asks](#questions-from-agents)
    something else; an agent that rewrites the rest of its report, as one asked to push does, stays put. An agent whose worktree is on
    the head commit of an open PR of yours isn't among them: its work is in the PR to review, so
-   its row reads `in #1395` and sits under idle or closed, until a commit there isn't pushed yet; then your approved PRs whose CI
+   its row reads `in #1395` and sits under idle or closed, until a commit there isn't pushed yet or it asks
+   something. The row says `has a question`, else the [stage](#stages), `built` or `checked`; then your approved PRs whose CI
    passed or has no checks (`✓`), ready to merge. One stacked on another open PR of yours isn't
    yours to merge yet: it waits, `approved, after #1366`. A PR that waits on others comes here when someone else
    comments on it or reviews it, `new: ana approved`, bots aside, until `x` or `o` on its row,
@@ -746,6 +750,34 @@ What the selected row holds is what a blocked agent's pane asks, a finished one'
 [report](#reports-and-evidence) with its oracles and messages, or else the end of its screen; for a PR,
 what `gh pr view` prints.
 
+### Stages
+
+A ticket's, a task's or a fix's change goes through stages on its way to main, and is at the last one whose
+check it passed. The reading pane shows them all, the row the one it is at, and `>`, or `foreman next`,
+does the one thing the next takes:
+
+| Stage | Once | `>` |
+| --- | --- | --- |
+| **scoped** | it is dispatched | nothing: `f` tells the agent more |
+| **built** | its branch has commits made since the dispatch | has the agent run its [oracles](#oracles) |
+| **checked** | every oracle is green on what is committed | has the agent push and open a draft PR; with a PR open already, push to it |
+| **PR** | a draft PR of yours holds the work | twice, marks it ready for review |
+| **in review** | that PR is out of draft | has the agent fix its CI, merge its base in or answer its review, whichever it waits on; approved, opens it for you to merge |
+| **merged** | the PR is merged, or the ticket is Done | twice, removes the worktree (`foreman cleanup`), if it [stayed](#cleaning-up) |
+| **on main** | the merge has reached the repo's main branch | the same |
+
+- A PR holds the work while its head is the commit the agent has reached. With one still to push, the
+  change is back at built or checked.
+- An agent is asked for a draft PR only in the repos [`draftPrs`](#config) names. Marking it ready and merging
+  stay yours.
+- `>` does nothing while the agent works, waits on a prompt or [asks you something](#questions-from-agents),
+  and with a PR that waits on others.
+- `>` goes by GitHub as it is then. If the row's step is no longer the next one, it says so and does nothing.
+- **on main** is `main`, else `master`, else the repo's default branch: a PR into `develop` is merged first
+  and on main with the release. The block asks GitHub each time it loads the PRs, for 30 days after a merge.
+  foreman can't see deploys, so it doesn't say what is in production.
+- A PR closed without merging leaves its change **dropped**. A review, and a task with no repo, have no stage.
+
 ### Today
 
 Three lists, which `foreman today` prints too:
@@ -753,13 +785,13 @@ Three lists, which `foreman today` prints too:
 - **progress**: the dispatches with something still going on: an agent whose session is open, or
   one that left a report to read or a question. A row says what its row in the queue says. A
   dispatch whose own PR merged, or whose ticket is Done, has left the list whatever its session
-  shows.
+  shows. One whose PR was closed without merging is still to do.
 - **up next**: your tickets no agent was dispatched on, in the tickets' order, among the
   default project's. A ticket whose status has `blocked`,
   `review`, `testing` or `staging` in it isn't listed: its work can't start, or is past starting.
 - **done**: what got done since the start of yesterday, newest first: a dispatched ticket that
   reached Done, and a PR of yours merged, the one a ticket's or a task's agent opened or the one a
-  fix was dispatched on. One dispatch is one row, `reports-app#1415 merged, ticket done`. A
+  fix was dispatched on, or that merge reached main. One dispatch is one row, `reports-app#1415 merged, ticket done, on main`. A
   review's PR merging is someone else's work, and isn't listed.
 
 `enter` goes to an agent's session as it does in the queue, opens the dispatch form on a
@@ -913,7 +945,7 @@ seen from inside an agent's session:
 FLD-1704 · #1395 conflicts with develop · elsewhere 2 need you, 1 to review
 ```
 
-- It names the dispatch; the open PR of yours on the branch its worktree is on, with what that
+- It names the dispatch; its [stage](#stages), while no PR holds its work; the open PR of yours on the branch its worktree is on, with what that
   PR's row in the queue says, red when it needs you and green when it is ready to merge or
   someone wrote on it; then how many other items sit under **needs you** and **review**; the reviews
   you owe aren't counted. Its own
@@ -1032,6 +1064,7 @@ calls that API experimental and doesn't document it yet. What it took to find ou
   "branchPrefix": "rf/",
   "reviewCheck": "review-tier",
   "ignoreChecks": ["post review-tier status"],
+  "draftPrs": ["reports-app"],
   "hosts": [{"label": "vps", "owners": ["ricardsmf"]}],
   "roots": ["~/work/code", "~/projects"],
   "prRoots": ["~/work/code"]
@@ -1039,7 +1072,8 @@ calls that API experimental and doesn't document it yet. What it took to find ou
 ```
 
 `reviewCheck` and `ignoreChecks` say which of a PR's checks aren't CI; see [Reviews](#reviews).
-`"reviewCheck": ""` and `"ignoreChecks": []` turn that off. `hosts` are the
+`"reviewCheck": ""` and `"ignoreChecks": []` turn that off. `draftPrs` are the repos, by their checkout's directory
+name, whose agents may push their branch and open a draft PR of it (see [Stages](#stages)), `reports-app` by default. `hosts` are the
 [agent hosts](#agent-hosts), none by default: every agent then runs on this machine. `roots` are
 the directories whose checkouts are the repos, `~/work/code` and `~/projects` by default, and
 `prRoots` those of them whose checkouts' PRs the block lists, `~/work/code` by default.
@@ -1053,7 +1087,7 @@ the directories whose checkouts are the repos, `~/work/code` and `~/projects` by
   so each write holds `state.json.lock`. An unreadable
   file is moved to `state.json.corrupt` rather than overwritten.
 - `~/.local/state/foreman/glance.json` is what [an agent's status line](#an-agents-status-line)
-  reads of the queue: the keys under **needs you** and **review**, and for each dispatch the PR on
+  reads of the queue: the keys under **needs you** and **review**, and for each dispatch its stage and the PR on
   its branch with what it waits on. `agents --upkeep` writes it, with the time, `at`; one two
   minutes old is read as none. `prs.json` beside it has the open PRs as `agents --prs --upkeep` last loaded
   them, for the glances in between and for `agents --last-prs`, which the block lists every 5 seconds.
@@ -1069,7 +1103,7 @@ the directories whose checkouts are the repos, `~/work/code` and `~/projects` by
   `kind` is one of:
   - `dispatched`, with `title`, `agent`, `dir` (where the agent works), `repo` (its main checkout)
     and `startedFrom`.
-  - `reply`, what `m` or `T` typed into its pane: what the report lists under **Messages**.
+  - `reply`, what `m`, `T` or `>` typed into its pane: what the report lists under **Messages**.
   - `reported` the first time the queue sees its `report.md`, and
     `report-rewritten` each time it changes after; `at` is the report's time and `text` its first
     line.
@@ -1080,13 +1114,14 @@ the directories whose checkouts are the repos, `~/work/code` and `~/projects` by
     for a review or a fix, whose key is its PR's, `pr-merged` or `pr-closed` when it finds
     the dispatch over (in `^x`, as it drops finished agents from the queue, or as the queue
     removes its worktree).
+  - `on-main` once the merge of a PR of mine is on its repo's main branch, `text` being the PR's key.
   - `review-drafted`, a review's agent left its findings on the PR, `text` being the pending review's page.
   - `cleaned-up`, with the reason `^x` gave, `merged` or `closed` by `foreman` when the queue
     removed the worktree itself, or `worktree gone`.
 
   Each change is logged once, whichever process sees it first: the dispatch's record in
   `state.json` keeps its `id`, the time of the report logged (`reported`), the PR logged (`pr`),
-  how that PR ended (`prEnded`) and how the dispatch did (`ended`). Each append holds a lock on the file, so lines
+  how that PR ended (`prEnded`), whether its merge is on main (`onMain`) and how the dispatch did (`ended`). Each append holds a lock on the file, so lines
   from foreman's commands and the queue never interleave.
 
 ## Development

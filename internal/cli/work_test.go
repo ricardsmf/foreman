@@ -161,6 +161,122 @@ func TestUpkeep(t *testing.T) {
 	}
 }
 
+// The merges the log has are looked for on main until they are there, and each is logged once.
+func TestKeepOnMain(t *testing.T) {
+	testkit.TempState(t)
+	now := time.Now()
+	_, _ = state.Update(func(s *state.State) {
+		s.Dispatched["FLD-1"] = state.Dispatched{ID: "a", PrEnded: "merged"}
+		s.Dispatched["FLD-2"] = state.Dispatched{ID: "new"}
+	})
+	if err := eventlog.Write(
+		eventlog.Entry{At: now, Key: "FLD-1", Dispatch: "a", Kind: "pr-merged", Text: "app#1"},
+		eventlog.Entry{At: now, Key: "FLD-2", Dispatch: "old", Kind: "pr-merged", Text: "app#2"},
+		eventlog.Entry{At: now, Key: "fix:app#3", Dispatch: "a", Kind: "pr-merged"},
+		eventlog.Entry{At: now, Key: "app#4", Dispatch: "a", Kind: "pr-merged"},
+		eventlog.Entry{At: now.Add(-31 * 24 * time.Hour), Key: "FLD-5", Dispatch: "a", Kind: "pr-merged", Text: "app#5"},
+	); err != nil {
+		t.Fatal(err)
+	}
+	var asked []string
+	old := onMain
+	onMain = func(keys []string) (map[string]bool, error) {
+		asked = append(asked, strings.Join(keys, " "))
+		return map[string]bool{"app#1": true, "app#2": true}, nil
+	}
+	t.Cleanup(func() { onMain = old })
+	keepOnMain(now)
+	keepOnMain(now)
+	if !slices.Equal(asked, []string{"app#1 app#2 app#3", "app#3"}) {
+		t.Errorf("asked of %q", asked)
+	}
+	if evs := testkit.EventsOf(testkit.LoggedEvents(t), eventlog.KindOnMain); len(evs) != 2 {
+		t.Errorf("logged %v", evs)
+	}
+	if s := state.Load(); !s.Dispatched["FLD-1"].OnMain || s.Dispatched["FLD-2"].OnMain {
+		t.Errorf("marked %+v; want the dispatch that merged alone", s.Dispatched)
+	}
+}
+
+// next does the step the row names, and none when the change has moved on since.
+func TestNext(t *testing.T) {
+	fake := rextest.Use(t, rex.Session{ID: "s1", Label: "fld-1-x", Panes: []rex.Pane{rextest.Pane("block:1", true, rex.Record{State: "idle"})}})
+	testkit.TempState(t)
+	dir := filepath.Join(t.TempDir(), "reports-app")
+	testkit.Git(t, "/", "init", "-q", "-b", "rf/x", dir)
+	testkit.Git(t, dir, "commit", "-q", "--allow-empty", "-m", "base")
+	start := testkit.Git(t, dir, "rev-parse", "HEAD")
+	testkit.Git(t, dir, "commit", "-q", "--allow-empty", "-m", "work")
+	testkit.MarkDispatched(t, "task:reports-app-1", dir)
+	_, _ = state.Update(func(s *state.State) {
+		s.Change("task:reports-app-1", func(d *state.Dispatched) { d.Session, d.StartedFrom = "s1", start })
+	})
+	bin := t.TempDir()
+	testkit.WriteFile(t, filepath.Join(bin, "gh"), "#!/bin/sh\necho \"$*\" >> "+bin+"/ran\n")
+	if err := os.Chmod(filepath.Join(bin, "gh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	var prs []github.Pr
+	old := myPrs
+	myPrs = func() ([]github.Pr, error) { return prs, nil }
+	t.Cleanup(func() { myPrs = old })
+	next := func(a []string, out *bytes.Buffer) error { return RunNext(a, out) }
+	told := func(want string) {
+		t.Helper()
+		if n := len(fake.Calls); n == 0 || !strings.HasPrefix(fake.Calls[n-1], "submit s1 block:1 ") || !strings.Contains(fake.Calls[n-1], want) || strings.Contains(fake.Calls[n-1], "\n") {
+			t.Errorf("rex: %q; want a line with %q", fake.Calls, want)
+		}
+		fake.Calls = nil
+	}
+
+	if out, err := run(t, next, "--step", "check", "task:reports-app-1"); err != nil || !strings.Contains(out, "Told task:reports-app-1 to run its oracles") {
+		t.Errorf("built: %q, %v", out, err)
+	}
+	told("foreman oracle run")
+	if err := RunOracle([]string{"claim", "--key", "task:reports-app-1", "works", "green"}, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run(t, next, "--step", "check", "task:reports-app-1"); err == nil || !strings.Contains(err.Error(), "moved on: its next step is now to have it open a draft PR") || len(fake.Calls) != 0 {
+		t.Errorf("a step passed since: %v, rex %q", err, fake.Calls)
+	}
+	if _, err := run(t, next, "--step", "pr", "task:reports-app-1"); err != nil {
+		t.Error(err)
+	}
+	told("open a PR of it as a draft")
+
+	p := github.Pr{Key: "reports-app#7", Repo: "o/reports-app", Number: 7, Summary: "x", Mine: true, Draft: true, Branch: "rf/x", Base: "develop", Checkout: dir, Head: testkit.Git(t, dir, "rev-parse", "HEAD")}
+	_, _ = state.Update(func(s *state.State) { s.Change("task:reports-app-1", func(d *state.Dispatched) { d.Pr = p.Key }) })
+	prs = []github.Pr{p}
+	for _, key := range []string{"reports-app#7", "task:reports-app-1"} {
+		if out, err := run(t, next, "--step", "ready", key); err != nil || !strings.Contains(out, "reports-app#7 is ready for review") {
+			t.Errorf("ready, from %s: %q, %v", key, out, err)
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(bin, "ran")); string(b) != strings.Repeat("pr ready 7 --repo o/reports-app\n", 2) {
+		t.Errorf("gh ran %q", b)
+	}
+	prs[0].Draft, prs[0].CI, prs[0].Failing = false, "failed", []string{"test"}
+	if _, err := run(t, next, "reports-app#7"); err != nil {
+		t.Error(err)
+	}
+	told("CI fails on PR #7, on this branch: test.")
+	prs[0].CI = "passed"
+	if _, err := run(t, next, "reports-app#7"); err == nil || !strings.Contains(err.Error(), "no next step") {
+		t.Errorf("waiting on reviewers: %v", err)
+	}
+	if _, err := run(t, next, "FLD-404"); err == nil || !strings.Contains(err.Error(), "no agent or PR") {
+		t.Errorf("an unknown key: %v", err)
+	}
+	// Nobody on the branch: what a fix is to be told, for the caller that starts one.
+	prs[0].CI, prs[0].Branch = "failed", "rf/other"
+	out, err := run(t, next, "reports-app#7")
+	var exit ExitError
+	if !errors.As(err, &exit) || exit.Code != noAgentOnBranch || !strings.HasPrefix(out, "CI fails on PR #7") {
+		t.Errorf("nobody on the branch: %q, %v", out, err)
+	}
+}
+
 func TestTell(t *testing.T) {
 	fake := rextest.Use(t, rex.Session{ID: "s1", Label: "fld-1-x", Panes: []rex.Pane{rextest.Pane("block:1", true, rex.Record{State: "idle"})}})
 	testkit.TempState(t)

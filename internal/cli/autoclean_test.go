@@ -9,6 +9,7 @@ import (
 
 	"foreman/internal/cleanup"
 	"foreman/internal/queue"
+	"foreman/internal/state"
 	"foreman/internal/testkit"
 )
 
@@ -26,7 +27,7 @@ func TestKeptWorktreeShows(t *testing.T) {
 	testkit.Git(t, filepath.Dir(repo), "init", "-q", repo)
 	testkit.Git(t, repo, "commit", "-q", "--allow-empty", "-m", "base")
 	testkit.Git(t, repo, "worktree", "add", "-q", repo+"-fld-2")
-	got, ok, err := cleanup.Check(context.Background(), nil, "FLD-2", repo+"-fld-2", "merged", false)
+	got, ok, err := cleanup.Check(context.Background(), nil, "FLD-2", state.Dispatched{Dir: repo + "-fld-2", PrEnded: "merged"}, false)
 	if !ok || err != nil || got.Reason != "merged" || got.Main {
 		t.Errorf("a ticket whose PR merged: %+v, %t, %v", got, ok, err)
 	}

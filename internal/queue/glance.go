@@ -25,6 +25,8 @@ type Glance struct {
 	Review []string `json:"review,omitempty"`
 	// Prs maps a dispatch to the open PR of mine on the branch its worktree is on.
 	Prs map[string]GlancePr `json:"prs,omitempty"`
+	// Stages maps a dispatch to how far its change has come, while no PR holds it.
+	Stages map[string]string `json:"stages,omitempty"`
 }
 
 type GlancePr struct {
@@ -45,7 +47,7 @@ func GlanceFile() string { return filepath.Join(filepath.Dir(paths.StateFile), "
 
 // GlanceOf is the glance of the queue's items.
 func GlanceOf(items []Item, prs []github.Pr) Glance {
-	g := Glance{Prs: map[string]GlancePr{}}
+	g := Glance{Prs: map[string]GlancePr{}, Stages: map[string]string{}}
 	rows := map[string]Item{}
 	for _, it := range items {
 		if it.Kind == PrItem {
@@ -61,6 +63,9 @@ func GlanceOf(items []Item, prs []github.Pr) Glance {
 	for _, it := range items {
 		if it.Kind != AgentItem || it.Dir == "" {
 			continue
+		}
+		if it.Stage != NoStage && !it.Stage.inPr() {
+			g.Stages[it.Key] = it.Stage.String()
 		}
 		if p, ok := eventlog.PrOn(prs, it.Dir); ok {
 			row := rows[p.Key]

@@ -4,17 +4,20 @@ package cli
 // log and tell.
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
 	"foreman/internal/dispatch"
 	"foreman/internal/eventlog"
 	"foreman/internal/evidence"
+	"foreman/internal/github"
 	"foreman/internal/paths"
 	"foreman/internal/place"
 	"foreman/internal/queue"
@@ -198,15 +201,16 @@ func RunLog(argv []string, out io.Writer) error {
 // caller can start one on it.
 const noAgentOnBranch = 3
 
-// RunTell has the agent on my PR's branch merge the PR's base in, or address its review threads.
+// RunTell has the agent on my PR's branch merge the PR's base in, address its review threads or fix
+// its CI.
 func RunTell(argv []string, out io.Writer) error {
 	args, err := parseFlags(newFlags("tell"), argv, 2)
 	if err != nil {
 		return err
 	}
 	what, key := args[0], args[1]
-	if what != "merge-base" && what != "threads" {
-		return usageError(fmt.Errorf("tell takes merge-base or threads, not %q", what))
+	if what != queue.StepMergeBase && what != queue.StepThreads && what != queue.StepCI {
+		return usageError(fmt.Errorf("tell takes merge-base, threads or ci, not %q", what))
 	}
 	prs, err := myPrs()
 	if err != nil {
@@ -216,38 +220,104 @@ func RunTell(argv []string, out io.Writer) error {
 		if !strings.EqualFold(p.Key, key) || !p.Mine {
 			continue
 		}
-		switch {
-		case what == "merge-base" && !p.Conflict:
-			return fmt.Errorf("%s doesn't conflict with its base", p.Key)
-		case what == "threads" && p.Threads == 0:
-			return fmt.Errorf("%s has no review threads to answer", p.Key)
-		}
 		s, items, err := liveItems()
 		if err != nil {
 			return err
 		}
-		agent, ok := dispatch.BranchAgent(s, items, p)
-		if !ok {
-			// What a fix is to be told, for the caller that dispatches one. Its prompt has the threads.
-			if what == "merge-base" {
-				fmt.Fprintln(out, dispatch.ConflictAsk(p))
-			}
-			return ExitError{noAgentOnBranch, "no agent is on " + p.Key + "'s branch: a fix of the PR would be"}
+		return tellPr(s, items, p, what, out)
+	}
+	return fmt.Errorf("%s is no open PR of yours", key)
+}
+
+// tellPr has the agent on my PR's branch do what the PR needs.
+func tellPr(s state.State, items []queue.Item, p github.Pr, what string, out io.Writer) error {
+	switch {
+	case what == queue.StepMergeBase && !p.Conflict:
+		return fmt.Errorf("%s doesn't conflict with its base", p.Key)
+	case what == queue.StepThreads && p.Threads == 0 && p.Review != "changes":
+		return fmt.Errorf("%s has no review threads to answer", p.Key)
+	case what == queue.StepCI && p.CI != "failed":
+		return fmt.Errorf("%s's CI doesn't fail", p.Key)
+	}
+	agent, ok := dispatch.BranchAgent(s, items, p)
+	if !ok {
+		// What a fix is to be told, for the caller that dispatches one. Its prompt has the threads.
+		switch what {
+		case queue.StepMergeBase:
+			fmt.Fprintln(out, dispatch.ConflictAsk(p))
+		case queue.StepCI:
+			fmt.Fprintln(out, dispatch.CIAsk(p))
 		}
-		// What is typed into a prompt answers it, or picks one of its choices.
-		if agent.Agent == "blocked" {
-			return fmt.Errorf("%s waits on you: answer it first", agent.Key)
-		}
-		deliver := dispatch.DeliverThreads
-		if what == "merge-base" {
-			deliver = dispatch.DeliverConflict
-		}
-		said, err := deliver(s, agent, p)
+		return ExitError{noAgentOnBranch, "no agent is on " + p.Key + "'s branch: a fix of the PR would be"}
+	}
+	// What is typed into a prompt answers it, or picks one of its choices.
+	if agent.Agent == "blocked" {
+		return fmt.Errorf("%s waits on you: answer it first", agent.Key)
+	}
+	deliver := map[string]func(state.State, queue.Item, github.Pr) (string, error){
+		queue.StepMergeBase: dispatch.DeliverConflict, queue.StepThreads: dispatch.DeliverThreads, queue.StepCI: dispatch.DeliverCI,
+	}[what]
+	return sayDelivered(out)(deliver(s, agent, p))
+}
+
+// sayDelivered prints what an agent was told, or returns why it wasn't, in a line.
+func sayDelivered(out io.Writer) func(string, error) error {
+	return func(said string, err error) error {
 		if err != nil {
 			return errors.New(shell.FirstLine(err.Error()))
 		}
-		fmt.Fprintln(out, said)
-		return nil
+		_, err = fmt.Fprintln(out, said)
+		return err
 	}
-	return fmt.Errorf("%s is no open PR of yours", key)
+}
+
+// RunNext brings a change to its next stage, as > does in the queue.
+func RunNext(argv []string, out io.Writer) error {
+	fs := newFlags("next")
+	step := fs.String("step", "", "")
+	args, err := parseFlags(fs, argv, 1)
+	if err != nil {
+		return err
+	}
+	prs, err := myPrs()
+	if err != nil {
+		return fmt.Errorf("PRs: %w", err)
+	}
+	s, items, err := itemsWith(prs)
+	if err != nil {
+		return err
+	}
+	// A PR and an agent reviewing it share a key, and only one of them has a step.
+	n := slices.IndexFunc(items, func(it queue.Item) bool { return strings.EqualFold(it.Key, args[0]) && it.Next.Do != "" })
+	if n < 0 {
+		if !slices.ContainsFunc(items, func(it queue.Item) bool { return strings.EqualFold(it.Key, args[0]) }) {
+			return fmt.Errorf("no agent or PR %q; foreman agents --prs lists them", args[0])
+		}
+		return fmt.Errorf("%s has no next step now", args[0])
+	}
+	it := items[n]
+	// The list > was pressed on may be minutes older than what GitHub says now.
+	if *step != "" && *step != it.Next.Do {
+		return fmt.Errorf("%s has moved on: its next step is now to %s", it.Key, it.Next.Says)
+	}
+	p := cmp.Or(it.Pr, it.OnPr)
+	switch it.Next.Do {
+	case queue.StepCheck:
+		return sayDelivered(out)(dispatch.DeliverCheck(s, it))
+	case queue.StepPr:
+		return sayDelivered(out)(dispatch.DeliverPr(s, it))
+	case queue.StepPush:
+		return sayDelivered(out)(dispatch.DeliverPush(s, it, *p))
+	case queue.StepReady:
+		if err := github.MarkReady(*p); err != nil {
+			return errors.New(shell.FirstLine(err.Error()))
+		}
+		_, err := fmt.Fprintf(out, "✓ %s is ready for review\n", p.Key)
+		return err
+	case queue.StepMerge:
+		return RunPage([]string{p.URL}, out)
+	case queue.StepClean:
+		return RunCleanup([]string{it.Key}, out)
+	}
+	return tellPr(s, items, *p, it.Next.Do, out)
 }

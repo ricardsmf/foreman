@@ -24,7 +24,7 @@ func TestStatusLine(t *testing.T) {
 			"FLD-1": {Key: "app#7", Number: 7, Says: "conflicts with develop", Group: queue.NeedsYou},
 			"FLD-2": {Key: "app#9", Number: 9, Says: "ready to merge", Group: queue.ToReview},
 			"FLD-4": {Key: "app#4", Number: 4, Says: "with ana", Group: queue.Waiting},
-		}}
+		}, Stages: map[string]string{"FLD-4": "built", "FLD-5": "checked"}}
 	for _, tc := range []struct {
 		name, key string
 		g         *queue.Glance
@@ -32,8 +32,9 @@ func TestStatusLine(t *testing.T) {
 	}{
 		{"its own row and its PR's aren't elsewhere", "FLD-1", g, "FLD-1 · #7 conflicts with develop · elsewhere 1 needs you, 2 to review"},
 		{"a PR to merge", "FLD-2", g, "FLD-2 · #9 ready to merge · elsewhere 3 need you"},
-		{"a PR that waits on others", "FLD-4", g, "FLD-4 · #4 with ana · elsewhere 3 need you, 2 to review"},
-		{"no PR", "task:app-1", g, "task:app-1 · elsewhere 3 need you, 2 to review"},
+		{"one that lacks its last commits", "FLD-4", g, "FLD-4 · built · #4 with ana · elsewhere 3 need you, 2 to review"},
+		{"no PR yet", "FLD-5", g, "FLD-5 · checked · elsewhere 3 need you, 2 to review"},
+		{"nothing to ship", "task:app-1", g, "task:app-1 · elsewhere 3 need you, 2 to review"},
 		{"nothing waits", "FLD-1", &queue.Glance{}, "FLD-1"},
 		{"no foreman runs", "FLD-1", nil, "FLD-1"},
 		{"not a dispatch", "", g, "elsewhere 3 need you, 2 to review"},

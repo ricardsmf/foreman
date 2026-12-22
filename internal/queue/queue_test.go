@@ -14,6 +14,7 @@ import (
 	"foreman/internal/paths"
 	"foreman/internal/rex"
 	"foreman/internal/state"
+	"foreman/internal/testkit"
 )
 
 func TestQueueItems(t *testing.T) {
@@ -122,6 +123,69 @@ func TestQueueItems(t *testing.T) {
 	sessions = append(sessions, rex.Session{ID: "s4", Label: "fld-4-d", State: "idle"})
 	if _, ok := groups(Items(s, sessions, prs))["FLD-4"]; !ok {
 		t.Error("FLD-4 not listed with its session open again")
+	}
+}
+
+// Where an agent's row sits, by what its session shows and what came of its work.
+func TestQueueGroupOfAnAgent(t *testing.T) {
+	testkit.TempState(t)
+	dir := t.TempDir()
+	testkit.Git(t, dir, "init", "-q", "-b", "rf/fld-1-x")
+	testkit.Git(t, dir, "commit", "-q", "--allow-empty", "-m", "base")
+	start := testkit.Git(t, dir, "rev-parse", "HEAD")
+	testkit.Git(t, dir, "commit", "-q", "--allow-empty", "-m", "work")
+	pr := github.Pr{Key: "app#7", Mine: true, Branch: "rf/fld-1-x", Checkout: dir, Head: testkit.Git(t, dir, "rev-parse", "HEAD")}
+	unpushed := pr
+	unpushed.Head = start
+	testkit.MarkDispatched(t, "FLD-1", dir)
+	file := filepath.Join(state.EvidenceDir("FLD-1"), "report.md")
+	const done, asks = "# done\n", "# done\n\n## Question\n\nWhich one?\n"
+	for _, tc := range []struct {
+		name   string
+		report string
+		marked bool
+		prs    []github.Pr
+		change func(*state.Dispatched)
+		// The group with the session closed, done, idle, working, blocked and failed.
+		want [6]Group
+	}{
+		{"no report", "", false, nil, nil, [6]Group{Closed, Idle, Idle, Working, NeedsYou, NeedsYou}},
+		{"a report", done, false, nil, nil, [6]Group{ToReview, ToReview, ToReview, Working, NeedsYou, NeedsYou}},
+		{"a report I marked", done, true, nil, nil, [6]Group{Closed, Idle, Idle, Working, NeedsYou, NeedsYou}},
+		{"a question", asks, false, nil, nil, [6]Group{ToReview, ToReview, ToReview, Working, NeedsYou, NeedsYou}},
+		{"its work in a PR", done, false, []github.Pr{pr}, nil, [6]Group{Closed, Idle, Idle, Working, NeedsYou, NeedsYou}},
+		{"a question about work in a PR", asks, false, []github.Pr{pr}, nil, [6]Group{ToReview, ToReview, ToReview, Working, NeedsYou, NeedsYou}},
+		{"a commit past its PR", done, false, []github.Pr{unpushed}, nil, [6]Group{ToReview, ToReview, ToReview, Working, NeedsYou, NeedsYou}},
+		{"its worktree kept once its PR merged", done, false, nil, func(d *state.Dispatched) { d.PrEnded, d.Kept = "merged", "untracked files" },
+			[6]Group{ToReview, ToReview, ToReview, Working, NeedsYou, NeedsYou}},
+		{"its ticket done", done, false, nil, func(d *state.Dispatched) { d.Ended = "done" }, [6]Group{ToReview, ToReview, ToReview, Working, NeedsYou, NeedsYou}},
+	} {
+		if err := os.WriteFile(file, []byte(tc.report), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if tc.report == "" {
+			_ = os.Remove(file)
+		}
+		for n, agent := range []string{"", "done", "idle", "working", "blocked", "error"} {
+			s := state.State{Dispatched: map[string]state.Dispatched{"FLD-1": {Dir: dir, Session: "s1", StartedFrom: start}}, Dismissed: map[string]string{}}
+			if tc.change != nil {
+				s.Change("FLD-1", tc.change)
+			}
+			var sessions []rex.Session
+			if agent != "" {
+				sessions = []rex.Session{{ID: "s1", Label: "fld-1", State: agent}}
+			}
+			item := func() Item {
+				items := Items(s, sessions, tc.prs)
+				return items[slices.IndexFunc(items, func(it Item) bool { return it.Kind == AgentItem })]
+			}
+			if tc.marked && agent != "blocked" && agent != "error" {
+				s.Dismissed["FLD-1"] = item().Sig
+			}
+			if got := item().Group; got != tc.want[n] {
+				t.Errorf("%s, session %q: %v, want %v", tc.name, agent, got, tc.want[n])
+			}
+		}
 	}
 }
 

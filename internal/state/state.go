@@ -41,7 +41,9 @@ type Dispatched struct {
 	Reported time.Time `json:"reported,omitzero"`
 	Pr       string    `json:"pr,omitempty"`
 	PrEnded  string    `json:"prEnded,omitempty"`
-	Ended    string    `json:"ended,omitempty"`
+	// OnMain is whether the merge of its PR has reached the repo's main branch.
+	OnMain bool   `json:"onMain,omitempty"`
+	Ended  string `json:"ended,omitempty"`
 	// Kept is why its worktree stayed when its PR ended, which cleanup.Auto would have removed:
 	// "uncommitted changes", "agent working"…
 	Kept string `json:"kept,omitempty"`

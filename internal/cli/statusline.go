@@ -59,7 +59,7 @@ func ReadGlance() *queue.Glance {
 	return &g
 }
 
-// statusLine is the line: the dispatch, the PR on its branch with what that waits on, and how
+// statusLine is the line: the dispatch, its stage while no PR holds its work, the PR on its branch with what that waits on, and how
 // much else waits on me. Red and green mean what they do in the queue.
 func statusLine(key string, g *queue.Glance) string {
 	var parts []string
@@ -70,6 +70,9 @@ func statusLine(key string, g *queue.Glance) string {
 		return strings.Join(parts, " · ")
 	}
 	own := []string{key}
+	if stage := g.Stages[key]; stage != "" && key != "" {
+		parts = append(parts, stage)
+	}
 	if p, ok := g.Prs[key]; ok && key != "" {
 		own = append(own, queue.PrDismissKey(p.Key))
 		text := fmt.Sprintf("#%d %s", p.Number, p.Says)

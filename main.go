@@ -91,6 +91,8 @@ func run() error {
 		return cli.RunStatus(rest, os.Stdout)
 	case "assign":
 		return cli.RunAssign(rest, os.Stdout)
+	case "next":
+		return cli.RunNext(rest, os.Stdout)
 	case "tell":
 		return cli.RunTell(rest, os.Stdout)
 	case "diff":

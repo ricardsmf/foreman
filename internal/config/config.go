@@ -26,6 +26,9 @@ var (
 	// IgnoreChecks the checks that say nothing about the code, such as the job that posts it.
 	ReviewCheck  = "review-tier"
 	IgnoreChecks = []string{"post review-tier status"}
+	// DraftPrs are the repos, by their checkout's directory name, whose agents may push their branch
+	// and open a draft PR of it.
+	DraftPrs = []string{"reports-app"}
 )
 
 type config struct {
@@ -37,6 +40,8 @@ type config struct {
 	ReviewCheck *string `json:"reviewCheck"`
 	// IgnoreChecks replaces the checks left out of a PR's CI state.
 	IgnoreChecks *[]string `json:"ignoreChecks"`
+	// DraftPrs replaces the repos whose agents may open a draft PR.
+	DraftPrs *[]string `json:"draftPrs"`
 	// Hosts are the machines a dispatch's agent can run on instead of this one: none unless named.
 	Hosts []Host `json:"hosts"`
 	// Roots replaces the directories whose checkouts are the repos; ~/ is the home directory.
@@ -73,6 +78,9 @@ func LoadConfig() error {
 	set(&ReviewCheck, c.ReviewCheck)
 	if c.IgnoreChecks != nil {
 		IgnoreChecks = *c.IgnoreChecks
+	}
+	if c.DraftPrs != nil {
+		DraftPrs = *c.DraftPrs
 	}
 	Hosts = c.Hosts
 	roots := func(dst *[]string, v *[]string) {

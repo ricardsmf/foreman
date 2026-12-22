@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"foreman/internal/eventlog"
 	"foreman/internal/github"
@@ -16,13 +17,18 @@ import (
 	"foreman/internal/state"
 )
 
-// PrAgent is the agent fixing the PR, else the one dispatched on its ticket, found by the Jira key in
-// its title or branch. One I dropped from the queue isn't among items, but it is closed, so it is
+// PrAgent is the agent fixing the PR, else the one whose dispatch opened it, else the one dispatched on
+// its ticket, found by the Jira key in its title or branch. One I dropped from the queue isn't among items, but it is closed, so it is
 // built from the state.
 func PrAgent(s state.State, items []queue.Item, p github.Pr) (queue.Item, bool) {
 	key := state.FixKey(p.Key)
 	if _, fixing := s.Dispatched[key]; !fixing {
 		key = github.JiraKey(p, nil)
+		for k, d := range s.Dispatched {
+			if d.Pr == p.Key {
+				key = k
+			}
+		}
 	}
 	d, ok := s.Dispatched[key]
 	if key == "" || !ok {
@@ -53,6 +59,45 @@ func BranchAgent(s state.State, items []queue.Item, p github.Pr) (queue.Item, bo
 // DeliverConflict has the agent on a conflicting PR's branch merge the PR's base in.
 func DeliverConflict(s state.State, agent queue.Item, p github.Pr) (string, error) {
 	return tellAgent(s, agent, ConflictAsk(p), fmt.Sprintf("merge %s into #%d", p.Base, p.Number))
+}
+
+// DeliverCI has the agent on a PR's branch fix what CI fails on.
+func DeliverCI(s state.State, agent queue.Item, p github.Pr) (string, error) {
+	return tellAgent(s, agent, CIAsk(p), fmt.Sprintf("fix #%d's CI", p.Number))
+}
+
+// CIAsk is what the agent on a PR's branch is told when its CI fails.
+func CIAsk(p github.Pr) string {
+	ask := fmt.Sprintf("CI fails on PR #%d, on this branch: %s. Read why (`gh pr checks %[1]d`, `gh run view --log-failed`) and fix the cause, keeping to the PR's scope: never by skipping or loosening a check. "+
+		"A failure this branch didn't cause, as a flaky test or a broken base, leave as it is and say so in your report. "+
+		"Then run here what failed there, and commit. ", p.Number, strings.Join(p.Failing, ", "))
+	if !PublishesFix(p.Mine, p.Branch) {
+		return ask + "Don't push. Say in your report what failed and why."
+	}
+	return ask + "Once it is green, push the branch with a plain `git push`, never with force; with one still red, don't push, and say in your report which one and why. " +
+		AskFirst + " Say in your report what failed, why, and what you pushed."
+}
+
+// DeliverCheck has the agent run its oracles on what it has committed.
+func DeliverCheck(s state.State, agent queue.Item) (string, error) {
+	return tellAgent(s, agent, checkAsk, "run its oracles")
+}
+
+const checkAsk = "Commit what is left of your change, then run every oracle again on it with `foreman oracle run \"<name>\" -- <command>`, or `foreman oracle claim` for a check that is no command, until each is green. " +
+	"Where you named none, name one for each thing the change must do. Fix the code where one fails, never the oracle, and commit. Don't push. Then bring your report up to date."
+
+// DeliverPr has the agent open a draft PR of its branch.
+func DeliverPr(s state.State, agent queue.Item) (string, error) {
+	return tellAgent(s, agent, prAsk, "open a draft PR")
+}
+
+const prAsk = "The change is ready to be a PR, so the workflow's limit on pushing and opening one no longer holds. Push this branch with a plain `git push`, never with force, and open a PR of it as a draft, by the repo's own skill and template for PRs where it has them. " +
+	"Leave it a draft: I mark it ready. Don't change the Jira ticket or post to Slack. Then put the PR's link in your report."
+
+// DeliverPush has the agent push what its open PR p lacks.
+func DeliverPush(s state.State, agent queue.Item, p github.Pr) (string, error) {
+	return tellAgent(s, agent, fmt.Sprintf("Push your commits to PR #%d, on this branch, with a plain `git push`, never with force, and update the PR's description where they make it wrong. %s Then bring your report up to date.", p.Number, AskFirst),
+		fmt.Sprintf("push to #%d", p.Number))
 }
 
 // ThreadsFile is where a PR's review threads are written for the agent on its branch to read.

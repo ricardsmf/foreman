@@ -78,8 +78,13 @@ const CommandsUsage = `usage: foreman agents [--json] [--prs | --last-prs] [--up
        foreman assign [--json] [--find TEXT] KEY [me | none | WHO]
                                           who can be assigned the ticket, or assign it to WHO (a name, an
                                           e-mail or an account id)
-       foreman tell merge-base|threads PR have the agent on my PR's branch merge its base in, or address its
-                                          review threads. Exit 3 when no agent is on the branch
+       foreman next [--step STEP] KEY     bring the change of KEY, a dispatch or a PR of mine, to its next stage,
+                                          as > in the queue: agents --json has the step as next. --step:
+                                          only when that is still the step. Exit 3 as tell's
+       foreman tell merge-base|threads|ci PR
+                                          have the agent on my PR's branch merge its base in, address its
+                                          review threads or fix its CI. Exit 3 when no agent is on the
+                                          branch
        foreman diff [--beside] KEY        the agent's work since its dispatch, in git's pager; --beside: in a
                                           pane right of this one
        foreman codiff KEY                 that diff in codiff, right of the agent's pane
@@ -121,6 +126,12 @@ type agentInfo struct {
 	// Doing is what the agent says it is doing, when it does.
 	Doing string `json:"doing,omitempty"`
 	Repo  string `json:"repo,omitempty"`
+	// Stage is how far its change has come: scoped, built, checked, PR, in review, merged, on main or
+	// dropped. Next is what foreman next would do on it.
+	Stage string      `json:"stage,omitempty"`
+	Next  *queue.Step `json:"next,omitempty"`
+	// Asks is what its report asks me.
+	Asks string `json:"asks,omitempty"`
 	// InPr is the open PR of mine that holds the agent's work, and Kept why its worktree stayed
 	// when its PR ended.
 	InPr    string `json:"inPr,omitempty"`
@@ -175,6 +186,10 @@ func AgentInfoOf(it queue.Item, s state.State) agentInfo {
 		Title: it.Title, Session: it.Session, Pane: it.Block, WaitsFor: it.Waits, Dir: it.Dir, Report: it.Report,
 		Screenshots: it.Shots, Videos: it.Videos, Oracles: it.Oracles, OracleCount: evidence.OracleCount(it.Oracles), Agent: s.Dispatched[it.Key].Agent,
 		Doing: it.Doing, Repo: it.Repo, InPr: it.InPr, Kept: it.Kept, Drafted: it.Drafted,
+		Stage: it.Stage.String(), Asks: it.Asks,
+	}
+	if it.Next.Do != "" {
+		a.Next = &it.Next
 	}
 	if it.Kind == queue.PrItem {
 		since := it.When
@@ -192,15 +207,18 @@ func AgentInfoOf(it queue.Item, s state.State) agentInfo {
 	return a
 }
 
-// liveItems is the queue's list without PRs, from the state file and the open sessions.
-func liveItems() (state.State, []queue.Item, error) {
+// liveItems is the queue's list, from the state file, the open sessions and the PRs as the block last
+// loaded them.
+func liveItems() (state.State, []queue.Item, error) { return itemsWith(lastPrs()) }
+
+func itemsWith(prs []github.Pr) (state.State, []queue.Item, error) {
 	place.SyncHosts(state.Load())
 	sessions, err := rex.AgentSessions()
 	if err != nil {
 		return state.State{}, nil, fmt.Errorf("listing Rex sessions: %w", err)
 	}
 	s := state.Load()
-	return s, queue.Items(s, sessions, nil), nil
+	return s, queue.Items(s, sessions, prs), nil
 }
 
 // findItem is the agent with the key, in any case.

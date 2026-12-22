@@ -23,7 +23,7 @@ local HELP = {
   queue = {
     "enter        go to its session, resuming a closed one", "y n          answer the prompt it waits on: enter, or esc",
     "f            type a reply to the agent", "x            mark reviewed",
-    ">            have an agent draft the review a PR asks of you, or open the draft to submit",
+    ">            bring its change to the next stage, which the last line names; on a review you owe, have it drafted",
     "K twice      close its session, or drop a closed one", "c            list or fold the closed agents",
     "d            its diff beside", "r            its diff in codiff, beside the agent", "v            its screenshots and video",
     "p            the port it serves on, in a browser beside", "m            have a conflicting PR's base merged in",
@@ -373,7 +373,7 @@ local keys = {}
 -- when it does something there.
 local function on_row(name, run, on_boards, on_days)
   keys[name] = function(self)
-    if name ~= "K" then self.cache.confirm = nil end
+    if name ~= "K" and name ~= ">" then self.cache.confirm = nil end
     local it = current(self)
     if side(self) then
       local there = on_board(self) and on_boards or not on_board(self) and on_days
@@ -536,18 +536,24 @@ on_row("p", function(self, it)
   browse(self, { key = ports[n].url, url = ports[n].url })
 end)
 
--- Tells the agent on a PR's branch what the PR needs, or with none there opens the form on a fix.
+-- Has foreman tell the agent on a PR's branch what the PR needs, or with none there opens the form on
+-- a fix.
+local function on_branch(self, it, command, env, prs)
+  env.KEY = it.key
+  load(self, "tell", '"$FOREMAN_BIN" ' .. command .. ' "$KEY"', env, function(out, err, more)
+    if more.code == 3 and not self.cache.form and not self.cache.menu then
+      board.open_form(self, { kind = "pull", key = it.kind == "pr" and it.key or it.inPr, title = it.title }, { fix = true, text = more.out:match("[^\n]+") })
+    end
+    say(self, first_line(out or err))
+    list_agents(self)
+    if prs then list_prs(self) end
+  end)
+end
 local function tell(what, doing)
   return function(self, it)
     if it.kind ~= "pr" or it.group == "owed" then say(self, "That is for a PR of yours; " .. it.key .. " isn't one") return end
     say(self, doing .. " " .. it.key .. "…")
-    load(self, "tell", '"$FOREMAN_BIN" tell ' .. what .. ' "$KEY"', { KEY = it.key }, function(out, err, more)
-      if more.code == 3 and not self.cache.form and not self.cache.menu then
-        board.open_form(self, { kind = "pull", key = it.key, title = it.title }, { fix = true, text = more.out:match("[^\n]+") })
-      end
-      say(self, first_line(out or err))
-      list_agents(self)
-    end)
+    on_branch(self, it, "tell " .. what, {})
   end
 end
 on_row("m", tell("merge-base", "Having the base merged into"), function(self) board.only(self) end)
@@ -566,7 +572,20 @@ keys["ctrl+x"] = function(self) menu.cleanup(self) end
 local function mine(it) return it.group == "needs you" or it.group == "review" end
 
 on_row(">", function(self, it)
-  if it.group ~= "owed" then say(self, "> is for a PR that asks for your review") return end
+  local confirm = it.next and it.key .. " " .. it.next["do"]
+  if it.next and it.next.twice and self.cache.confirm ~= confirm then
+    say(self, "> again: " .. it.next.says)
+    self.cache.confirm = confirm
+    return
+  end
+  self.cache.confirm = nil
+  if it.next then
+    say(self, it.key .. ": " .. it.next.says .. "…")
+    -- What the row said when > was pressed, or nothing: the change may have moved on since.
+    on_branch(self, it, 'next --step "$STEP"', { STEP = it.next["do"] }, true)
+    return
+  end
+  if it.group ~= "owed" then say(self, agents.on_prompt(it) and it.key .. " waits on you first" or it.key .. " has no next step now") return end
   if it.drafted then browse(self, { key = it.key, url = it.drafted }) return end
   say(self, "Starting an agent to draft your review of " .. it.key .. "…")
   dispatch(self, { pr = it.key, draft = true })
@@ -722,8 +741,8 @@ local function label(it)
   end
   if it.state == "blocked" or it.state == "error" then return "●", agents.asks(it), red end
   if it.state == "working" then return "●", it.doing or "working", yellow end
-  local what = it.kept and "worktree kept: " .. it.kept or it.inPr and "in #" .. (it.inPr:match("#(%d+)") or it.inPr)
-    or it.drafted and "review drafted" or it.report and "done" or "no report"
+  local what = it.kept and "worktree kept: " .. it.kept or it.asks and "has a question" or it.inPr and "in #" .. (it.inPr:match("#(%d+)") or it.inPr)
+    or it.drafted and "review drafted" or not it.report and "no report" or (it.stage == "built" or it.stage == "checked") and it.stage or "done"
   if it.group == "review" then return "✓", what, green end
   return it.group == "idle" and "○" or "◇", what, dim
 end
@@ -800,12 +819,26 @@ local function draw_list(self, frame, w, h)
   for y = 1, math.min(h, #lines - top) do put(frame, 1, y, w, lines[top + y]) end
 end
 
+-- How far the row's change has come: the stages it passed, the one it is at in bold, and those ahead.
+local STAGES = { "scoped", "built", "checked", "PR", "in review", "merged", "on main" }
+local function track(it)
+  if it.stage == "dropped" then return { { dim, "its PR was closed without merging" } } end
+  local at
+  for n, stage in ipairs(STAGES) do if stage == it.stage then at = n end end
+  local pieces = {}
+  for n, stage in ipairs(at and STAGES or {}) do
+    pieces[#pieces + 1] = { n == at and bold or n < at and green or dim, stage }
+    if n < #STAGES then pieces[#pieces + 1] = { dim, " › " } end
+  end
+  return pieces
+end
+
 -- The reading pane. shown is the prompt when all of it is in view, which y and n ask for.
 local function draw_reading(self, frame, x, w, h)
   local it, detail = current(self), self.cache.detail
   if not it then return end
   put(frame, x, 1, w, { { bold, it.kind == "fold" and "Closed agents" or it.key }, { dim, "  " .. (it.title or "") } })
-  if side(self) then put(frame, x, 2, w, { { side(self).fact(self, it) } }) end
+  if side(self) then put(frame, x, 2, w, { { side(self).fact(self, it) } }) else put(frame, x, 2, w, track(it)) end
   if not detail or detail.id ~= id_of(it) then return end
   local lines = {}
   for _, line in ipairs(detail.lines) do
@@ -887,7 +920,7 @@ function Queue:draw(frame)
   elseif it.group == "owed" then
     foot = { dim, (it.drafted and "> submit the draft" or "> have it drafted") .. "  o open  x not now  space read  tab views  ? keys" }
   else
-    foot = { dim, "enter go  " .. (it.kind == "pr" and "o open" or agents.on_prompt(it) and "y yes  n no" or "f reply")
+    foot = { dim, (it.next and "> " .. it.next.says .. "  " or "") .. "enter go  " .. (it.kind == "pr" and "o open" or agents.on_prompt(it) and "y yes  n no" or "f reply")
       .. (mine(it) and "  x reviewed" or "") .. "  space read  tab views  ? keys" }
   end
   put(frame, 1, h, w, { foot })

@@ -70,7 +70,7 @@ func Candidates(ctx context.Context, jira *jira.Jira, state state.State, agents 
 		wg.Go(func() {
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			c, ok, err := Check(ctx, jira, key, dir, d.PrEnded, agents[d.Session] != "")
+			c, ok, err := Check(ctx, jira, key, d, agents[d.Session] != "")
 			if err != nil {
 				mu.Lock()
 				failed = append(failed, key+": "+shell.FirstLine(err.Error()))
@@ -139,13 +139,17 @@ func forget(s *state.State, keys []string) {
 }
 
 // Check is the worktree as a candidate, when its ticket is done, its PR closed, or, for a
-// task, its agent's session closed. prEnded is how the PR a ticket's or a task's agent opened
-// ended, "" while it is open or there is none: that makes it a candidate too. An error means it
-// couldn't tell: a failed Jira or GitHub call mustn't read as "still open".
-func Check(ctx context.Context, jira *jira.Jira, key, dir, prEnded string, sessionOpen bool) (Candidate, bool, error) {
+// task, its agent's session closed. A dispatch whose change is over by its stage is one too. An
+// error means it couldn't tell: a failed Jira or GitHub call mustn't read as "still open".
+func Check(ctx context.Context, jira *jira.Jira, key string, d state.Dispatched, sessionOpen bool) (Candidate, bool, error) {
+	dir := d.Dir
 	c := Candidate{Key: key, Dir: dir}
-	if prEnded != "" && !state.NoRepoTask(key) {
-		c.Reason = prEnded
+	// A ticket logged as done may have been opened again, so Jira is asked.
+	if stage, _ := queue.StageOf(key, d, nil, nil); stage.Over() && d.PrEnded != "" && !state.NoRepoTask(key) {
+		c.Reason = d.PrEnded
+		if stage == queue.OnMain {
+			c.Reason = stage.String()
+		}
 	} else if state.IsTask(key) {
 		// Nothing outside says a task is done; closing its session is how I say so.
 		if sessionOpen {
