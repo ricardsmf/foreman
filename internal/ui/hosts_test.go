@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"foreman/internal/dispatch"
 	"foreman/internal/rex"
 	"foreman/internal/rex/rextest"
 	"foreman/internal/state"
@@ -22,7 +23,7 @@ func TestUnreachableHostKeepsItsAgents(t *testing.T) {
 		t.Fatalf("listed %v, unreachable %t", got, rex.Unreachable("vps"))
 	}
 	st := state.State{Dispatched: map[string]state.Dispatched{"task:tool-1": {Host: "vps", Dir: "/home/u/tool-task-1"}}}
-	if _, err := resumeAgent(st, "task:tool-1", "x", "/home/u/tool-task-1", ""); err == nil || !strings.Contains(err.Error(), "vps") {
+	if _, err := dispatch.Resume(st, "task:tool-1", "x", "/home/u/tool-task-1", ""); err == nil || !strings.Contains(err.Error(), "vps") {
 		t.Errorf("resumed on an unreachable host: %v", err)
 	}
 	rex.HostListed("vps", s, nil)

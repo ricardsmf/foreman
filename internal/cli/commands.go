@@ -49,8 +49,14 @@ const CommandsUsage = `usage: foreman agents [--json] [--prs]   every dispatched
                                           4 timeout: still working after D, on stderr
                                           1 wait failed, as for an unknown KEY
        foreman cleanup [--dry-run] [KEY…] remove finished worktrees, as ^x on the board
-       foreman page [--in DIR]            open the PR of the dispatch that runs in this pane (else its ticket;
-                                          with no dispatch, the PR of DIR's branch) in a browser beside the pane
+       foreman reviewed [--pr] KEY        take the agent, or with --pr my PR, out of what waits on me until
+                                          it has something new, as x in the queue
+       foreman resume KEY                 reopen a closed agent on its latest conversation; print its session
+       foreman close [--now] KEY          close the agent's session (--now: even while it works)
+       foreman close --drop KEY           take a closed agent off the queue; its worktree and report stay
+       foreman page [--in DIR] [KEY|URL]  open the PR of the dispatch that runs in this pane, or of KEY's (else
+                                          its ticket; with no dispatch, the PR of DIR's branch), or URL, in a
+                                          browser beside the pane
        foreman today [--json]             the dispatches in progress, my tickets no agent is on yet, and
                                           what got done since yesterday: tickets done, PRs of mine merged
        foreman stats [--days N] [--by ticket|repo] [--json]
@@ -74,8 +80,15 @@ type agentInfo struct {
 	Group string `json:"group"` // needs you, review, working, waiting, idle, closed
 	// State is what the agent reports to Rex (working, blocked, error, done, idle, open), or
 	// closed when its session is.
-	State   string `json:"state"`
-	Title   string `json:"title"`
+	State string `json:"state"`
+	Title string `json:"title"`
+	// Doing is what the agent says it is doing, when it does.
+	Doing string `json:"doing,omitempty"`
+	Repo  string `json:"repo,omitempty"`
+	// InPr is the open PR of mine that holds the agent's work, and Kept why its worktree stayed
+	// when its PR ended.
+	InPr    string `json:"inPr,omitempty"`
+	Kept    string `json:"kept,omitempty"`
 	Agent   string `json:"agent,omitempty"` // Claude, Claude (auto), Claude (yolo)
 	Session string `json:"session,omitempty"`
 	// Pane is the agent's pane in its session.
@@ -97,6 +110,8 @@ type agentInfo struct {
 	Oracles []evidence.Oracle `json:"oracles,omitempty"`
 	URL     string            `json:"url,omitempty"`    // a PR's
 	Status  string            `json:"status,omitempty"` // a PR's: approved, changes, conflict…
+	News    string            `json:"news,omitempty"`   // what someone else did on a PR that I haven't seen
+	Since   *time.Time        `json:"since,omitempty"`  // when a PR was made, or left draft
 }
 
 // An agentPort is a TCP port the agent's session listens on, the program that holds it and where
@@ -119,8 +134,11 @@ func AgentInfoOf(it queue.Item, s state.State) agentInfo {
 		Key: it.Key, Kind: KindName(it), Group: GroupNames[it.Group], State: cmp.Or(it.Agent, "closed"),
 		Title: it.Title, Session: it.Session, Pane: it.Block, WaitsFor: it.Waits, Dir: it.Dir, Report: it.Report,
 		Screenshots: it.Shots, Videos: it.Videos, Oracles: it.Oracles, Agent: s.Dispatched[it.Key].Agent,
+		Doing: it.Doing, Repo: it.Repo, InPr: it.InPr, Kept: it.Kept,
 	}
 	if it.Kind == queue.PrItem {
+		since := it.When
+		a.News, a.Since = it.News, &since
 		a.State, a.Session, a.Pane, a.URL, a.Status, a.WaitsFor, a.Agent = "", "", "", it.Pr.URL, it.Pr.Status, it.Wait, ""
 		return a
 	}

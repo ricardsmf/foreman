@@ -7,73 +7,15 @@
 
 local POLL = 5 -- seconds; Rex sends a block the status events of its own session alone
 
+local agents = require("foreman_agents")
+local foreman, asks, on_prompt = agents.foreman, agents.asks, agents.on_prompt
+
 local style = rex.tui.style
 local bold, dim = style{ bold = true }, style{ fg = "bright_black" }
 local red, yellow, green = style{ fg = "red", bold = true }, style{ fg = "yellow", bold = true }, style{ fg = "green" }
 local selected = style{ reverse = true }
 
 local Strip = rex.block_type{ name = "com.ricardsmf.needsyou.strip", title = "Foreman: Needs You" }
-
--- As in foreman.lua: through the login shell, with every value in the environment. What it printed,
--- else nil and why.
-local function run(command, env)
-  local r, err = rex.exec({ os.getenv("SHELL") or "/bin/sh", "-lc", command }, { env = env, timeout = 15 })
-  if not r then return nil, tostring(err) end
-  if not r.ok then
-    local why = r.stderr:gsub("%s+$", "")
-    return nil, why ~= "" and why or "it failed: " .. command
-  end
-  return r.stdout
-end
-
--- The command setting runs another foreman, for a test or another install.
-local function foreman(args, env)
-  env = env or {}
-  env.FOREMAN_BIN = rex.settings.command or "foreman"
-  return run('"$FOREMAN_BIN" ' .. args, env)
-end
-
-local function asks(it)
-  if it.state == "error" then return "failed" end
-  if it.waitsFor == "question" then return "asks a question" end
-  if it.waitsFor == "auth" then return "needs a sign-in" end
-  return "waits on a prompt"
-end
-
--- Whether it waits on a prompt, where enter is yes and esc is no. A blocked agent that names nothing
--- does, as the queue takes it; a question or a sign-in takes typing.
-local function on_prompt(it)
-  return it.state == "blocked" and it.waitsFor ~= "question" and it.waitsFor ~= "auth"
-end
-
--- The line without its box drawing (U+2500 to U+257F), and whether that was all it held: a rule.
-local function undrawn(line)
-  local rest, n = line:gsub("\226[\148\149][\128-\191]", "")
-  return rest, n >= 3 and not rest:match("%S")
-end
-
--- A solid rule or a box's top (─━┌┐ and ═╭╮), which Claude Code starts a prompt with; dashed rules
--- split one.
-local function top_rule(line)
-  local rest, n = line:gsub("\226\148[\128\129\140\144]", "")
-  local rest2, n2 = rest:gsub("\226\149[\144\173\174]", "")
-  return n + n2 >= 3 and not rest2:match("%S")
-end
-
--- What a pane's non-blank lines ask: from the last solid rule, else the last 12, which the seen
--- token covers. queue.PaneAsks does the same for the queue.
-local function asked(lines)
-  local from = math.max(1, #lines - 11)
-  for i = #lines, 1, -1 do
-    if top_rule(lines[i]) then from = i break end
-  end
-  local out = {}
-  for i = from, #lines do
-    local text, rule = undrawn(lines[i])
-    if not rule then out[#out + 1] = text end
-  end
-  return out
-end
 
 local function current(self)
   local items = self.cache.items or {}
@@ -83,24 +25,10 @@ local function current(self)
   return items[1], 1
 end
 
--- What the agent's pane shows: its non-blank lines and the seen token that stands for them.
-local function screen(it)
-  local out, err = foreman('screen --lines 60 "$KEY"', { KEY = it.key })
-  if not out then return nil, err end
-  local pane = { key = it.key, lines = {} }
-  for line in (out .. "\n"):gmatch("(.-)\n") do
-    local token = line:match("^seen (%S+): foreman reply")
-    if token then pane.seen = token
-    elseif line:match("%S") then pane.lines[#pane.lines + 1] = line end
-  end
-  if on_prompt(it) then pane.lines = asked(pane.lines) end
-  return pane
-end
-
 local function read_pane(self)
   local it = current(self)
   if not it then self.cache.pane = nil return end
-  local pane, err = screen(it)
+  local pane, err = agents.screen(it)
   -- The selection may have moved while foreman ran.
   local now = current(self)
   if now and now.key == it.key then self.cache.pane = pane or { key = it.key, lines = { err } } end
@@ -113,13 +41,13 @@ local function refresh(self)
     self.cache.again = false
     local out, err = foreman("agents --json")
     -- Only the decode is under pcall: rex.exec can't wait inside one.
-    local ok, agents = pcall(rex.json.decode, out or "[]")
-    if not ok then err = "foreman agents --json: " .. tostring(agents) end
+    local ok, list = pcall(rex.json.decode, out or "[]")
+    if not ok then err = "foreman agents --json: " .. tostring(list) end
     if err then
       self.cache.err = err
     else
       local items = {}
-      for _, a in ipairs(agents or {}) do
+      for _, a in ipairs(list or {}) do
         if a.group == "needs you" then items[#items + 1] = a end
       end
       self.cache.items, self.cache.err = items, nil
@@ -165,20 +93,8 @@ keys["ctrl+r"] = function(self) refresh(self) end
 keys["enter"] = function(self)
   local it = current(self)
   if not it then return end
-  if not (it.session or ""):match("^session:") then
-    say(self, it.key .. " runs on another host: open it from the queue")
-    return
-  end
-  -- A block's key handler has no client in scope for rex.client.queue, so ask the one typing here.
-  local size = rex.block(self.id):size{}
-  local client = size and size.owner
-  if not client or client:match("^client:[0-]+$") then
-    say(self, "no Rex app to show " .. it.key .. " in")
-    return
-  end
-  local _, err = rex.call("client.perform",
-    { client_id = client, action = "session.select", args = { session_id = it.session }, origin = "key" })
-  if err then say(self, tostring(err)) end
+  local err = agents.show(self, it.session, it.key)
+  if err then say(self, err) end
 end
 
 keys["r"] = function(self)
@@ -220,18 +136,7 @@ local function press(self, key, did)
   end
   -- A second press waits for the pane to be read again.
   pane.answered = true
-  local now, err = screen(it)
-  if not now then
-    say(self, err)
-  elseif now.seen ~= pane.seen then
-    say(self, it.key .. "'s pane changed, so nothing was pressed")
-  else
-    -- An agent host's session is HOST/session:…, and its pane is on that host's server.
-    local host, session = (it.session or ""):match("^([^/]+)/(.+)$")
-    local _, why = run('rex ' .. (host and '-S "$HOST_LABEL" ' or "") .. 'send-key -s "$SESSION" -b "$PANE" "$KEY"',
-      { HOST_LABEL = host, SESSION = session or it.session, PANE = it.pane, KEY = key })
-    say(self, why or ("Pressed " .. did .. " in " .. it.key .. "'s pane"))
-  end
+  say(self, agents.press(it, pane, key, did))
   refresh(self)
 end
 keys["y"] = function(self) press(self, "enter", "enter") end

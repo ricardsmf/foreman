@@ -2,14 +2,18 @@ package cli
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	lua "github.com/yuin/gopher-lua"
+
+	"foreman/internal/testkit"
 )
 
-// stripHost is the rex table rex/needs_you.lua sees, and the one block of its type: what it runs is
+// stripHost is the rex table a block type in rex/ sees, and the one block of its type: what it runs is
 // answered from agents and panes, and the lines it draws are kept.
 type stripHost struct {
 	t      *testing.T
@@ -17,11 +21,15 @@ type stripHost struct {
 	block  *lua.LTable // the type, whose keys and handlers are called with self
 	self   *lua.LTable
 	agents []map[string]any
+	prs    []map[string]any
 	panes  map[string]string // by key: what foreman screen prints
 	typed  string            // what self:input answers
 	asked  int               // how many times it asked
 	ran    []string          // the replies and key presses, their variables put in
 	calls  []string          // rex.call: the method, client, action and session
+	tick   lua.LValue        // what self:every runs
+	now    float64           // rex.time.monotonic
+	fails  string            // what foreman's own commands say on stderr, "" while they work
 	w, h   int
 }
 
@@ -30,6 +38,12 @@ const stripPrompt = "I'll push it now.\n" +
 
 func newStripHost(t *testing.T, agents ...map[string]any) *stripHost {
 	t.Helper()
+	return newLuaBlock(t, "needs_you.lua", agents...)
+}
+
+func newLuaBlock(t *testing.T, file string, agents ...map[string]any) *stripHost {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
 	t.Setenv("SHELL", "/bin/login-shell")
 	L := lua.NewState()
 	t.Cleanup(L.Close)
@@ -56,6 +70,7 @@ func newStripHost(t *testing.T, agents ...map[string]any) *stripHost {
 		"text": table(map[string]any{
 			"pad":      func(L *lua.LState) int { L.Push(L.Get(1)); return 1 },
 			"truncate": func(L *lua.LState) int { L.Push(L.Get(1)); return 1 },
+			"width":    func(L *lua.LState) int { L.Push(lua.LNumber(len([]rune(L.CheckString(1))))); return 1 },
 			"wrap": func(L *lua.LState) int {
 				out, line, w := L.NewTable(), []rune(L.CheckString(1)), L.CheckInt(2)
 				for len(line) > w {
@@ -67,8 +82,12 @@ func newStripHost(t *testing.T, agents ...map[string]any) *stripHost {
 				return 1
 			},
 		}),
-		"time": table(map[string]any{"monotonic": func(L *lua.LState) int { L.Push(lua.LNumber(1)); return 1 }}),
-		"json": table(map[string]any{"decode": func(L *lua.LState) int {
+		"time": table(map[string]any{
+			"monotonic": func(L *lua.LState) int { L.Push(lua.LNumber(h.now)); return 1 },
+			"now":       func(L *lua.LState) int { L.Push(lua.LNumber(7200)); return 1 },
+			"parse":     func(L *lua.LState) int { L.Push(lua.LNumber(0)); return 1 },
+		}),
+		"json": table(map[string]any{"array": func(L *lua.LState) int { L.Push(L.Get(1)); return 1 }, "decode": func(L *lua.LState) int {
 			var v any
 			if err := json.Unmarshal([]byte(L.CheckString(1)), &v); err != nil {
 				L.RaiseError("%s", err.Error())
@@ -77,7 +96,24 @@ func newStripHost(t *testing.T, agents ...map[string]any) *stripHost {
 			return 1
 		}}),
 		"exec": func(L *lua.LState) int {
-			stdout, stderr := h.run(stringsOf(L.CheckTable(1)), stringMap(L.CheckTable(2).RawGetString("env")))
+			argv, env := stringsOf(L.CheckTable(1)), stringMap(L.CheckTable(2).RawGetString("env"))
+			var stdout, stderr string
+			switch {
+			case argv[0] != "/bin/sh":
+				stdout, stderr = h.run(argv, env)
+			case len(argv) == 5: // a job: the login shell, the command, and what it printed in files
+				out, errs := h.run([]string{argv[3], "-lc", argv[4]}, env)
+				code := "0\n"
+				if errs != "" {
+					code = "1\n"
+				}
+				if err := os.MkdirAll(env["JOB_DIR"], 0o755); err != nil {
+					t.Fatal(err)
+				}
+				testkit.WriteFile(t, env["JOB"]+".out", out)
+				testkit.WriteFile(t, env["JOB"]+".err", errs)
+				testkit.WriteFile(t, env["JOB"]+".done", code)
+			}
 			L.Push(table(map[string]any{"stdout": lua.LString(stdout), "stderr": lua.LString(stderr), "ok": lua.LBool(stderr == "")}))
 			return 1
 		},
@@ -96,17 +132,18 @@ func newStripHost(t *testing.T, agents ...map[string]any) *stripHost {
 			return 1
 		},
 		"block_type": func(L *lua.LState) int {
-			h.block = table(map[string]any{"keys": L.NewTable(), "on": L.NewTable()})
+			h.block = table(map[string]any{"keys": L.NewTable(), "on": L.NewTable(), "methods": L.NewTable()})
 			L.Push(h.block)
 			return 1
 		},
 	}))
-	if err := L.DoFile(filepath.Join("..", "..", "rex", "needs_you.lua")); err != nil {
+	L.GetGlobal("package").(*lua.LTable).RawSetString("path", lua.LString(filepath.Join("..", "..", "rex", "?.lua")))
+	if err := L.DoFile(filepath.Join("..", "..", "rex", file)); err != nil {
 		t.Fatal(err)
 	}
 	h.self = table(map[string]any{
 		"id": lua.LString("block:strip"), "state": L.NewTable(), "cache": L.NewTable(),
-		"redraw": nothing, "every": nothing,
+		"redraw": nothing, "every": func(L *lua.LState) int { h.tick = L.Get(3); return 0 },
 		"after": func(L *lua.LState) int { L.Push(L.Get(3)); L.Call(0, 0); return 0 },
 		"input": func(L *lua.LState) int { h.asked++; L.Push(lua.LString(h.typed)); return 1 },
 	})
@@ -126,7 +163,29 @@ func (h *stripHost) run(argv []string, env map[string]string) (stdout, stderr st
 	if len(argv) != 3 || argv[0] != "/bin/login-shell" || argv[1] != "-lc" {
 		h.t.Errorf("rex.exec ran %q", argv)
 	}
+	if strings.HasPrefix(argv[2], `"$FOREMAN_BIN"`) && h.fails != "" {
+		return "", h.fails
+	}
 	switch argv[2] {
+	case `"$FOREMAN_BIN" agents --json --prs`:
+		b, _ := json.Marshal(append(slices.Clone(h.agents), h.prs...))
+		return string(b), ""
+	case `"$FOREMAN_BIN" report "$KEY"`:
+		return "# Report of " + env["KEY"] + "\n\nBody\n", ""
+	case `gh pr view "$URL"`:
+		return "title: the PR at " + env["URL"] + "\n", ""
+	case `"$FOREMAN_BIN" page "$WHAT"`:
+		h.ran = append(h.ran, "page "+env["WHAT"]+" beside "+env["REX_BLOCK"])
+	case `"$FOREMAN_BIN" reviewed "$KEY"`, `"$FOREMAN_BIN" reviewed --pr "$KEY"`, `"$FOREMAN_BIN" close "$KEY"`,
+		`"$FOREMAN_BIN" close --now "$KEY"`, `"$FOREMAN_BIN" close --drop "$KEY"`:
+		h.ran = append(h.ran, strings.NewReplacer(`"$FOREMAN_BIN" `, "", `"$KEY"`, env["KEY"]).Replace(argv[2]))
+	case `"$FOREMAN_BIN" resume "$KEY"`:
+		h.ran = append(h.ran, "resume "+env["KEY"])
+		return "session:new\n", ""
+	case `"$FOREMAN_BIN" dispatch --notify --repo "$FOREMAN_REPO" -- "$FOREMAN_TASK"`:
+		h.ran = append(h.ran, "dispatch "+env["FOREMAN_REPO"]+": "+env["FOREMAN_TASK"])
+	case `"$FOREMAN_BIN" reply --now "$KEY" "$TEXT"`:
+		h.ran = append(h.ran, "reply now "+env["KEY"]+" "+env["TEXT"])
 	case `"$FOREMAN_BIN" agents --json`:
 		b, _ := json.Marshal(h.agents)
 		return string(b), ""
@@ -154,11 +213,17 @@ func (h *stripHost) draw() string {
 	frame.RawSetString("width", lua.LNumber(h.w))
 	frame.RawSetString("height", lua.LNumber(h.h))
 	frame.RawSetString("print", h.L.NewFunction(func(L *lua.LState) int {
-		var line strings.Builder
+		var text strings.Builder
 		for n := 4; n <= L.GetTop(); n++ {
-			line.WriteString(L.Get(n).String())
+			text.WriteString(L.Get(n).String())
 		}
-		lines[L.CheckInt(3)-1] = line.String()
+		y, from := L.CheckInt(3)-1, L.CheckInt(2)-1
+		line := []rune(lines[y])
+		for len(line) < from {
+			line = append(line, ' ')
+		}
+		put := append(line[:from:from], []rune(text.String())...)
+		lines[y] = string(append(put, line[min(len(put), len(line)):]...))
 		return 0
 	}))
 	h.call(h.block.RawGetString("draw"), frame)

@@ -327,6 +327,10 @@ foreman screen [--lines N] KEY      the end of the agent's pane, 40 lines (0: al
 foreman reply [--now] [--seen TOKEN] KEY TEXT|-
                                     paste TEXT in the agent's pane and press enter, as the queue's f
 foreman wait [--timeout D] KEY      block until the agent stops working or asks (default 30m), say why
+foreman reviewed [--pr] KEY         take the agent, or my PR, out of what waits on me, as the queue's x
+foreman resume KEY                  reopen a closed agent on its latest conversation, print its session
+foreman close [--now] KEY           close the agent's session, as the queue's K
+foreman close --drop KEY            take a closed agent off the queue
 foreman cleanup [--dry-run] [KEY…]  list finished dispatches and remove what ^x ticks, or only KEY…
 foreman oracle [--stays-green] NAME red|green [NOTE]
                                     from an agent: record the result of running an oracle
@@ -341,7 +345,9 @@ foreman stats [--days N] [--by ticket|repo] [--json]
   says it waits for: `permission`, `question` or `auth`, when it says; for a PR, what its row in
   the queue says it waits on), `ports` (what the
   programs in its session [listen on](#ports), each with its `port`, `process` and `url`), `dir`,
-  `report` and `reportAt`, evidence counts, `seen`, the seen token of an agent whose session
+  `report` and `reportAt`, `doing` (what a working agent says it is doing), `repo`, `inPr` (with
+  `--prs`, the open PR of mine that holds its work), `kept` (why its worktree stayed when its PR
+  ended), a PR's `news` and `since`, evidence counts, `seen`, the seen token of an agent whose session
   is open, and `oracles`, the
   [checks it recorded](#oracles),
   each with its `name`, last `result` and `note`, `wasRed` and `staysGreen`. The plain listing ends a row with those URLs.
@@ -358,6 +364,8 @@ foreman stats [--days N] [--by ticket|repo] [--json]
   before typing and refuses when the token no longer matches, so an answer to a prompt that was
   answered meanwhile isn't typed as a message; `screen` again shows what is there now. A working
   agent's spinner and timer sit in those lines, so its token rarely holds for `--now`.
+- `reviewed` lasts until the agent or the PR has something new. `close` refuses a working agent
+  unless `--now`, and a closed one unless `--drop`, which leaves its worktree and report.
 - `wait` gives an agent that isn't working ten seconds to start, so `reply` then `wait` waits for the
   answer rather than returning at once. One just started on an [agent host](#agent-hosts), which
   has said nothing yet and written no report, gets a minute: Claude Code there takes longer.
@@ -966,14 +974,65 @@ rex block new --split below --ratio 25 com.ricardsmf.needsyou.strip
 - It runs `foreman agents --json` every 5 seconds while the block is open: Rex sends a block the
   status events of its own session alone.
 
-It is `rex/needs_you.lua`, a block type written in Lua, which takes Rex server 1.1.0-preview.2;
-`rex/foreman.lua` declares it beside `foreman rex-plugin`, and an older server goes without. Rex
+### The queue block
+
+**Foreman: Queue** (`com.ricardsmf.foremanqueue.queue`) is [the queue](#queue) drawn by Rex itself,
+with no foreman running in the pane: the agents and my open PRs by what they wait on, and the
+selected one's prompt, report or screen beside them. From 100 columns the two sit side by side;
+below that `space` swaps the list for what you read.
+
+```
+rex block new com.ricardsmf.foremanqueue.queue
+```
+
+It is on its way to being all of foreman's screen. Until then the board, its queue tab and
+`foreman open` stay as they are, and these are only there: the diff, codiff, pausing an agent's
+notifications, Today, Stats, and what the queue does on its own as it polls (noting reports and PRs
+for the log, passing a PR's news to the agent on it, cleaning up). PRs are read every 5 minutes and on
+`^r`, agents every 5 seconds.
+
+| Key | What it does |
+| --- | --- |
+| `↑` `↓` `j` `k` | select |
+| `enter` | go to the agent's session, resuming a closed one; on a PR, to the agent on it, else its page |
+| `space` `→`, `←` `esc` | read the selected row, and put that away |
+| `^d` `^u` | scroll what you read |
+| `y` `n` | answer the prompt the agent waits on, by the strip's rules: all of it in view, and still in the pane |
+| `f` | reply, held to what the pane showed unless the agent is working; refused on a prompt |
+| `x` | mark reviewed (`foreman reviewed`) |
+| `o` | open its PR or ticket in a browser beside the block |
+| `K` twice | close the session (`foreman close`), or drop a closed agent |
+| `c` | list the closed agents, or fold them |
+| `^r`, `?` | read everything again; list the keys |
+
+Scripts and other blocks can call it, as `rex block call -b BLOCK METHOD JSON`:
+
+| Method | Arguments | |
+| --- | --- | --- |
+| `list` | | what the queue shows |
+| `select` | `key` | put the cursor on an agent or PR |
+| `dispatch` | `task`, `ticket`, `pr`, `repo`, `agent` | start an agent; answers at once, and a notification says how it ended |
+| `reply` | `key`, `text`, `seen` | reply to an agent; refused on a prompt it knows of |
+| `refresh` | | read everything again |
+
+None of them presses a key in a pane: answering a prompt takes `y` or `n`, typed in the block.
+
+### Block types in Lua
+
+The strip is `rex/needs_you.lua` and the queue block `rex/foreman_queue.lua`, over what they share in
+`rex/foreman_agents.lua`. Block types written in Lua take Rex server 1.1.0-preview.2;
+`rex/foreman.lua` declares both beside `foreman rex-plugin`, and an older server goes without. Rex
 calls that API experimental and doesn't document it yet. What it took to find out:
 
 - Rex names a block's creator by its type's name up to the last dot, and refuses a creator another
-  plugin has, so the strip can't be a `com.ricardsmf.foreman.…`.
+  plugin has, so neither can be a `com.ricardsmf.foreman.…`.
+- A block runs one handler at a time, timers included, so a key waits for whatever `rex.exec` is in
+  progress, and `rex.exec.start`'s command ends with the handler that started it. The queue block
+  runs its loads in a process group of their own, which write to
+  `~/.local/state/foreman/blocks/<block>/`, and a timer collects them.
+- A Lua block has no program status, so its session shows no foreman badge in the session picker.
 - `rex.exec` can't wait inside `pcall`.
-- A key handler has no client for `rex.client.queue`. The strip asks the client that owns its size
+- A key handler has no client for `rex.client.queue`. The blocks ask the client that owns their size
   with `client.perform`.
 
 ## Config
@@ -1115,8 +1174,8 @@ Every session foreman starts asks `rex whoami` for its session and sets `REX_SES
 runs its command: Rex gives a pane `REX_BLOCK` alone, and with both a program in the pane can name
 it, to show its Rex status or go to it.
 
-`rex/foreman.lua` and `rex/needs_you.lua` run inside Rex, not in foreman. `go test` covers them as well:
-`internal/cli/lua_test.go` and `needs_you_test.go` run them in gopher-lua, the Lua Rex embeds, against a stand-in
+The files in `rex/` run inside Rex, not in foreman. `go test` covers them as well:
+`internal/cli/lua_test.go`, `needs_you_test.go` and `foreman_queue_test.go` run them in gopher-lua, the Lua Rex embeds, against a stand-in
 for the `rex` table, with `foreman repos` answered by the command itself. To try a change in Rex before reloading the
 config, `rex do rex/foreman.lua --action foreman_task`: the prompts show in the app, and a task
 that is answered is really dispatched. `rex config reload` loads the file for the key.

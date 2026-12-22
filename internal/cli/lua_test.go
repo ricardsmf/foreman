@@ -449,7 +449,8 @@ func TestPluginDeclaration(t *testing.T) {
 	}
 	os.WriteFile(bin, []byte("...rex-plugin..."), 0o755)
 	h := newRexHost(t)
-	if len(h.plugins) != 2 || strings.Join(h.plugins[0], " ") != "foreman "+bin+" rex-plugin" || strings.Join(h.plugins[1], " ") != "foreman-needs-you module needs_you" {
+	want := []string{"foreman " + bin + " rex-plugin", "foreman-needs-you module needs_you", "foreman-queue module foreman_queue"}
+	if len(h.plugins) != 3 || strings.Join(h.plugins[0], " ") != want[0] || strings.Join(h.plugins[1], " ") != want[1] || strings.Join(h.plugins[2], " ") != want[2] {
 		t.Fatalf("declared %v", h.plugins)
 	}
 	// A server from before block types in Lua still gets foreman's own plugin.

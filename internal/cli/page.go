@@ -56,8 +56,12 @@ func pageOf(key, dir string) (string, error) {
 func RunPage(argv []string, out io.Writer) error {
 	fs := newFlags("page")
 	in := fs.String("in", "", "")
-	if _, err := parseFlags(fs, argv, 0); err != nil {
+	args, err := parseFlags(fs, argv, -1)
+	if err != nil {
 		return err
+	}
+	if len(args) > 1 {
+		return usageError(fmt.Errorf("page takes one KEY or URL, got %d", len(args)))
 	}
 	dir := *in
 	if dir == "" {
@@ -66,10 +70,19 @@ func RunPage(argv []string, out io.Writer) error {
 	s := state.Load()
 	// No dispatch here leaves the PR of dir's branch.
 	key, _ := askerKey(s, os.Getenv("REX_BLOCK"), dir)
-	// The dispatch's own directory: the pane's program may have moved out of the worktree.
-	url, err := pageOf(key, cmp.Or(s.Dispatched[key].Dir, dir))
-	if err != nil {
-		return err
+	url := ""
+	if len(args) == 1 {
+		if key = args[0]; strings.HasPrefix(key, "https://") || strings.HasPrefix(key, "http://") {
+			url = key
+		} else if _, ok := s.Dispatched[key]; !ok {
+			return fmt.Errorf("no dispatched agent %q; foreman agents lists them", key)
+		}
+	}
+	if url == "" {
+		// The dispatch's own directory: the pane's program may have moved out of the worktree.
+		if url, err = pageOf(key, cmp.Or(s.Dispatched[key].Dir, dir)); err != nil {
+			return err
+		}
 	}
 	if err := browser.Browse(url); err != nil {
 		return fmt.Errorf("opening %s: %w", url, err)

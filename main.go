@@ -33,7 +33,7 @@ const usage = `usage: foreman [PROJECT | JQL]   the board of tickets and PRs bes
                           and PRs that need you
        foreman open [--print]   go to the foreman Rex session, starting it when it isn't running
        foreman dispatch   start an agent on a task, a ticket or a PR
-       foreman agents | repos | report | screen | reply | wait | cleanup
+       foreman agents | repos | report | screen | reply | reviewed | resume | close | wait | cleanup
                           read and steer the agents from scripts
        foreman today | stats   what is in progress, up next and done; what the agents used
        foreman stack sync PR   merge each PR of PR's stack into the one on top of it, and push
@@ -102,6 +102,12 @@ func run() error {
 			return cli.RunToday(rest, os.Stdout)
 		case "stats":
 			return cli.RunStats(rest, os.Stdout)
+		case "reviewed":
+			return cli.RunReviewed(rest, os.Stdout)
+		case "resume":
+			return cli.RunResume(rest, os.Stdout)
+		case "close":
+			return cli.RunClose(rest, os.Stdout)
 		case "page":
 			return cli.RunPage(rest, os.Stdout)
 		case "stack":

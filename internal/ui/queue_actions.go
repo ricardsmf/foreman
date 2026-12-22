@@ -193,7 +193,7 @@ func deliverThreads(s state.State, agent queue.Item, p github.Pr) (string, error
 func tellAgent(s state.State, agent queue.Item, ask, what string) (string, error) {
 	said := "✓ Told " + agent.Key + " to " + what
 	if agent.Agent == "" {
-		if _, err := resumeAgent(s, agent.Key, agent.Title, agent.Dir, ask); err != nil {
+		if _, err := dispatch.Resume(s, agent.Key, agent.Title, agent.Dir, ask); err != nil {
 			return "", err
 		}
 		said = "✓ Resumed " + agent.Key + " to " + what
@@ -237,25 +237,6 @@ func (q *Queue) markReviewed(it queue.Item) tea.Cmd {
 	return q.rebuild()
 }
 
-// resumeAgent reopens a closed agent: a new Rex session in its worktree that continues its latest
-// conversation, recorded as the agent's session. With a message, the agent starts on it.
-func resumeAgent(s state.State, key, title, dir, message string) (id string, err error) {
-	agent, d := agents.DispatchedAgent(s, key), s.Dispatched[key]
-	d.Dir = dir
-	cmd, err := place.Of(d).Resume(key, d, agent, message)
-	if err != nil {
-		return "", err
-	}
-	id, _, err = rex.NewSession(d.Host, state.SessionLabel(key, title), dir, agent, cmd)
-	if err != nil {
-		return "", err
-	}
-	_, _ = state.Update(func(s *state.State) {
-		s.Change(key, func(d *state.Dispatched) { d.Session, d.Agent = id, agent })
-	})
-	return id, nil
-}
-
 // resume reopens a closed agent from its row, and shows its session.
 func (q *Queue) resume(it queue.Item) tea.Cmd {
 	state, key, title, dir := q.State, it.Key, it.Title, it.Dir
@@ -266,7 +247,7 @@ func (q *Queue) resume(it queue.Item) tea.Cmd {
 	}
 	q.say("Resuming "+key+"…", tui.Subtext)
 	return func() tea.Msg {
-		id, err := resumeAgent(state, key, title, dir, "")
+		id, err := dispatch.Resume(state, key, title, dir, "")
 		if err != nil {
 			return queueStatusMsg{text: "Resuming " + key + ": " + err.Error(), color: tui.Red}
 		}
