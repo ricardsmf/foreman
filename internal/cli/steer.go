@@ -67,7 +67,7 @@ func RunResume(argv []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if it.Agent != "" {
+	if it.Agent != "" && it.Agent != queue.Unreachable {
 		return fmt.Errorf("%s's session is open", it.Key)
 	}
 	id, err := dispatch.Resume(s, it.Key, it.Title, it.Dir, "")
@@ -91,6 +91,8 @@ func RunClose(argv []string, out io.Writer) error {
 	switch {
 	case err != nil:
 		return err
+	case it.Agent == queue.Unreachable:
+		return unreachable(it)
 	case *drop && it.Agent != "":
 		return fmt.Errorf("%s's session is open; foreman close %s closes it", it.Key, it.Key)
 	case *drop:

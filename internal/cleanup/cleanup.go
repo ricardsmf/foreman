@@ -4,6 +4,7 @@ package cleanup
 // with its worktree, its session, its report and its evidence.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -33,11 +34,13 @@ type Candidate struct {
 	Repo    string // the main checkout that owns the worktree
 	Main    bool   // dispatched without a worktree: Dir is the main checkout, which stays
 	Scratch bool   // a task with no repo: Dir is its scratch directory, removed whatever it holds
-	Reason  string // "done", "merged", "closed", "session closed"
+	Gone    bool   // Dir isn't there any more, so only the dispatch is left to forget
+	Reason  string // "done", "merged", "closed", "session closed", "worktree gone"
 	Dirty   bool   // uncommitted changes: git refuses to remove it
 	Agent   string // the agent's reported state, if its session is still open
 	Session string // the agent's Rex session label
 	Kept    string // why AutoCleanup left its worktree when its PR ended
+	Shared  string // another dispatch in the same worktree that isn't ready to go
 }
 
 type View struct {
@@ -48,9 +51,9 @@ type View struct {
 }
 
 // CleanupCandidates checks every dispatch against Jira, GitHub and its session. agents maps Rex
-// session IDs to their reported states.
+// session IDs to their reported states. It changes nothing.
 func Candidates(ctx context.Context, jira *jira.Jira, state state.State, agents map[string]string) Msg {
-	var gone, failed []string
+	var failed []string
 	var out []Candidate
 	var mu sync.Mutex
 	var wg sync.WaitGroup
@@ -64,7 +67,10 @@ func Candidates(ctx context.Context, jira *jira.Jira, state state.State, agents 
 			continue
 		}
 		if !paths.Exists(dir) {
-			gone = append(gone, key)
+			c := Candidate{Key: key, Dir: dir, Gone: true, Reason: "worktree gone", Session: d.Session, Agent: agents[d.Session]}
+			mu.Lock()
+			out = append(out, c)
+			mu.Unlock()
 			continue
 		}
 		wg.Go(func() {
@@ -89,20 +95,42 @@ func Candidates(ctx context.Context, jira *jira.Jira, state state.State, agents 
 		})
 	}
 	wg.Wait()
-	reasons := map[string]string{}
-	for _, key := range gone {
-		reasons[key] = "worktree gone"
-	}
-	discard(reasons, eventlog.ByForeman)
-	slices.SortFunc(out, func(a, b Candidate) int { return strings.Compare(a.Dir, b.Dir) })
+	noteShared(out, state)
+	slices.SortFunc(out, func(a, b Candidate) int {
+		return cmp.Or(strings.Compare(a.Dir, b.Dir), strings.Compare(a.Key, b.Key))
+	})
 	slices.Sort(failed)
 	return Msg{out, failed, ctx.Err()}
 }
 
-// DefaultPicked is whether cleanup ticks the candidate unasked: a running agent may still be
-// writing there, git refuses a worktree with changes anyway, and one AutoCleanup kept is mine to
-// look at first.
-func DefaultPicked(c Candidate) bool { return !c.Dirty && !AgentActive(c.Agent) && c.Kept == "" }
+// noteShared marks the candidates whose worktree another dispatch still needs, as a ticket's that a fix
+// works in: they go together or not at all.
+func noteShared(out []Candidate, s state.State) {
+	ready := map[string]bool{}
+	for _, c := range out {
+		ready[c.Key] = DefaultPicked(c)
+	}
+	keys := slices.Sorted(maps.Keys(s.Dispatched))
+	for n := range out {
+		c := &out[n]
+		if c.Main || c.Gone {
+			continue
+		}
+		for _, k := range keys {
+			if d := s.Dispatched[k]; k != c.Key && d.Host == "" && d.Dir == c.Dir && !ready[k] {
+				c.Shared = k
+				break
+			}
+		}
+	}
+}
+
+// DefaultPicked is whether cleanup ticks the candidate unasked: a running agent, its own or
+// another dispatch's, may still be writing there, git refuses a worktree with changes anyway, and
+// one AutoCleanup kept is mine to look at first.
+func DefaultPicked(c Candidate) bool {
+	return !c.Dirty && !AgentActive(c.Agent) && c.Kept == "" && c.Shared == ""
+}
 
 const cleanupWorkers = 8
 
@@ -263,9 +291,10 @@ func RemoveCandidates(picked []Candidate) CleanedMsg {
 	done := map[string]string{}
 	removed, forgotten := 0, 0
 	branches := map[string]string{}
+	went := map[string]string{} // the branch of each worktree removed, by its directory
 	for _, c := range picked {
 		switch {
-		case c.Main:
+		case c.Main || c.Gone:
 			forgotten++
 		case c.Scratch:
 			if err := os.RemoveAll(c.Dir); err != nil {
@@ -274,21 +303,22 @@ func RemoveCandidates(picked []Candidate) CleanedMsg {
 			}
 			removed++
 		default:
-			// A ticket may have several branches: the one its worktree is on is the one to go back to.
-			branch := ""
-			if state.IsTicket(c.Key) {
+			branch, gone := went[c.Dir]
+			if !gone {
 				out, _ := shell.Run("", "git", "-C", c.Dir, "branch", "--show-current")
 				branch = strings.TrimSpace(out)
+				// Without --force git refuses a worktree with changes; the branch and its commits stay.
+				if _, err := shell.Run("", "git", "-C", c.Repo, "worktree", "remove", c.Dir); err != nil {
+					errs = append(errs, fmt.Sprintf("%s: %s", paths.Tilde(c.Dir), shell.FirstLine(err.Error())))
+					continue
+				}
+				went[c.Dir] = branch
+				removed++
 			}
-			// Without --force git refuses a worktree with changes; the branch and its commits stay.
-			if _, err := shell.Run("", "git", "-C", c.Repo, "worktree", "remove", c.Dir); err != nil {
-				errs = append(errs, fmt.Sprintf("%s: %s", paths.Tilde(c.Dir), shell.FirstLine(err.Error())))
-				continue
-			}
-			if branch != "" {
+			// A ticket may have several branches: the one its worktree is on is the one to go back to.
+			if state.IsTicket(c.Key) && branch != "" {
 				branches[c.Key] = branch
 			}
-			removed++
 		}
 		done[c.Key] = c.Reason
 		// Its agent's session has nothing left to work on. A failure to close it isn't one

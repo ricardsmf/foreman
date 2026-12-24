@@ -1,12 +1,17 @@
 package cli
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	lua "github.com/yuin/gopher-lua"
 
+	"foreman/internal/github"
+	"foreman/internal/queue"
+	"foreman/internal/state"
 	"foreman/internal/testkit"
 )
 
@@ -111,6 +116,48 @@ func TestQueueBlockReviewsOwed(t *testing.T) {
 	h.press("ctrl+r")
 	if h.press("enter"); !slices.Equal(h.calls, []string{"client.perform client:app session.select session:r"}) {
 		t.Errorf("enter called %q, want the review's session", h.calls)
+	}
+}
+
+// enter on my PR goes to the agent on the ticket its title names, wherever the title names it.
+func TestQueueBlockGoesToTheTicketsAgent(t *testing.T) {
+	for _, title := range []string{"feat: [FLD-1] Trim the list", "FLD-1 Trim the list"} {
+		h := queueBlock(t, []map[string]any{{"key": "app#7", "kind": "pr", "group": "needs you", "title": title, "url": "https://x/7"}}, queued("FLD-1", "idle", "idle"))
+		h.press("enter")
+		if want := []string{"client.perform client:app session.select session:FLD-1"}; !slices.Equal(h.calls, want) || len(h.ran) != 0 {
+			t.Errorf("%q: called %q, ran %q; want %q", title, h.calls, h.ran, want)
+		}
+	}
+}
+
+// A PR's news says once that it is new, from the queue's item to the row.
+func TestQueueBlockNews(t *testing.T) {
+	testkit.TempState(t)
+	items := queue.Items(state.State{}, nil, []github.Pr{{Key: "app#7", Number: 7, Mine: true, CI: "passed", Review: "waiting", News: "ana approved", NewsAt: time.Now()}})
+	if len(items) != 1 {
+		t.Fatalf("items %v", items)
+	}
+	b, err := json.Marshal(AgentInfoOf(items[0], state.State{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var row map[string]any
+	if err := json.Unmarshal(b, &row); err != nil {
+		t.Fatal(err)
+	}
+	got := queueBlock(t, []map[string]any{row}).draw()
+	if wantHas(t, got, "new: ana approved"); strings.Contains(got, "new: new:") {
+		t.Errorf("the row says new twice:\n%s", got)
+	}
+}
+
+// An agent whose host doesn't answer isn't closed: its row says so, and enter doesn't resume it.
+func TestQueueBlockUnreachable(t *testing.T) {
+	h := queueBlock(t, nil, queued("FLD-1", "idle", "unreachable", "host", "vps"))
+	wantHas(t, h.draw(), "○ FLD-1", "vps unreachable")
+	wantHas(t, h.press("enter"), "vps doesn't answer")
+	if len(h.ran) != 0 || len(h.calls) != 0 {
+		t.Errorf("ran %q, called %q", h.ran, h.calls)
 	}
 }
 

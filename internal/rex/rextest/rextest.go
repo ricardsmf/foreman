@@ -45,6 +45,8 @@ type Fake struct {
 	Calls     []string
 	Cmds      map[string][]string // the command each new session was started with, by label
 	Down      int                 // how many more listings fail, as while Rex isn't running
+	// HostDown fails every listing of an agent host.
+	HostDown bool
 	// ShowFails is a session show fails on, as on one that closed.
 	ShowFails string
 	Types     []string // the types of block it makes
@@ -66,7 +68,11 @@ func (f *Fake) Sessions() ([]rex.Session, error) {
 		f.Down--
 		return nil, errors.New("rex: no server")
 	}
-	return slices.Clone(f.Open), nil
+	open := slices.Clone(f.Open)
+	if f.HostDown {
+		open = slices.DeleteFunc(open, func(s rex.Session) bool { h, _ := rex.SplitSession(s.ID); return h != "" })
+	}
+	return open, nil
 }
 
 func (f *Fake) Listed() int {
@@ -95,6 +101,9 @@ func (f *Fake) ListOn(host string) ([]rex.Session, error) {
 	defer f.Mu.Unlock()
 	if host != "" {
 		f.HostLists = append(f.HostLists, host)
+		if f.HostDown {
+			return nil, errors.New(host + ": no server")
+		}
 	}
 	var out []rex.Session
 	for _, s := range f.Open {

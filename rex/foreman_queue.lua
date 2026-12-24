@@ -197,6 +197,9 @@ local function read(self, again)
     if it.state == "closed" then
       self.cache.detail = { id = id, stamp = stamp, lines = { "It wrote no report, and its session is closed.", "enter resumes it." } }
       return
+    elseif it.state == "unreachable" then
+      self.cache.detail = { id = id, stamp = stamp, lines = { it.host .. " doesn't answer, and no report has come from there." } }
+      return
     end
     command, parse = '"$FOREMAN_BIN" ' .. agents.SCREEN, function(out) return agents.read_screen(it, out) end
   else
@@ -452,7 +455,8 @@ end
 -- its ticket's, named in the PR's title.
 local function agent_on(self, pr)
   local owed = pr.group == "owed"
-  local ticket = not owed and (pr.title or ""):match("%f[%w]%u[%u%d]+%-%d+")
+  -- Rex's Lua has no %f, so a space before the title stands for its start.
+  local ticket = not owed and (" " .. (pr.title or "")):match("[^%w](%u[%u%d]+%-%d+)")
   local found
   for _, it in ipairs(self.cache.agents or {}) do
     if it.key == (owed and "" or "fix:") .. pr.key then return it end
@@ -477,6 +481,7 @@ on_row("o", browse, browse, browse_day)
 
 -- Shows the agent's session, resuming a closed one.
 local function go(self, it)
+  if it.state == "unreachable" then say(self, it.host .. " doesn't answer, so " .. it.key .. " may still be running there") return end
   if it.state ~= "closed" then
     local err = agents.show(self, it.session, it.key)
     if err then say(self, err) end
@@ -750,6 +755,7 @@ local function label(it)
   end
   if it.state == "blocked" or it.state == "error" then return "●", agents.asks(it), red end
   if it.state == "working" then return "●", it.doing or "working", yellow end
+  if it.state == "unreachable" then return "○", it.host .. " unreachable", red end
   local what = it.kept and "worktree kept: " .. it.kept or it.asks and "has a question" or it.inPr and "in #" .. (it.inPr:match("#(%d+)") or it.inPr)
     or it.drafted and "review drafted" or not it.report and "no report" or it.stage == "to scope" and "scope to approve"
     or (it.stage == "built" or it.stage == "checked") and it.stage or "done"

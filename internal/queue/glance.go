@@ -7,7 +7,6 @@ package queue
 import (
 	"cmp"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"foreman/internal/eventlog"
@@ -69,7 +68,7 @@ func GlanceOf(items []Item, prs []github.Pr) Glance {
 		}
 		if p, ok := eventlog.PrOn(prs, it.Dir); ok {
 			row := rows[p.Key]
-			g.Prs[it.Key] = GlancePr{Key: p.Key, Number: p.Number, Says: cmp.Or(strings.TrimPrefix(row.News, "new: "), row.Wait), Group: row.Group}
+			g.Prs[it.Key] = GlancePr{Key: p.Key, Number: p.Number, Says: cmp.Or(row.News, row.Wait), Group: row.Group}
 		}
 	}
 	return g

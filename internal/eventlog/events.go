@@ -42,7 +42,7 @@ type Entry struct {
 	StartedFrom string `json:"startedFrom,omitempty"`
 }
 
-// ByForeman is foreman itself, noting what it saw: a report, a PR, a ticket, a worktree gone.
+// ByForeman is foreman itself, noting what it saw: a report, a PR, a ticket.
 const ByForeman = "foreman"
 
 const (

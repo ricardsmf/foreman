@@ -48,7 +48,7 @@ type Item struct {
 	Group   Group
 	Key     string
 	Title   string
-	Agent   string     // the agent's reported state, "" when its session is closed
+	Agent   string     // the agent's reported state, "" when its session is closed, or Unreachable
 	Doing   string     // what the agent says it is doing, when it reports that
 	Session string     // the open session's ID, else the recorded one
 	Block   string     // the agent's pane in that session, "" when it is closed
@@ -89,6 +89,12 @@ type Item struct {
 	// Sig is what the item showed; marking it reviewed holds until it shows something else.
 	Sig string
 }
+
+// Unreachable stands for the state of an agent whose host doesn't answer: it may still be running there.
+const Unreachable = "unreachable"
+
+// stopped starts the Sig of an agent that asks or failed.
+const stopped = "stopped "
 
 // on puts the item on its open session: the agent's state, its pane, what it says it is doing or
 // waits for, and the ports the session listens on.
@@ -257,6 +263,8 @@ func Items(s state.State, sessions []rex.Session, prs []github.Pr) []Item {
 			it.on(rs)
 		} else if d.Hidden {
 			continue
+		} else if d.Session != "" && rex.Unreachable(d.Host) {
+			it.Agent = Unreachable
 		}
 		ev := state.EvidenceDir(key)
 		if st, err := os.Stat(filepath.Join(ev, "report.md")); err == nil {
@@ -275,10 +283,10 @@ func Items(s state.State, sessions []rex.Session, prs []github.Pr) []Item {
 		it.Asks = asks
 		// Not the state itself: closing a finished agent's session shouldn't bring its report back. Nor
 		// the report's time, which every rewrite moves, but for an agent stopped on a prompt: what its
-		// pane asks isn't in the report.
+		// pane asks isn't in the report, so what the agent says of it counts too.
 		it.Sig = evidence.OutcomeSig(headline, asks)
 		if it.Urgent() {
-			it.Sig = fmt.Sprintf("stopped %d", it.When.Unix())
+			it.Sig = fmt.Sprintf(stopped+"%d %s %s %q", it.When.Unix(), it.Agent, it.Waits, it.Doing)
 		}
 		repo, _, head := place.Of(d).Work(key, d)
 		it.Oracles = evidence.ReadOracles(key, repo, head)
@@ -364,7 +372,7 @@ func Items(s state.State, sessions []rex.Session, prs []github.Pr) []Item {
 			it.Group = Waiting
 		// What someone did on a PR that waits on others is mine to read.
 		case it.Group == Waiting && p.News != "":
-			it.Group, it.News = ToReview, "new: "+p.News
+			it.Group, it.News = ToReview, p.News
 		case it.Group == Waiting && ready:
 			it.Group = ToReview
 		}
@@ -437,6 +445,18 @@ func SessionFixes(s state.State, sessions []rex.Session) map[string]string {
 	return fixes
 }
 
+// PassedStops are the agents at work again after a stop I marked reviewed. That mark was for what they
+// asked then: kept, it would hide the same kind of prompt the next time.
+func PassedStops(s state.State, items []Item) []string {
+	var out []string
+	for _, it := range items {
+		if it.Kind == AgentItem && it.Agent == "working" && strings.HasPrefix(s.Dismissed[it.Key], stopped) {
+			out = append(out, it.Key)
+		}
+	}
+	return out
+}
+
 // StaleDismissals are the dismissed keys that can't show again: neither a dispatched ticket or
 // review nor one of my PRs still blocked on me, approved, a draft or with news, nor one that asks for my review. Without pruning, every PR I ever dismissed stays
 // in the state file. Called only after a successful PR load, so a failed one prunes nothing.
@@ -472,7 +492,10 @@ func ItemLabel(it Item) (string, string) {
 
 func itemState(it Item) (string, string) {
 	if it.Kind == PrItem {
-		what := cmp.Or(it.News, it.Wait, it.Pr.Status)
+		what := cmp.Or(it.Wait, it.Pr.Status)
+		if it.News != "" {
+			what = "new: " + it.News
+		}
 		switch it.Group {
 		case NeedsYou:
 			return tui.Fg(tui.Red, "✗"), tui.Fg(tui.Red, what)

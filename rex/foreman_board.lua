@@ -132,6 +132,7 @@ return function(kit)
     if agent.state == "blocked" or agent.state == "error" then return "◆", red, "its agent waits on you" end
     if agent.state == "working" then return "◆", yellow, "its agent is at work" end
     if agent.state == "closed" then return "◇", dim, "its agent's session is closed" end
+    if agent.state == "unreachable" then return "◆", dim, "its agent's host doesn't answer" end
     return "◆", plain, "its agent is idle"
   end
 

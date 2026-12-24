@@ -133,6 +133,9 @@ func candidateNotes(c cleanup.Candidate) []string {
 	if c.Kept != "" {
 		notes = append(notes, "kept: "+c.Kept)
 	}
+	if c.Shared != "" {
+		notes = append(notes, "also "+c.Shared+"'s worktree")
+	}
 	if c.Agent != "" {
 		notes = append(notes, "agent "+c.Agent)
 	}

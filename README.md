@@ -479,7 +479,8 @@ foreman stats [--days N] [--by ticket|repo] [--json]
 - `tell` exits 3 when no agent is on the PR's branch, and for `merge-base` prints what a fix would be told.
 - `diff --beside` says so rather than open a pane when nothing changed, and keeps the pane open when
   git's pager quits at once.
-- `reviewed` lasts until the agent's report has another outcome or question, or the PR has something new. `close` refuses a working agent
+- `reviewed` lasts until the agent's report has another outcome or question, or the PR has something new. On an
+  agent that asks or failed, it lasts until that changes or the agent is seen at work again. `close` refuses a working agent
   unless `--now`, and a closed one unless `--drop`, which leaves its worktree and report.
 - `wait` gives an agent that isn't working ten seconds to start, so `reply` then `wait` waits for the
   answer rather than returning at once. One just started on an [agent host](#agent-hosts), which
@@ -487,7 +488,7 @@ foreman stats [--days N] [--by ticket|repo] [--json]
 - `wait` prints `KEY STATE`, then why the agent stopped, with an exit code for each: 0 done (idle,
   done or closed), then the report's first line; 2 blocked (blocked or error), then what its pane
   asks, the lines a seen token covers reaching up to the top of a taller prompt, and the seen token
-  as `screen` prints it; 4 still working when the timeout ran out. 1 is a failure to wait, as for an unknown KEY.
+  as `screen` prints it; 4 still working, or on a host that doesn't answer, when the timeout ran out. 1 is a failure to wait, as for an unknown KEY.
 - `cleanup` never forces: git refuses a worktree with changes, and branches stay. `--json` removes nothing:
   it gives `candidates`, each with its `key`, `dir`, `notes` and whether it would be `picked`, and `failed`.
 - `today` prints the queue's [today](#today) view, and with `--json` gives `since`, the start of
@@ -539,10 +540,9 @@ the last), one still running counting as use, and the next one opens it again. T
   name or by the ticket having run there: then the dispatch fails.
 - The agent's session is listed with this machine's, its ID as `HOST/ID`, and every call about it
   (`s`, `m`, `T`, capture, kill) goes to that host's server. `s` shows it in the Rex app
-  connected here, which is a client of the host's server too, found there by its label. A host
-  that doesn't answer a listing within 5 seconds keeps the sessions it listed last, so its agents
-  don't read as closed; their row says `HOST unreachable`, and `enter` won't resume one, as it
-  may still run there.
+  connected here, which is a client of the host's server too, found there by its label. While a
+  host doesn't answer a listing within 5 seconds, its agents' state is `unreachable` rather than
+  closed; their row says `HOST unreachable`, and `enter` won't resume one, as it may still run there.
 - The row says which host an agent is on. Its report and evidence are copied here from the host,
   as `foreman agents`, which the block polls, `report` and `wait` read them, while its session is open and once more after it closes; then the host isn't asked
   for them again unless the session reopens. When its report changes, its commits come too: the host bundles its branch since
@@ -1047,7 +1047,10 @@ reports, evidence and the agent's Rex session go.
   One with no repo is listed as `no repo: its scratch directory`, which goes whatever it holds.
 - A dispatch that ran without a worktree is listed as `checkout stays`: only its record, reports and
   session go.
-- A dispatch whose worktree was removed by hand is dropped, with its reports, as soon as `^x` runs.
+- A dispatch whose worktree was removed by hand is listed as `worktree gone`: its record, reports and
+  session go.
+- Dispatches that share a worktree, as a fix in its ticket's, start ticked only when each of them is
+  ready to go; one that isn't is named in the others' notes.
 - A dispatch on an [agent host](#agent-hosts) is never listed: `foreman cleanup KEY` removes it.
 - A ticket or PR that couldn't be read (Jira or `gh` failed) is reported on the block's last line, not
   taken as still open.

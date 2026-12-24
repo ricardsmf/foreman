@@ -814,3 +814,23 @@ func TestTellThreads(t *testing.T) {
 		t.Errorf("resumed with %q; want the conversation continued on the ask", cmd)
 	}
 }
+
+// Once an agent whose prompt I marked reviewed is at work again, the mark goes: the next prompt shows.
+func TestUpkeepForgetsAPassedStop(t *testing.T) {
+	testkit.TempState(t)
+	testkit.MarkDispatched(t, "FLD-1", t.TempDir())
+	at := func(status string) []rex.Session {
+		return []rex.Session{{ID: "s1", Label: "fld-1-a", State: status, Kind: "permission"}}
+	}
+	sig := queue.Items(state.Load(), at("blocked"), nil)[0].Sig
+	if _, err := state.Update(func(s *state.State) { s.Dismissed["FLD-1"] = sig }); err != nil {
+		t.Fatal(err)
+	}
+	if keepAgents(at("blocked")); state.Load().Dismissed["FLD-1"] != sig {
+		t.Fatal("forgot the mark while it still asks")
+	}
+	keepAgents(at("working"))
+	if got := state.Load().Dismissed; len(got) != 0 {
+		t.Errorf("marks %v", got)
+	}
+}

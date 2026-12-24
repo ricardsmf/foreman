@@ -634,3 +634,30 @@ func TestParseDispatchArgsFix(t *testing.T) {
 		t.Errorf("review: %+v, %v", a, err)
 	}
 }
+
+// --dry-run and --json only look: a dispatch whose worktree is gone keeps its record and report until
+// a cleanup removes it.
+func TestCleanupLooksWithoutRemoving(t *testing.T) {
+	rextest.Use(t)
+	testkit.TempState(t)
+	testkit.MarkDispatched(t, "task:app-1", filepath.Join(t.TempDir(), "gone"))
+	report := filepath.Join(state.EvidenceDir("task:app-1"), "report.md")
+	testkit.WriteFile(t, report, "# done\n")
+	there := func() bool {
+		_, ok := state.Load().Dispatched["task:app-1"]
+		return ok && paths.Exists(report)
+	}
+	for _, flag := range []string{"--dry-run", "--json"} {
+		var out strings.Builder
+		if err := RunCleanup([]string{flag}, &out); err != nil {
+			t.Fatal(err)
+		}
+		if !there() || !strings.Contains(out.String(), "worktree gone") {
+			t.Fatalf("%s: still there %t, printed %q", flag, there(), out.String())
+		}
+	}
+	var out strings.Builder
+	if err := RunCleanup(nil, &out); err != nil || there() {
+		t.Errorf("cleanup: %v, still there %t", err, there())
+	}
+}
