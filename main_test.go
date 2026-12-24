@@ -2,16 +2,21 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"foreman/internal/config"
 )
 
 // In a script or an agent's shell foreman alone says what there is, and a word that is no command
 // is named, with the commands there are.
 func TestNoCommand(t *testing.T) {
-	args, terminal := os.Args, onTerminal
-	t.Cleanup(func() { os.Args, onTerminal = args, terminal })
+	args, terminal, file := os.Args, onTerminal, config.File
+	t.Cleanup(func() { os.Args, onTerminal, config.File = args, terminal, file })
 	onTerminal = func() bool { return false }
+	// run reads the config first, and mine says nothing about the commands.
+	config.File = filepath.Join(t.TempDir(), "config.json")
 	for _, c := range []struct {
 		argv []string
 		want string

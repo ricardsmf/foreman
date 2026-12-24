@@ -438,6 +438,8 @@ func TestKeepCI(t *testing.T) {
 	_, _ = state.Update(func(s *state.State) { s.Change("FLD-1", func(d *state.Dispatched) { d.CIAsks = 0 }) })
 	shared := next()
 	shared.Branch = "develop"
+	// Its agent is on that branch too, or it would be left alone for that.
+	testkit.Git(t, dir, "checkout", "-q", "-b", "develop")
 	if n := keep(shared); n != 0 {
 		t.Errorf("a shared branch: sent %d", n)
 	}
@@ -476,9 +478,13 @@ func TestTell(t *testing.T) {
 	if !errors.As(err, &exit) || exit.Code != noAgentOnBranch || !strings.HasPrefix(out, "PR #8") {
 		t.Errorf("nobody on the branch: %q, %v; want exit 3 and what a fix is told", out, err)
 	}
-	for _, bad := range [][]string{{"threads", "app#7"}, {"merge-base", "app#9"}, {"rebase", "app#7"}} {
-		if _, err := run(t, tell, bad...); err == nil {
-			t.Errorf("tell %q: want an error", bad)
+	for _, bad := range []struct{ what, pr, want string }{
+		{"threads", "app#7", "has no review threads"},
+		{"merge-base", "app#9", "is no open PR of yours"},
+		{"rebase", "app#7", "takes merge-base, threads or ci"},
+	} {
+		if _, err := run(t, tell, bad.what, bad.pr); err == nil || !strings.Contains(err.Error(), bad.want) {
+			t.Errorf("tell %s %s: %v; want %q", bad.what, bad.pr, err, bad.want)
 		}
 	}
 }
@@ -723,7 +729,7 @@ func TestCodiff(t *testing.T) {
 	if _, err := run(t, codiff, "FLD-1"); err == nil || !strings.Contains(err.Error(), "resume it") {
 		t.Errorf("a closed agent: %v", err)
 	}
-	if _, err := run(t, codiff, "app#3"); err == nil || len(fake.Calls) != 0 {
+	if _, err := run(t, codiff, "app#3"); err == nil || !strings.Contains(err.Error(), "codiff is for the work of") || len(fake.Calls) != 0 {
 		t.Errorf("a review agent's work: %v, rex %q", err, fake.Calls)
 	}
 }
