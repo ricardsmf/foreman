@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"foreman/internal/queue"
 	"foreman/internal/rex"
 	"foreman/internal/rex/rextest"
 	"foreman/internal/state"
@@ -28,6 +29,37 @@ func TestReplyGoesToTheAgentsPane(t *testing.T) {
 	}
 	if want := []string{"submit s1 block:1 carry on"}; !slices.Equal(f.Calls, want) {
 		t.Errorf("calls = %v; want %v", f.Calls, want)
+	}
+}
+
+// A reply is typed only at an agent that is at rest, and with --seen only at the screen it answers:
+// the text would else land in a turn, or pick a choice of a prompt nobody read.
+func TestReplyChecksTheAgentFirst(t *testing.T) {
+	seen := queue.SeenToken("blocked", "screen of block:1")
+	for _, tc := range []struct {
+		name, state string
+		flags       []string
+		refused     string // what the refusal says, or nothing when it is sent
+	}{
+		{"the screen it saw", "blocked", []string{"--seen", seen}, ""},
+		{"another screen", "blocked", []string{"--seen", queue.SeenToken("blocked", "an older screen")}, "its pane changed"},
+		{"a working agent", "working", nil, "is working"},
+		{"a working agent, now", "working", []string{"--now"}, ""},
+	} {
+		f := rextest.Use(t, rex.Session{ID: "s1", Label: "fld-1-x", Panes: []rex.Pane{rextest.Pane("block:1", true, rex.Record{State: tc.state})}})
+		if _, err := state.Update(func(s *state.State) {
+			s.Dispatched["FLD-1"], s.Panes["s1"] = state.Dispatched{Dir: "/w", Session: "s1"}, "block:1"
+		}); err != nil {
+			t.Fatal(err)
+		}
+		err := RunReply(append(tc.flags, "FLD-1", "1"), strings.NewReader(""), io.Discard)
+		sent := slices.Contains(f.Calls, "submit s1 block:1 1")
+		if tc.refused == "" && (err != nil || !sent) {
+			t.Errorf("%s: %v, calls %q; want it sent", tc.name, err, f.Calls)
+		}
+		if tc.refused != "" && (err == nil || !strings.Contains(err.Error(), tc.refused) || sent) {
+			t.Errorf("%s: %v, calls %q; want %q and nothing sent", tc.name, err, f.Calls, tc.refused)
+		}
 	}
 }
 

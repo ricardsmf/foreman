@@ -16,7 +16,7 @@ import (
 // A kept worktree says why where I look: its queue row, ^x and foreman cleanup, which leave it
 // unticked. A ticket whose PR ended is listed there even while the ticket is open.
 func TestKeptWorktreeShows(t *testing.T) {
-	if _, what := queue.ItemLabel(queue.Item{Kind: queue.AgentItem, Key: "FLD-2", Group: queue.Closed, Report: "r", Kept: "uncommitted changes"}); !strings.Contains(what, "worktree kept: uncommitted changes") {
+	if what := queue.ItemLabel(queue.Item{Kind: queue.AgentItem, Key: "FLD-2", Group: queue.Closed, Report: "r", Kept: "uncommitted changes"}); !strings.Contains(what, "worktree kept: uncommitted changes") {
 		t.Errorf("row: %q", what)
 	}
 	c := cleanup.Candidate{Key: "FLD-2", Reason: "merged", Kept: "uncommitted changes"}

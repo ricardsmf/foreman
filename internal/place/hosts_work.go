@@ -26,14 +26,13 @@ const hostSyncEvery = 5 * time.Second
 var HostSyncs = struct {
 	sync.Mutex
 	Last map[string]time.Time
-	busy map[string]bool
-}{Last: map[string]time.Time{}, busy: map[string]bool{}}
+}{Last: map[string]time.Time{}}
 
 // SyncHosts brings the report and evidence of each agent on a host here, where the queue and the
 // commands read them, and fetches the branch of each whose report changed, so its commits are
-// here too. A host read less than hostSyncEvery ago, or being read, is left as it is. An agent
-// is read while its session is open and once after it closes, as nothing writes its evidence
-// then: foreman stops asking the host, whose helper session can close.
+// here too. A host read less than hostSyncEvery ago is left as it is. An agent is read while
+// its session is open and once after it closes, as nothing writes its evidence then: foreman stops
+// asking the host, whose helper session can close.
 func SyncHosts(s state.State) {
 	rex.HostsSessions()
 	byHost := map[string][]string{}
@@ -45,16 +44,15 @@ func SyncHosts(s state.State) {
 	var wg sync.WaitGroup
 	for host, keys := range byHost {
 		HostSyncs.Lock()
-		if HostSyncs.busy[host] || time.Since(HostSyncs.Last[host]) < hostSyncEvery {
-			HostSyncs.Unlock()
+		fresh := time.Since(HostSyncs.Last[host]) < hostSyncEvery
+		HostSyncs.Unlock()
+		if fresh {
 			continue
 		}
-		HostSyncs.busy[host] = true
-		HostSyncs.Unlock()
 		wg.Go(func() {
 			defer func() {
 				HostSyncs.Lock()
-				HostSyncs.busy[host], HostSyncs.Last[host] = false, time.Now()
+				HostSyncs.Last[host] = time.Now()
 				HostSyncs.Unlock()
 			}()
 			syncHost(host, keys, s)

@@ -51,28 +51,35 @@ func RepoAt(dir string) string {
 	}
 }
 
-// MainCheckout is the checkout that owns dir: dir itself when its .git is a directory, else the one
-// its .git file points into. "" when dir isn't a checkout. It reads files rather than run git, since
-// the queue asks for every item at each poll.
-func MainCheckout(dir string) string {
+// gitDir is the git directory of the checkout in dir: its .git, or the one its .git file points to.
+// "" when dir isn't a checkout. It reads files rather than run git, since the queue asks for every
+// item at each poll.
+func gitDir(dir string) string {
 	dotGit := filepath.Join(dir, ".git")
 	st, err := os.Stat(dotGit)
 	if err != nil {
 		return ""
 	}
 	if st.IsDir() {
-		return dir
+		return dotGit
 	}
-	b, err := os.ReadFile(dotGit)
-	if err != nil {
-		return ""
-	}
-	gitdir, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "gitdir: ")
+	b, _ := os.ReadFile(dotGit)
+	to, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "gitdir: ")
 	if !ok {
 		return ""
 	}
-	if !filepath.IsAbs(gitdir) {
-		gitdir = filepath.Join(dir, gitdir)
+	if !filepath.IsAbs(to) {
+		to = filepath.Join(dir, to)
+	}
+	return to
+}
+
+// MainCheckout is the checkout that owns dir: dir itself when its .git is a directory, else the one
+// its .git file points into. "" when dir isn't a checkout.
+func MainCheckout(dir string) string {
+	gitdir := gitDir(dir)
+	if gitdir == filepath.Join(dir, ".git") {
+		return dir
 	}
 	// <main>/.git/worktrees/<name>
 	worktrees := filepath.Dir(gitdir)

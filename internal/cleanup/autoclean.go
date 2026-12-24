@@ -5,7 +5,6 @@ package cleanup
 // (Dispatched.Kept) in its queue row, in ^x and in foreman cleanup.
 
 import (
-	"encoding/json"
 	"fmt"
 	"maps"
 	"path/filepath"
@@ -21,23 +20,6 @@ import (
 	"foreman/internal/shell"
 	"foreman/internal/state"
 )
-
-// prOutcome is a PR as GitHub has it now: "OPEN", "MERGED" or "CLOSED", with its head.
-type prOutcome struct {
-	State  string `json:"state"`
-	Head   string `json:"headRefOid"`
-	Branch string `json:"headRefName"`
-}
-
-// prFinal asks GitHub how the PR numbered num, in the repo dir is a checkout of, stands.
-var prFinal = func(dir, num string) (prOutcome, error) {
-	var o prOutcome
-	out, err := shell.Run(dir, "gh", "pr", "view", num, "--json", "state,headRefOid,headRefName")
-	if err != nil {
-		return o, err
-	}
-	return o, json.Unmarshal([]byte(out), &o)
-}
 
 // prOfDispatch is the PR a dispatch is about: a fix's or a review's, by its key, else the one a
 // ticket's or a task's agent opened, once the queue has seen it. "" for none.
@@ -118,7 +100,7 @@ func foremanWorktree(repo, dir string) bool {
 
 // worktreeState reads what autoVerdict needs from the worktree in dir, for a PR that ended at
 // o. repo is its main checkout.
-func worktreeState(dir string, o prOutcome) (f worktreeFacts, repo string) {
+func worktreeState(dir string, o github.PrOutcome) (f worktreeFacts, repo string) {
 	f = worktreeFacts{PrState: o.State, PrBranch: o.Branch}
 	repo, main, err := git.Owner(dir)
 	if err != nil {
@@ -218,10 +200,10 @@ func Auto(prs []github.Pr) string {
 	for _, dir := range slices.Sorted(maps.Keys(prOf)) {
 		keys := byDir[dir]
 		_, num, _ := strings.Cut(prOf[dir], "#")
-		o, err := prFinal(dir, num)
+		o, err := github.Outcome(dir, num)
 		// One GitHub can't answer for, or still has open past the PRs loaded, is asked about again
 		// at the next load.
-		if err != nil || (o.State != "MERGED" && o.State != "CLOSED") {
+		if err != nil || !o.Ended() {
 			continue
 		}
 		if !listed {

@@ -5,7 +5,6 @@ package cli
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -32,17 +31,14 @@ func RunToday(argv []string, out io.Writer) error {
 	defer cancel()
 	jira := &jira.Jira{Log: func(l string) { fmt.Fprintln(os.Stderr, l) }}
 	defer jira.Close()
-	jql, _ := ParseArgs(nil)
 	// Without Jira the other two lists still stand.
-	issues, _, err := jira.Issues(ctx, jql)
+	issues, _, err := jira.Issues(ctx, ParseArgs(nil))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "up next: Jira: "+shell.FirstLine(err.Error()))
 	}
 	t := today.Of(s, items, issues, eventlog.Read(), time.Now())
 	if *asJSON {
-		enc := json.NewEncoder(out)
-		enc.SetIndent("", "  ")
-		return enc.Encode(t)
+		return printJSON(out, t)
 	}
 	return writeToday(out, t)
 }

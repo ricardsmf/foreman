@@ -5,7 +5,6 @@ package cli
 
 import (
 	"cmp"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -120,9 +119,10 @@ type agentInfo struct {
 	Key   string `json:"key"`
 	Kind  string `json:"kind"`  // ticket, review, fix, task, pr
 	Group string `json:"group"` // needs you, review, owed, working, waiting, idle, closed
-	// State is what the agent reports to Rex (working, blocked, error, done, idle, open), or
-	// closed when its session is.
+	// State is what the agent reports to Rex (working, blocked, error, done, idle, open), closed
+	// when its session is, or unreachable when its host doesn't answer.
 	State string `json:"state"`
+	Host  string `json:"host,omitempty"` // the agent host it runs on
 	Title string `json:"title"`
 	// Doing is what the agent says it is doing, when it does.
 	Doing string `json:"doing,omitempty"`
@@ -183,7 +183,7 @@ func KindName(it queue.Item) string {
 
 func AgentInfoOf(it queue.Item, s state.State) agentInfo {
 	a := agentInfo{
-		Key: it.Key, Kind: KindName(it), Group: GroupNames[it.Group], State: cmp.Or(it.Agent, "closed"),
+		Key: it.Key, Kind: KindName(it), Group: GroupNames[it.Group], State: cmp.Or(it.Agent, "closed"), Host: it.Host,
 		Title: it.Title, Session: it.Session, Pane: it.Block, WaitsFor: it.Waits, Dir: it.Dir, Report: it.Report,
 		Screenshots: it.Shots, Videos: it.Videos, Oracles: it.Oracles, OracleCount: evidence.OracleCount(it.Oracles), Agent: s.Dispatched[it.Key].Agent,
 		Doing: it.Doing, Repo: it.Repo, InPr: it.InPr, Kept: it.Kept, Drafted: it.Drafted,
@@ -281,9 +281,7 @@ func RunAgents(argv []string, out io.Writer) error {
 	}
 	if *asJSON {
 		addSeen(infos, items, queue.CapturePane)
-		enc := json.NewEncoder(out)
-		enc.SetIndent("", "  ")
-		return enc.Encode(infos)
+		return printJSON(out, infos)
 	}
 	return writeAgents(out, infos)
 }
@@ -387,13 +385,14 @@ func usageError(err error) error { return fmt.Errorf("%w\n\n%s", err, CommandsUs
 
 var projectRe = regexp.MustCompile(`(?i)^[A-Z][A-Z0-9]+$`)
 
-func ParseArgs(argv []string) (jql, title string) {
+// ParseArgs is the JQL that a project, a JQL or neither asks for.
+func ParseArgs(argv []string) string {
 	arg := strings.TrimSpace(strings.Join(argv, " "))
 	if arg != "" && !projectRe.MatchString(arg) {
-		return arg, "custom JQL"
+		return arg
 	}
 	project := strings.ToUpper(cmp.Or(arg, config.DefaultProject))
-	return fmt.Sprintf("project = %s AND statusCategory != Done ORDER BY updated DESC", project), project + " open tickets"
+	return fmt.Sprintf("project = %s AND statusCategory != Done ORDER BY updated DESC", project)
 }
 
 var GroupNames = map[queue.Group]string{queue.NeedsYou: "needs you", queue.ToReview: "review", queue.Owed: "owed", queue.Working: "working", queue.Waiting: "waiting", queue.Idle: "idle", queue.Closed: "closed"}

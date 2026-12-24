@@ -22,12 +22,7 @@ func TestDispatchReviewsUnpushedWork(t *testing.T) {
 	oldRoots := paths.RepoRoots
 	paths.RepoRoots = []string{root}
 	t.Cleanup(func() { paths.RepoRoots = oldRoots })
-	origin, repo := filepath.Join(root, "origin.git"), filepath.Join(root, "tool")
-	testkit.Git(t, root, "init", "-q", "--bare", "-b", "main", origin)
-	testkit.Git(t, root, "init", "-q", "-b", "main", repo)
-	testkit.Git(t, repo, "commit", "-q", "--allow-empty", "-m", "base")
-	testkit.Git(t, repo, "remote", "add", "origin", origin)
-	testkit.Git(t, repo, "push", "-q", "origin", "main")
+	repo := hostRepo(t, root, "me")
 	if err := RunDispatch([]string{"--repo", "tool", "--agent", "claude", "--", "Add a flag"}); err != nil {
 		t.Fatal(err)
 	}

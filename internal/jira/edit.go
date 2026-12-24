@@ -17,10 +17,7 @@ type Transition struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 	To   struct {
-		Name           string `json:"name"`
-		StatusCategory struct {
-			Key string `json:"key"`
-		} `json:"statusCategory"`
+		Name string `json:"name"`
 	} `json:"to"`
 }
 
@@ -30,9 +27,6 @@ type JiraUser struct {
 	Email       string `json:"emailAddress"`
 	Active      bool   `json:"active"`
 }
-
-// CategoryNames maps a status category's key, which transitions carry, to the name issues carry.
-var CategoryNames = map[string]string{"new": "To Do", "indeterminate": "In Progress", "done": "Done"}
 
 // BoardCategory is the category the board colours a status by.
 func BoardCategory(status, category string) string {
@@ -87,27 +81,18 @@ func (j *Jira) CurrentUser(ctx context.Context) (JiraUser, error) {
 	return u, err
 }
 
-func transitionArgs(key, transitionID string) map[string]any {
-	return map[string]any{"issueIdOrKey": key, "transitionId": transitionID}
-}
-
-// assignArgs sets the assignee to the account, or clears it for "".
-func assignArgs(key, accountID string) map[string]any {
-	var assignee any // JSON null clears the field
-	if accountID != "" {
-		assignee = map[string]any{"accountId": accountID}
-	}
-	return map[string]any{"issueIdOrKey": key, "fields": map[string]any{"assignee": assignee}}
-}
-
 // Transition moves the ticket along a transition from transitions.
 func (j *Jira) Transition(ctx context.Context, key, transitionID string) error {
-	return j.call(ctx, "transitionJiraIssue", transitionArgs(key, transitionID), nil)
+	return j.call(ctx, "transitionJiraIssue", map[string]any{"issueIdOrKey": key, "transitionId": transitionID}, nil)
 }
 
 // Assign sets the ticket's assignee; "" unassigns it.
 func (j *Jira) Assign(ctx context.Context, key, accountID string) error {
-	return j.call(ctx, "editJiraIssue", assignArgs(key, accountID), nil)
+	var assignee any // JSON null clears the field
+	if accountID != "" {
+		assignee = map[string]any{"accountId": accountID}
+	}
+	return j.call(ctx, "editJiraIssue", map[string]any{"issueIdOrKey": key, "fields": map[string]any{"assignee": assignee}}, nil)
 }
 
 // Issue reads one ticket in the board's shape.

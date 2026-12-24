@@ -80,12 +80,7 @@ func MarkDispatched(t *testing.T, key, dir string) {
 	if _, err := state.Update(func(s *state.State) { s.Dispatched[key] = state.Dispatched{Dir: dir, Title: key} }); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(state.EvidenceDir(key), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(state.EvidenceDir(key), "report.md"), []byte("# done\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	WriteFile(t, filepath.Join(state.EvidenceDir(key), "report.md"), "# done\n")
 }
 
 // SkillRepo is a checkout with the given skills; a name ending in ! is one only I can invoke.
@@ -97,20 +92,18 @@ func SkillRepo(t *testing.T, skills ...string) string {
 		if strings.HasSuffix(s, "!") {
 			head += "disable-model-invocation: true\n"
 		}
-		dir := filepath.Join(repo, ".claude", "skills", strings.TrimSuffix(s, "!"))
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
 		// The body repeats the key: only the frontmatter counts.
-		if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(head+"---\n\ndisable-model-invocation: true\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		WriteFile(t, filepath.Join(repo, ".claude", "skills", strings.TrimSuffix(s, "!"), "SKILL.md"), head+"---\n\ndisable-model-invocation: true\n")
 	}
 	return repo
 }
 
+// WriteFile writes content to path, in a directory it makes when it isn't there.
 func WriteFile(t *testing.T, path, content string) {
 	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -125,12 +118,7 @@ func GitCheckout(t *testing.T, repo, worktree string) (main, wt string) {
 	if err := os.MkdirAll(gitdir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(wt, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: "+gitdir+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	WriteFile(t, filepath.Join(wt, ".git"), "gitdir: "+gitdir+"\n")
 	return main, wt
 }
 

@@ -73,10 +73,10 @@ func TestDiffFromReusedBranch(t *testing.T) {
 func TestTicketPromptNamesPotetoSkill(t *testing.T) {
 	testkit.TempState(t)
 	d := Dispatch{Issue: jira.Issue{Key: "FLD-1", Summary: "Thing"}}
-	if p := TicketPrompt(d, "/r/one", "rf/fld-1-thing", "the ticket", ""); strings.Contains(p, "poteto") {
+	if p := TicketPrompt("/r/one", d, "/r/one", "rf/fld-1-thing", "the ticket", ""); strings.Contains(p, "poteto") {
 		t.Errorf("a plain dispatch mentions poteto-mode:\n%s", p)
 	}
-	p := TicketPrompt(d, "/r/one", "rf/fld-1-thing", "the ticket", "/plugins/pstack/1.0/skills/poteto-mode/SKILL.md")
+	p := TicketPrompt("/r/one", d, "/r/one", "rf/fld-1-thing", "the ticket", "/plugins/pstack/1.0/skills/poteto-mode/SKILL.md")
 	skill, workflow := strings.Index(p, "read `/plugins/pstack/1.0/skills/poteto-mode/SKILL.md`"), strings.Index(p, "## Workflow")
 	if skill < 0 || workflow < skill {
 		t.Errorf("skill at %d, workflow at %d:\n%s", skill, workflow, p)
@@ -117,7 +117,7 @@ func TestTicketPromptNamesRepoSkills(t *testing.T) {
 	testkit.TempState(t)
 	cwd := testkit.SkillRepo(t, "fld-verify", "fld-tdd", "fld-watch!")
 	d := Dispatch{Issue: jira.Issue{Key: "FLD-1", Summary: "Thing"}, Agent: agents.Claude}
-	p := TicketPrompt(d, cwd, "rf/fld-1-thing", "the ticket", "")
+	p := TicketPrompt(cwd, d, cwd, "rf/fld-1-thing", "the ticket", "")
 	skills, workflow := strings.Index(p, "its own skills: `fld-tdd`, `fld-verify`."), strings.Index(p, "## Workflow")
 	if skills < 0 || workflow < skills || strings.Contains(p, "fld-watch") {
 		t.Errorf("skills at %d, workflow at %d:\n%s", skills, workflow, p)
@@ -126,7 +126,7 @@ func TestTicketPromptNamesRepoSkills(t *testing.T) {
 
 func TestTaskPrompt(t *testing.T) {
 	testkit.TempState(t)
-	p := TaskPrompt("task:foreman-1", "Add a flag", "Add a flag\n\nto the CLI", "/w/foreman-task-1", "rf/add-a-flag", true, "")
+	p := TaskPrompt("/w/foreman-task-1", "task:foreman-1", "Add a flag", "Add a flag\n\nto the CLI", "/w/foreman-task-1", "rf/add-a-flag", true, "")
 	for _, want := range []string{
 		`# task:foreman-1: "Add a flag"`,
 		"there is no Jira ticket",
@@ -147,8 +147,8 @@ func TestTaskPrompt(t *testing.T) {
 // A task and a ticket name their oracle before the change, and verify by it after.
 func TestPromptsNameTheOracleFirst(t *testing.T) {
 	testkit.TempState(t)
-	task := TaskPrompt("task:foreman-1", "Add a flag", "Add a flag", "/w/foreman-task-1", "rf/add-a-flag", true, "")
-	ticket := TicketPrompt(Dispatch{Issue: jira.Issue{Key: "FLD-1", Summary: "Thing"}}, "/r/one", "rf/fld-1-thing", "the ticket", "")
+	task := TaskPrompt("/w/foreman-task-1", "task:foreman-1", "Add a flag", "Add a flag", "/w/foreman-task-1", "rf/add-a-flag", true, "")
+	ticket := TicketPrompt("/r/one", Dispatch{Issue: jira.Issue{Key: "FLD-1", Summary: "Thing"}}, "/r/one", "rf/fld-1-thing", "the ticket", "")
 	for name, c := range map[string]struct{ p, change, green string }{
 		"task":   {task, "**Do the task**", "run the oracle until it is green"},
 		"ticket": {ticket, "**Implement**", "run every oracle until it is green"},
@@ -165,9 +165,9 @@ func TestPromptsNameTheOracleFirst(t *testing.T) {
 func TestTicketPromptScopesFirst(t *testing.T) {
 	testkit.TempState(t)
 	d := Dispatch{Issue: jira.Issue{Key: "FLD-1", Summary: "Thing"}}
-	plain := TicketPrompt(d, "/r/one", "rf/fld-1-thing", "the ticket", "")
+	plain := TicketPrompt("/r/one", d, "/r/one", "rf/fld-1-thing", "the ticket", "")
 	d.Scope = true
-	scoped := TicketPrompt(d, "/r/one", "rf/fld-1-thing", "the ticket", "")
+	scoped := TicketPrompt("/r/one", d, "/r/one", "rf/fld-1-thing", "the ticket", "")
 	if strings.Contains(plain, "Scope it first") || !strings.Contains(plain, "1. **Understand.**") {
 		t.Errorf("without scoping:\n%s", plain)
 	}
@@ -186,7 +186,7 @@ func TestTicketPromptOpensADraftPr(t *testing.T) {
 	testkit.TempState(t)
 	cwd := testkit.SkillRepo(t, "fld-docs", "fld-pr", "fld-review")
 	d := Dispatch{Issue: jira.Issue{Key: "FLD-1", Summary: "Thing"}, Agent: agents.Claude, Repo: "/w/reports-app"}
-	ships := TicketPrompt(d, cwd, "rf/fld-1-thing", "the ticket", "")
+	ships := TicketPrompt(cwd, d, cwd, "rf/fld-1-thing", "the ticket", "")
 	for _, want := range []string{"7. **Open a draft PR**", "`fld-review`", "`fld-pr`", "`fld-docs`", "Open every PR as a draft: I mark it ready", "never with force", "8. **Report**", "posts to Jira or Slack"} {
 		if !strings.Contains(ships, want) {
 			t.Errorf("the prompt lacks %q:\n%s", want, ships)
@@ -198,7 +198,7 @@ func TestTicketPromptOpensADraftPr(t *testing.T) {
 		}
 	}
 	d.Repo = "/w/tool"
-	if stays := TicketPrompt(d, cwd, "rf/fld-1-thing", "the ticket", ""); !strings.Contains(stays, "Do not push, open a PR, or change the Jira ticket") ||
+	if stays := TicketPrompt(cwd, d, cwd, "rf/fld-1-thing", "the ticket", ""); !strings.Contains(stays, "Do not push, open a PR, or change the Jira ticket") ||
 		!strings.Contains(stays, "7. **Report**") || strings.Contains(stays, "draft PR") {
 		t.Errorf("elsewhere:\n%s", stays)
 	}
@@ -208,7 +208,7 @@ func TestTicketPromptOpensADraftPr(t *testing.T) {
 // permission prompt.
 func TestAgentsAsk(t *testing.T) {
 	testkit.TempState(t)
-	p := TaskPrompt("task:app-1", "t", "do it", "/w", "b", true, "")
+	p := TaskPrompt("/w", "task:app-1", "t", "do it", "/w", "b", true, "")
 	if !strings.Contains(p, "## Asking") || !strings.Contains(p, "put the question in your report") {
 		t.Errorf("the prompt doesn't ask in its report:\n%s", p)
 	}

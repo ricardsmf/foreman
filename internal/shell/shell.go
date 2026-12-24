@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 	"strings"
 	"time"
@@ -23,39 +24,28 @@ func Run(cwd, name string, args ...string) (string, error) {
 }
 
 func RunFor(timeout time.Duration, cwd, name string, args ...string) (string, error) {
+	return run(timeout, cwd, nil, name+" "+strings.Join(args, " "), name, args)
+}
+
+// RunInput is RunFor in foreman's own directory, with input on the command's stdin. Its timeout
+// names the command alone: the arguments can hold a whole script.
+func RunInput(timeout time.Duration, input, name string, args ...string) (string, error) {
+	return run(timeout, "", strings.NewReader(input), name, name, args)
+}
+
+// run is both; late is what a timeout calls the command.
+func run(timeout time.Duration, cwd string, stdin io.Reader, late, name string, args []string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Dir = cwd
+	cmd.Dir, cmd.Stdin = cwd, stdin
 	// Without a delay, a killed git can leave its children holding the pipes open.
 	cmd.WaitDelay = 5 * time.Second
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if ctx.Err() == context.DeadlineExceeded {
-		return string(out), fmt.Errorf("%s %s: timed out after %s", name, strings.Join(args, " "), timeout)
-	}
-	if err != nil {
-		if msg := strings.TrimSpace(stderr.String()); msg != "" {
-			return string(out), errors.New(ErrorLines(msg))
-		}
-		return string(out), fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), err)
-	}
-	return string(out), nil
-}
-
-// RunInput is sh with input on the command's stdin.
-func RunInput(timeout time.Duration, input, name string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Stdin = strings.NewReader(input)
-	cmd.WaitDelay = 5 * time.Second
-	var stderr strings.Builder
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if ctx.Err() == context.DeadlineExceeded {
-		return string(out), fmt.Errorf("%s: timed out after %s", name, timeout)
+		return string(out), fmt.Errorf("%s: timed out after %s", late, timeout)
 	}
 	if err != nil {
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {

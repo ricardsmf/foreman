@@ -1,4 +1,4 @@
-package state
+package state_test
 
 import (
 	"fmt"
@@ -8,7 +8,8 @@ import (
 	"testing"
 
 	"foreman/internal/paths"
-	"foreman/internal/platform"
+	"foreman/internal/state"
+	"foreman/internal/testkit"
 )
 
 func TestSlug(t *testing.T) {
@@ -18,7 +19,7 @@ func TestSlug(t *testing.T) {
 		"one two three four five six seven eight": "one-two-three-four-five-six",
 		"  ---  ": "",
 	} {
-		if got := Slug(in); got != want {
+		if got := state.Slug(in); got != want {
 			t.Errorf("slug(%q) = %q, want %q", in, got, want)
 		}
 	}
@@ -29,21 +30,21 @@ func TestUpdateState(t *testing.T) {
 	paths.StateFile = filepath.Join(t.TempDir(), "sub", "state.json")
 	t.Cleanup(func() { paths.StateFile = old })
 
-	if _, err := Update(func(s *State) { s.Dispatched["FLD-1"] = Dispatched{Dir: "/tmp/x"} }); err != nil {
+	if _, err := state.Update(func(s *state.State) { s.Dispatched["FLD-1"] = state.Dispatched{Dir: "/tmp/x"} }); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Update(func(s *State) { s.Change("FLD-1", func(d *Dispatched) { d.Session = "fld-1-x" }) }); err != nil {
+	if _, err := state.Update(func(s *state.State) { s.Change("FLD-1", func(d *state.Dispatched) { d.Session = "fld-1-x" }) }); err != nil {
 		t.Fatal(err)
 	}
-	s := Load()
-	if s.Dispatched["FLD-1"] != (Dispatched{Dir: "/tmp/x", Session: "fld-1-x"}) {
+	s := state.Load()
+	if s.Dispatched["FLD-1"] != (state.Dispatched{Dir: "/tmp/x", Session: "fld-1-x"}) {
 		t.Errorf("updates lost: %+v", s)
 	}
 
 	if err := os.WriteFile(paths.StateFile, []byte("{nope"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if s := Load(); len(s.Dispatched) != 0 {
+	if s := state.Load(); len(s.Dispatched) != 0 {
 		t.Errorf("corrupt file should load empty, got %+v", s)
 	}
 	if !paths.Exists(paths.StateFile + ".corrupt") {
@@ -58,7 +59,7 @@ func TestUpdateStateAcrossProcesses(t *testing.T) {
 	if name := os.Getenv("FOREMAN_TEST_STATE_WRITER"); name != "" {
 		paths.StateFile = os.Getenv("FOREMAN_TEST_STATE_FILE")
 		for n := range each {
-			if _, err := Update(func(s *State) { s.Dispatched[fmt.Sprintf("%s-%d", name, n)] = Dispatched{Dir: "/w"} }); err != nil {
+			if _, err := state.Update(func(s *state.State) { s.Dispatched[fmt.Sprintf("%s-%d", name, n)] = state.Dispatched{Dir: "/w"} }); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -82,13 +83,13 @@ func TestUpdateStateAcrossProcesses(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got := len(Load().Dispatched); got != writers*each {
+	if got := len(state.Load().Dispatched); got != writers*each {
 		t.Errorf("%d of %d updates survived", got, writers*each)
 	}
 }
 
 func TestEvidenceDir(t *testing.T) {
-	if got := filepath.Base(EvidenceDir("Fleet-API#412")); got != "fleet-api-412" {
+	if got := filepath.Base(state.EvidenceDir("Fleet-API#412")); got != "fleet-api-412" {
 		t.Errorf("evidenceDir = %q", got)
 	}
 }
@@ -100,26 +101,10 @@ func TestSessionLabel(t *testing.T) {
 		{"reports-app#1185", "Anything"}:                    "review-reports-app-1185",
 		{"fix:reports-app#1260", "Address review comments"}: "fix-reports-app-1260-address-review-comments",
 	} {
-		if got := SessionLabel(key[0], key[1]); got != want {
+		if got := state.SessionLabel(key[0], key[1]); got != want {
 			t.Errorf("sessionLabel(%q, %q) = %q, want %q", key[0], key[1], got, want)
 		}
 	}
 }
 
-// No test writes my state file: each runs against one of its own unless it names another.
-func TestMain(m *testing.M) {
-	// The writers TestUpdateStateAcrossProcesses starts name theirs.
-	if os.Getenv("FOREMAN_TEST_STATE_WRITER") == "" {
-		dir, err := os.MkdirTemp("", "foreman-test-*")
-		if err != nil {
-			panic(err)
-		}
-		paths.StateFile = filepath.Join(dir, "state.json")
-		// Nor shows a notification on this Mac, unless it puts its own in notify's place.
-		platform.Notify = func(string, string, string) error { return nil }
-		code := m.Run()
-		_ = os.RemoveAll(dir)
-		os.Exit(code)
-	}
-	os.Exit(m.Run())
-}
+func TestMain(m *testing.M) { testkit.Main(m) }

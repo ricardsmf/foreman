@@ -61,24 +61,18 @@ type PrView struct {
 	Author struct {
 		Login string `json:"login"`
 	} `json:"author"`
-	HeadRefName       string `json:"headRefName"`
-	BaseRefName       string `json:"baseRefName"`
-	HeadRefOid        string `json:"headRefOid"`
-	IsCrossRepository bool   `json:"isCrossRepository"` // from a fork
-	Additions         int    `json:"additions"`
-	Deletions         int    `json:"deletions"`
-	ChangedFiles      int    `json:"changedFiles"`
-	IsDraft           bool   `json:"isDraft"`
-	ReviewDecision    string `json:"reviewDecision"`
-	Mergeable         string `json:"mergeable"`
-	StatusCheckRollup []struct {
-		Name       string `json:"name"`
-		Context    string `json:"context"`
-		Status     string `json:"status"`
-		Conclusion string `json:"conclusion"`
-		State      string `json:"state"`
-	} `json:"statusCheckRollup"`
-	Files []struct {
+	HeadRefName       string    `json:"headRefName"`
+	BaseRefName       string    `json:"baseRefName"`
+	HeadRefOid        string    `json:"headRefOid"`
+	IsCrossRepository bool      `json:"isCrossRepository"` // from a fork
+	Additions         int       `json:"additions"`
+	Deletions         int       `json:"deletions"`
+	ChangedFiles      int       `json:"changedFiles"`
+	IsDraft           bool      `json:"isDraft"`
+	ReviewDecision    string    `json:"reviewDecision"`
+	Mergeable         string    `json:"mergeable"`
+	StatusCheckRollup []PrCheck `json:"statusCheckRollup"`
+	Files             []struct {
 		Path      string `json:"path"`
 		Additions int    `json:"additions"`
 		Deletions int    `json:"deletions"`
@@ -109,25 +103,10 @@ func Checkouts() map[string]string {
 	return out
 }
 
-var (
-	loginMu sync.Mutex
-	Login   string
-)
-
-// GhLogin is the signed-in GitHub user. Only success is cached: a board started offline or before
-// `gh auth login` must still load PRs once that is fixed.
+// GhLogin is the signed-in GitHub user.
 func GhLogin() (string, error) {
-	loginMu.Lock()
-	defer loginMu.Unlock()
-	if Login != "" {
-		return Login, nil
-	}
 	s, err := shell.Run("", "gh", "api", "user", "-q", ".login")
-	if err != nil {
-		return "", err
-	}
-	Login = strings.TrimSpace(s)
-	return Login, nil
+	return strings.TrimSpace(s), err
 }
 
 // One GraphQL request carries every search, so review requests and my PRs ride on the first page of

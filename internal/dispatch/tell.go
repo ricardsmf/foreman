@@ -181,6 +181,9 @@ func tellAgent(s state.State, agent queue.Item, ask, what string) (string, error
 
 func tellAgentAs(by string, s state.State, agent queue.Item, ask, what string) (string, error) {
 	said := "✓ Told " + agent.Key + " to " + what
+	if agent.Agent == queue.Unreachable {
+		return "", fmt.Errorf("%s doesn't answer, so %s can't be told", agent.Host, agent.Key)
+	}
 	if agent.Agent == "" {
 		if _, err := Resume(s, agent.Key, agent.Title, agent.Dir, ask); err != nil {
 			return "", err

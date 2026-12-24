@@ -15,18 +15,13 @@ import (
 
 type rexCLI struct{}
 
-// attachLua attaches the script to a session: without it, listing another session's blocks gives
-// none and the session looks as if no agent were running there.
-const attachLua = `
-local function attach(id)
-  pcall(rex.session.attach, { session_id = id })
-end
-`
-
-// portsLua turns a terminal's ports reply, or its ports_changed event, into the list foreman keeps:
-// each TCP port with its address and the name of the program that holds it, a script's before its
-// interpreter's. A server from before terminals listed their ports gives none.
-const portsLua = `
+// sessionsScript returns every session with its panes: whether each is placed, the records its
+// programs report over OSC 7501 (Claude Code reports working, blocked, done…), and the ports they
+// listen on: each TCP port with its address and the name of the program that holds it, a script's
+// before its interpreter's. A server from before terminals listed their ports gives none. It
+// attaches to each session first: without that, listing another session's blocks gives none and the
+// session looks as if no agent were running there.
+const sessionsScript = `
 local function ports(reply)
   local names, out = {}, {}
   for _, p in ipairs(reply.processes or {}) do
@@ -40,24 +35,19 @@ local function ports(reply)
   end
   return out
 end
-`
 
-// sessionsScript returns every session with its panes: each one's label, whether it is placed, the
-// records its programs report over OSC 7501 (Claude Code reports working, blocked, done…), and
-// the ports its programs listen on.
-const sessionsScript = attachLua + portsLua + `
 local out = {}
 local list = rex.call("session.list")
 for _, s in ipairs((list or {}).sessions or {}) do
-  attach(s.session_id)
+  pcall(rex.session.attach, { session_id = s.session_id })
   local panes = {}
   local blocks = rex.call("session.list_blocks", {session_id = s.session_id})
   for _, b in ipairs((blocks or {}).blocks or {}) do
-    local pane = {id = b.block_id, label = b.label or "", placed = b.placement == "placed", records = {}}
+    local pane = {id = b.block_id, placed = b.placement == "placed", records = {}}
     local ok, st = pcall(rex.call, "block.method", {session_id = s.session_id, block_id = b.block_id, method = "program_status"})
     if ok and st then
       for _, r in ipairs(st.records or {}) do
-        table.insert(pane.records, {id = r.id or "", state = r.state or "", kind = r.kind or "", msg = r.msg or "", at = r.updated_at or ""})
+        table.insert(pane.records, {state = r.state or "", kind = r.kind or "", msg = r.msg or ""})
       end
     end
     local okq, q = pcall(rex.call, "block.method", {session_id = s.session_id, block_id = b.block_id, method = "ports"})
@@ -96,7 +86,6 @@ func rexOn(host string, args ...string) []string {
 func DecodeSessions(out string) ([]Session, error) {
 	type pane struct {
 		ID      string          `json:"id"`
-		Label   string          `json:"label"`
 		Placed  bool            `json:"placed"`
 		Records json.RawMessage `json:"records"`
 		Ports   json.RawMessage `json:"ports"`
@@ -116,11 +105,7 @@ func DecodeSessions(out string) ([]Session, error) {
 	for _, r := range raw {
 		s := Session{ID: r.ID, Label: r.Label}
 		for _, p := range luaList[pane](r.Panes) {
-			rp := Pane{ID: p.ID, Label: p.Label, Placed: p.Placed, Ports: luaList[Port](p.Ports)}
-			for _, w := range luaList[WireRecord](p.Records) {
-				rp.Records = append(rp.Records, w.record())
-			}
-			s.Panes = append(s.Panes, rp)
+			s.Panes = append(s.Panes, Pane{ID: p.ID, Placed: p.Placed, Records: luaList[Record](p.Records), Ports: luaList[Port](p.Ports)})
 		}
 		sessions = append(sessions, s)
 	}
@@ -341,17 +326,9 @@ error("no session " .. %[1]s, 0)
 	return err
 }
 
-func (rexCLI) Capture(target, block string, unwrap bool) (string, error) {
+func (rexCLI) Capture(target, block string) (string, error) {
 	host, session := SplitSession(target)
-	args := []string{"capture", "-s", session}
-	if block != "" {
-		args = append(args, "-b", block)
-	}
-	args = append(args, "--trim")
-	if unwrap {
-		args = append(args, "--unwrap")
-	}
-	return shell.Run("", "rex", rexOn(host, args...)...)
+	return shell.Run("", "rex", rexOn(host, "capture", "-s", session, "-b", block, "--trim")...)
 }
 
 func (rexCLI) Submit(target, block, text string) error {

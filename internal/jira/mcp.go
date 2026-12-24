@@ -39,30 +39,24 @@ const (
 
 var redirectURL = fmt.Sprintf("http://localhost:%d/callback", callbackPort)
 
-// The Keychain entry keeps the shape the TypeScript version wrote, so an existing sign-in carries over.
+// The Keychain entry keeps the names the TypeScript version wrote, so an existing sign-in carries over.
 type storedClient struct {
-	ClientID                string   `json:"client_id"`
-	ClientSecret            string   `json:"client_secret,omitempty"`
-	RedirectURIs            []string `json:"redirect_uris,omitempty"`
-	TokenEndpointAuthMethod string   `json:"token_endpoint_auth_method,omitempty"`
-	ClientName              string   `json:"client_name,omitempty"`
-	Issuer                  string   `json:"issuer,omitempty"`
+	ClientID                string `json:"client_id"`
+	ClientSecret            string `json:"client_secret,omitempty"`
+	TokenEndpointAuthMethod string `json:"token_endpoint_auth_method,omitempty"`
+	Issuer                  string `json:"issuer,omitempty"`
 }
 
 type storedTokens struct {
 	AccessToken  string `json:"access_token"`
 	RefreshToken string `json:"refresh_token,omitempty"`
-	TokenType    string `json:"token_type,omitempty"`
-	ExpiresIn    int64  `json:"expires_in,omitempty"`
-	Scope        string `json:"scope,omitempty"`
 	Issuer       string `json:"issuer,omitempty"`
 	ExpiresAt    int64  `json:"expires_at,omitempty"`
 }
 
 type stored struct {
-	Client   *storedClient `json:"client,omitempty"`
-	Tokens   *storedTokens `json:"tokens,omitempty"`
-	Verifier string        `json:"verifier,omitempty"`
+	Client *storedClient `json:"client,omitempty"`
+	Tokens *storedTokens `json:"tokens,omitempty"`
 }
 
 // go-keyring refuses a macOS Keychain write over 4096 bytes, base64 included, and Atlassian's
@@ -248,21 +242,15 @@ func (h *oauthHandler) saveToken(tok *oauth2.Token, issuer string) {
 	t := &storedTokens{
 		AccessToken:  tok.AccessToken,
 		RefreshToken: tok.RefreshToken,
-		TokenType:    tok.TokenType,
-		ExpiresIn:    tok.ExpiresIn,
 		Issuer:       issuer,
 	}
 	if t.RefreshToken == "" && h.s.Tokens != nil {
 		t.RefreshToken = h.s.Tokens.RefreshToken
 	}
-	if s, ok := tok.Extra("scope").(string); ok {
-		t.Scope = s
-	}
 	if !tok.Expiry.IsZero() {
 		t.ExpiresAt = tok.Expiry.Unix()
 	}
 	h.s.Tokens = t
-	h.s.Verifier = ""
 	h.save()
 }
 
@@ -331,9 +319,7 @@ func (h *oauthHandler) login(ctx context.Context, challenges []oauthex.Challenge
 		h.s.Client = &storedClient{
 			ClientID:                reg.ClientID,
 			ClientSecret:            reg.ClientSecret,
-			RedirectURIs:            []string{redirectURL},
 			TokenEndpointAuthMethod: "none",
-			ClientName:              "foreman",
 			Issuer:                  issuer,
 		}
 		h.save()
@@ -341,8 +327,6 @@ func (h *oauthHandler) login(ctx context.Context, challenges []oauthex.Challenge
 
 	cfg := h.config(asm, prm.ScopesSupported)
 	verifier := oauth2.GenerateVerifier()
-	h.s.Verifier = verifier
-	h.save()
 	state := randomHex(16)
 	authURL := cfg.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier), oauth2.SetAuthURLParam("resource", serverURL))
 

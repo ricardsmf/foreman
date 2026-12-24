@@ -104,10 +104,15 @@ func waitIdle(look func() (queue.Item, error), timeout, settle, poll time.Durati
 		switch {
 		case it.Agent == "working":
 			started = true
+		case it.Agent == queue.Unreachable:
+			// It may still be at work there.
 		case started || waited >= settle:
 			return it, nil
 		}
 		if waited >= timeout {
+			if it.Agent == queue.Unreachable {
+				return it, ExitError{waitTimeout, fmt.Sprintf("%s's host doesn't answer after %s, so it may still be working", it.Key, timeout)}
+			}
 			return it, ExitError{waitTimeout, fmt.Sprintf("%s is still working after %s", it.Key, timeout)}
 		}
 		sleep(poll)

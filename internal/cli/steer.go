@@ -9,17 +9,10 @@ import (
 	"strings"
 
 	"foreman/internal/dispatch"
-	"foreman/internal/github"
 	"foreman/internal/queue"
 	"foreman/internal/rex"
 	"foreman/internal/state"
 )
-
-// myPrs lists the open PRs; tests put a fake here.
-var myPrs = func() ([]github.Pr, error) {
-	prs, _, err := github.OpenPrs()
-	return prs, err
-}
 
 // RunReviewed takes an agent, or with --pr a PR, out of what waits on me until it has something new.
 func RunReviewed(argv []string, out io.Writer) error {
@@ -31,7 +24,7 @@ func RunReviewed(argv []string, out io.Writer) error {
 	}
 	var it queue.Item
 	if *pr {
-		prs, err := myPrs()
+		prs, _, err := openPrs()
 		if err != nil {
 			return fmt.Errorf("PRs: %w", err)
 		}
@@ -67,7 +60,7 @@ func RunResume(argv []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if it.Agent != "" {
+	if it.Agent != "" && it.Agent != queue.Unreachable {
 		return fmt.Errorf("%s's session is open", it.Key)
 	}
 	id, err := dispatch.Resume(s, it.Key, it.Title, it.Dir, "")
@@ -91,6 +84,8 @@ func RunClose(argv []string, out io.Writer) error {
 	switch {
 	case err != nil:
 		return err
+	case it.Agent == queue.Unreachable:
+		return unreachable(it)
 	case *drop && it.Agent != "":
 		return fmt.Errorf("%s's session is open; foreman close %s closes it", it.Key, it.Key)
 	case *drop:

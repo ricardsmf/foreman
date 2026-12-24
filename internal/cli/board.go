@@ -90,8 +90,7 @@ func RunTickets(argv []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	jql, _ := ParseArgs(args)
-	issues, truncated, err := searchTickets(jql)
+	issues, truncated, err := searchTickets(ParseArgs(args))
 	if err != nil {
 		return fmt.Errorf("Jira: %w", err)
 	}

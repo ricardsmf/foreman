@@ -19,13 +19,9 @@ import (
 )
 
 // TicketPrompt is what the agent starts with. skill is the poteto-mode skill's path, or empty to
-// leave the skill out.
-func TicketPrompt(d Dispatch, cwd, branch, ticket, skill string) string {
-	return ticketPromptIn(cwd, d, cwd, branch, ticket, skill)
-}
-
-// ticketPromptIn is TicketPrompt with the repo's skills read from skillsIn, as taskPromptIn.
-func ticketPromptIn(skillsIn string, d Dispatch, cwd, branch, ticket, skill string) string {
+// leave the skill out. The repo's skills are read from skillsIn: cwd may be on another machine, and
+// the repo's checkout here has the same skills.
+func TicketPrompt(skillsIn string, d Dispatch, cwd, branch, ticket, skill string) string {
 	issue := d.Issue
 	note := ""
 	if d.Worktree {
@@ -112,15 +108,8 @@ var scopeStep = []string{
 	"   Ask me only what I have to decide, as below, never whether to go on.",
 }
 
-// TaskPrompt is what the agent on a task starts with. skill is the poteto-mode skill's path, or
-// empty to leave the skill out.
-func TaskPrompt(key, title, task, cwd, branch string, worktree bool, skill string) string {
-	return taskPromptIn(cwd, key, title, task, cwd, branch, worktree, skill)
-}
-
-// taskPromptIn is TaskPrompt with the repo's skills read from skillsIn: cwd may be on another
-// machine, and the repo's checkout here has the same skills.
-func taskPromptIn(skillsIn, key, title, task, cwd, branch string, worktree bool, skill string) string {
+// TaskPrompt is what the agent on a task starts with; skillsIn and skill are as TicketPrompt's.
+func TaskPrompt(skillsIn, key, title, task, cwd, branch string, worktree bool, skill string) string {
 	note := ""
 	if worktree {
 		note = " (a git worktree created for this task)"

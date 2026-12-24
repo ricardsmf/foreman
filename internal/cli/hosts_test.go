@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"foreman/internal/cleanup"
 	"foreman/internal/config"
@@ -53,7 +54,7 @@ func fakeHost(t *testing.T, f *rextest.Fake, label, owner string, down *bool) {
 			paths.EvidenceRoot = hostEvidence
 			defer func() { paths.EvidenceRoot = here }()
 			var out strings.Builder
-			err := RunHostCmd(argv[2:], &out)
+			err := RunHost(argv[2:], &out)
 			return out.String(), err
 		}
 		return "", nil
@@ -178,7 +179,7 @@ func TestHostWorkComesBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, what := queue.ItemLabel(it); it.Host != "vps" || !strings.Contains(what, "vps") || it.InPr != "tool#3" {
+	if what := queue.ItemLabel(it); it.Host != "vps" || !strings.Contains(what, "vps") || it.InPr != "tool#3" {
 		t.Errorf("row %q on %q, in %q", what, it.Host, it.InPr)
 	}
 }
@@ -303,5 +304,40 @@ func TestSyncHostsAsksOnlyWhileAnAgentCanWrite(t *testing.T) {
 	f.Open = nil
 	if got := sync(); len(got) != 1 {
 		t.Fatalf("closed again: ran %q, want one last read", got)
+	}
+}
+
+// Each foreman command is a process of its own, so one started while a host is down has never listed
+// it: the agents there are unreachable, not closed, and nothing takes them for done.
+func TestAgentOnAHostThatDoesNotAnswer(t *testing.T) {
+	f, _ := hostSetup(t, nil)
+	if _, err := state.Update(func(s *state.State) {
+		s.Dispatched["task:tool-1"] = state.Dispatched{Host: "vps", Session: "vps/s1", Dir: "/there/tool-task-1"}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.HostDown = true
+	rextest.ForgetHostListings()
+	_, it, err := lookup("task:tool-1")
+	if err != nil || it.Agent != queue.Unreachable || it.Group == queue.Closed {
+		t.Fatalf("state %q under %s, %v", it.Agent, GroupNames[it.Group], err)
+	}
+	says := func(what string, err error) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), "vps doesn't answer") {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	var out strings.Builder
+	says("reply", RunReply([]string{"task:tool-1", "go on"}, nil, &out))
+	says("resume", RunResume([]string{"task:tool-1"}, &out))
+	says("close --drop", RunClose([]string{"--drop", "task:tool-1"}, &out))
+	if state.Load().Dispatched["task:tool-1"].Hidden {
+		t.Error("dropped from the queue")
+	}
+	look := func() (queue.Item, error) { return it, nil }
+	var stopped ExitError
+	if _, err := waitIdle(look, time.Minute, 0, time.Second, func(time.Duration) {}); !errors.As(err, &stopped) || stopped.Code != waitTimeout {
+		t.Errorf("wait: %v, want the timeout's exit code", err)
 	}
 }

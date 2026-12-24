@@ -164,13 +164,7 @@ func resolveAgent(name string) (string, error) {
 	return "", fmt.Errorf("no agent %q: claude, auto or yolo", name)
 }
 
-// findPr is the PR named by repo#n, with the checkout the review starts from.
-func findPr(key string) (github.Pr, error) {
-	pr, _, err := viewPr(key)
-	return pr, err
-}
-
-// viewPr reads the PR named by repo#n from GitHub.
+// viewPr reads the PR named by repo#n from GitHub, with the checkout a review starts from.
 func viewPr(key string) (github.Pr, github.PrView, error) {
 	none := github.PrView{}
 	name, num, ok := strings.Cut(key, "#")
@@ -281,7 +275,7 @@ func dispatchFrom(a dispatchArgs) (string, error) {
 		}
 		repo = dispatch.WorkRepo(st.Dispatched[reviewed].Dir)
 	case a.pr != "":
-		if pr, err = findPr(a.pr); err != nil {
+		if pr, _, err = viewPr(a.pr); err != nil {
 			return "", err
 		}
 		key, repo = pr.Key, pr.Checkout

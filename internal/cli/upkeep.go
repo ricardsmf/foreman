@@ -34,7 +34,8 @@ import (
 const upkeepSays = "upkeep: "
 
 // keepAgents logs the reports written since the last read, records the session of an agent found
-// by its label, and keeps the glance the agents' status lines read.
+// by its label, forgets the marks of prompts since answered, and keeps the glance the agents' status
+// lines read.
 func keepAgents(sessions []rex.Session) {
 	s := eventlog.NoteReports(state.Load())
 	if fixes := queue.SessionFixes(s, sessions); len(fixes) > 0 {
@@ -45,7 +46,15 @@ func keepAgents(sessions []rex.Session) {
 		})
 	}
 	prs := lastPrs()
-	keepGlance(queue.GlanceOf(queue.Items(s, sessions, prs), prs), time.Now())
+	items := queue.Items(s, sessions, prs)
+	if passed := queue.PassedStops(s, items); len(passed) > 0 {
+		_, _ = state.Update(func(s *state.State) {
+			for _, k := range passed {
+				delete(s.Dismissed, k)
+			}
+		})
+	}
+	keepGlance(queue.GlanceOf(items, prs), time.Now())
 }
 
 // keepPrs logs the PRs that opened and ended, forgets the marks of what can't show again, and

@@ -11,11 +11,8 @@ import (
 type Color string
 
 const (
-	Red    Color = "31"
-	Green  Color = "32"
-	Yellow Color = "33"
-	// Overlay is the grey of what matters less.
-	Overlay Color = "90"
+	Red   Color = "31"
+	Green Color = "32"
 )
 
 const reset = "\x1b[m"

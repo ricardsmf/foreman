@@ -23,8 +23,11 @@ func RunScreen(argv []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if it.Agent == "" {
+	switch it.Agent {
+	case "":
 		return fmt.Errorf("%s's session is closed", it.Key)
+	case queue.Unreachable:
+		return unreachable(it)
 	}
 	screen, err := queue.CapturePane(it)
 	if err != nil {
@@ -85,10 +88,17 @@ func seenHint(it queue.Item, screen string) string {
 	return fmt.Sprintf("seen %s: foreman reply --seen %s %s TEXT answers what this shows", token, token, it.Key)
 }
 
+// unreachable is why nothing can be done with an agent on a host that doesn't answer.
+func unreachable(it queue.Item) error {
+	return fmt.Errorf("%s doesn't answer, so %s may still be running there", it.Host, it.Key)
+}
+
 // ReplyAllowed refuses a reply to a closed session, and to a working agent unless now: Claude Code
 // handles text typed mid-turn its own way.
 func ReplyAllowed(it queue.Item, now bool) error {
 	switch {
+	case it.Agent == queue.Unreachable:
+		return unreachable(it)
 	case it.Agent == "":
 		return fmt.Errorf("%s's session is closed; enter on it in the queue resumes it", it.Key)
 	case it.Agent == "working" && !now:

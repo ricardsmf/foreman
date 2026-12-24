@@ -12,7 +12,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"foreman/internal/config"
 	"foreman/internal/git"
@@ -23,14 +22,6 @@ import (
 )
 
 func RunHost(argv []string, out io.Writer) error {
-	err := RunHostCmd(argv, out)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-	}
-	return err
-}
-
-func RunHostCmd(argv []string, out io.Writer) error {
 	if len(argv) == 0 {
 		return errors.New("foreman host takes version, prepare, files, bundle, status or remove")
 	}
@@ -168,8 +159,5 @@ func worktreeStatus(dir string) place.HostWorktree {
 	}
 	w := place.HostWorktree{Exists: true}
 	w.Branch, w.Head = git.WorktreeHead(dir)
-	if out, err := shell.Run(dir, "git", "status", "--porcelain"); err == nil {
-		w.Dirty = strings.TrimSpace(out) != ""
-	}
 	return w
 }

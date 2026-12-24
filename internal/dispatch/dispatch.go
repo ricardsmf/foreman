@@ -76,7 +76,7 @@ func Ticket(ctx context.Context, jira *jira.Jira, d Dispatch, progress func(stri
 	}
 	return startLaunch(place.Launch{
 		Agent: d.Agent, Effort: d.Effort, Key: issue.Key, Title: issue.Summary, Label: state.SessionLabel(issue.Key, issue.Summary), Repo: d.Repo, At: w,
-		Prompt: ticketPromptIn(w.Skills, d, w.Dir, w.Branch, ticket, skill), Images: images,
+		Prompt: TicketPrompt(w.Skills, d, w.Dir, w.Branch, ticket, skill), Images: images,
 	}, at, func(on *state.Dispatched) {
 		on.Scoping, on.OpensPr = d.Scope, config.OpensDraftPrs(filepath.Base(d.Repo))
 	}, note, progress)
@@ -152,7 +152,7 @@ func Task(d TaskDispatch, progress func(string)) (string, error) {
 	}
 	return startLaunch(place.Launch{
 		Agent: d.Agent, Effort: d.Effort, Key: key, Title: title, Label: state.SessionLabel(key, title), Repo: d.Repo, At: w,
-		Prompt: taskPromptIn(w.Skills, key, title, task, w.Dir, w.Branch, d.Worktree, skill),
+		Prompt: TaskPrompt(w.Skills, key, title, task, w.Dir, w.Branch, d.Worktree, skill),
 	}, at, nil, note, progress)
 }
 

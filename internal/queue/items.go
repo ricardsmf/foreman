@@ -19,7 +19,6 @@ import (
 	"foreman/internal/place"
 	"foreman/internal/rex"
 	"foreman/internal/state"
-	"foreman/internal/tui"
 )
 
 type ItemKind int
@@ -48,7 +47,7 @@ type Item struct {
 	Group   Group
 	Key     string
 	Title   string
-	Agent   string     // the agent's reported state, "" when its session is closed
+	Agent   string     // the agent's reported state, "" when its session is closed, or Unreachable
 	Doing   string     // what the agent says it is doing, when it reports that
 	Session string     // the open session's ID, else the recorded one
 	Block   string     // the agent's pane in that session, "" when it is closed
@@ -75,12 +74,9 @@ type Item struct {
 	Drafted string
 	// News is what someone else did on a PR that I haven't marked seen, which lifts it to review.
 	News string
-	// Wait is what a PR waits on, in a few words, and On the PR of mine it is stacked on, "" for
-	// none. Under marks a PR listed right under that one's stack, where its row drops what its
-	// title repeats of the title above. Order is its place among my PRs, stacks kept together.
+	// Wait is what a PR waits on, in a few words, and Order its place among my PRs, stacks kept
+	// together.
 	Wait  string
-	On    string
-	Under string
 	Order int
 	// Oracles are the checks the agent recorded with foreman oracle, as each stands.
 	Oracles []evidence.Oracle
@@ -89,6 +85,12 @@ type Item struct {
 	// Sig is what the item showed; marking it reviewed holds until it shows something else.
 	Sig string
 }
+
+// Unreachable stands for the state of an agent whose host doesn't answer: it may still be running there.
+const Unreachable = "unreachable"
+
+// stopped starts the Sig of an agent that asks or failed.
+const stopped = "stopped "
 
 // on puts the item on its open session: the agent's state, its pane, what it says it is doing or
 // waits for, and the ports the session listens on.
@@ -257,6 +259,8 @@ func Items(s state.State, sessions []rex.Session, prs []github.Pr) []Item {
 			it.on(rs)
 		} else if d.Hidden {
 			continue
+		} else if d.Session != "" && rex.Unreachable(d.Host) {
+			it.Agent = Unreachable
 		}
 		ev := state.EvidenceDir(key)
 		if st, err := os.Stat(filepath.Join(ev, "report.md")); err == nil {
@@ -275,10 +279,10 @@ func Items(s state.State, sessions []rex.Session, prs []github.Pr) []Item {
 		it.Asks = asks
 		// Not the state itself: closing a finished agent's session shouldn't bring its report back. Nor
 		// the report's time, which every rewrite moves, but for an agent stopped on a prompt: what its
-		// pane asks isn't in the report.
+		// pane asks isn't in the report, so what the agent says of it counts too.
 		it.Sig = evidence.OutcomeSig(headline, asks)
 		if it.Urgent() {
-			it.Sig = fmt.Sprintf("stopped %d", it.When.Unix())
+			it.Sig = fmt.Sprintf(stopped+"%d %s %s %q", it.When.Unix(), it.Agent, it.Waits, it.Doing)
 		}
 		repo, _, head := place.Of(d).Work(key, d)
 		it.Oracles = evidence.ReadOracles(key, repo, head)
@@ -351,9 +355,6 @@ func Items(s state.State, sessions []rex.Session, prs []github.Pr) []Item {
 			it.Group, it.Next = Waiting, Step{}
 			it.Wait += ", " + fixing[p.Key] + " is on it"
 		}
-		if st.Parent != nil {
-			it.On = st.Parent.Key
-		}
 		it.Sig = p.Status + " " + it.Wait
 		if p.News != "" {
 			it.Sig += " " + p.NewsAt.UTC().Format(time.RFC3339)
@@ -364,7 +365,7 @@ func Items(s state.State, sessions []rex.Session, prs []github.Pr) []Item {
 			it.Group = Waiting
 		// What someone did on a PR that waits on others is mine to read.
 		case it.Group == Waiting && p.News != "":
-			it.Group, it.News = ToReview, "new: "+p.News
+			it.Group, it.News = ToReview, p.News
 		case it.Group == Waiting && ready:
 			it.Group = ToReview
 		}
@@ -409,19 +410,6 @@ func Items(s state.State, sessions []rex.Session, prs []github.Pr) []Item {
 		}
 		return strings.Compare(a.Key, b.Key)
 	})
-	// A PR right under its stack's rows says only what its title adds to the one it is stacked on.
-	for n := range items {
-		it := &items[n]
-		if it.On == "" || n == 0 {
-			continue
-		}
-		for m := n - 1; m >= 0 && items[m].Kind == PrItem && items[m].Group == it.Group && items[m].Repo == it.Repo; m-- {
-			if items[m].Key == it.On {
-				it.Under = items[m].Title
-				break
-			}
-		}
-	}
 	return items
 }
 
@@ -435,6 +423,18 @@ func SessionFixes(s state.State, sessions []rex.Session) map[string]string {
 		}
 	}
 	return fixes
+}
+
+// PassedStops are the agents at work again after a stop I marked reviewed. That mark was for what they
+// asked then: kept, it would hide the same kind of prompt the next time.
+func PassedStops(s state.State, items []Item) []string {
+	var out []string
+	for _, it := range items {
+		if it.Kind == AgentItem && it.Agent == "working" && strings.HasPrefix(s.Dismissed[it.Key], stopped) {
+			out = append(out, it.Key)
+		}
+	}
+	return out
 }
 
 // StaleDismissals are the dismissed keys that can't show again: neither a dispatched ticket or
@@ -457,29 +457,25 @@ func StaleDismissals(s state.State, prs []github.Pr) []string {
 	return out
 }
 
-// ItemLabel is the item's coloured mark and its state, with the agent host it runs on.
-func ItemLabel(it Item) (string, string) {
-	mark, what := itemState(it)
+// ItemLabel is the item's state in words, with the agent host it runs on.
+func ItemLabel(it Item) string {
+	what := itemState(it)
 	switch {
 	case it.Host == "":
 	case rex.Unreachable(it.Host):
-		what += tui.Fg(tui.Red, " · "+it.Host+" unreachable")
+		what += " · " + it.Host + " unreachable"
 	default:
-		what += tui.Fg(tui.Overlay, " · "+it.Host)
+		what += " · " + it.Host
 	}
-	return mark, what
+	return what
 }
 
-func itemState(it Item) (string, string) {
+func itemState(it Item) string {
 	if it.Kind == PrItem {
-		what := cmp.Or(it.News, it.Wait, it.Pr.Status)
-		switch it.Group {
-		case NeedsYou:
-			return tui.Fg(tui.Red, "✗"), tui.Fg(tui.Red, what)
-		case ToReview:
-			return tui.Fg(tui.Green, "✓"), tui.Fg(tui.Green, what)
+		if it.News != "" {
+			return "new: " + it.News
 		}
-		return tui.Fg(tui.Overlay, "○"), tui.Fg(tui.Overlay, what)
+		return cmp.Or(it.Wait, it.Pr.Status)
 	}
 	what := "done"
 	switch it.Stage {
@@ -510,19 +506,15 @@ func itemState(it Item) (string, string) {
 	}
 	switch {
 	case it.Agent == "working":
-		return tui.Fg(tui.Yellow, "●"), tui.Fg(tui.Yellow, "working")
+		return "working"
 	case it.Agent == "blocked" && it.Waits == "auth":
-		return tui.Fg(tui.Red, "●"), tui.Fg(tui.Red, "needs a sign-in")
+		return "needs a sign-in"
 	case it.Agent == "blocked":
-		return tui.Fg(tui.Red, "●"), tui.Fg(tui.Red, "asks you")
+		return "asks you"
 	case it.Agent == "error":
-		return tui.Fg(tui.Red, "●"), tui.Fg(tui.Red, "failed")
+		return "failed"
 	case it.Group == ToReview && it.Agent == "":
-		return tui.Fg(tui.Green, "✓"), tui.Fg(tui.Green, what) + tui.Fg(tui.Overlay, " (closed)")
-	case it.Group == ToReview:
-		return tui.Fg(tui.Green, "✓"), tui.Fg(tui.Green, what)
-	case it.Group == Idle:
-		return tui.Fg(tui.Green, "○"), tui.Fg(tui.Overlay, what)
+		return what + " (closed)"
 	}
-	return tui.Fg(tui.Overlay, "◇"), tui.Fg(tui.Overlay, what)
+	return what
 }

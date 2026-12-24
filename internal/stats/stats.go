@@ -16,7 +16,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"foreman/internal/agents"
@@ -220,42 +219,19 @@ func typedText(content json.RawMessage) string {
 	return strings.Join(parts, "\n")
 }
 
-// sessionFiles keeps what each conversation file gave, until the file changes: the stats view reads
-// them again and again, and a conversation runs to megabytes.
-var sessionFiles = struct {
-	sync.Mutex
-	files map[string]sessionFile
-}{files: map[string]sessionFile{}}
-
-type sessionFile struct {
-	size    int64
-	mod     time.Time
-	samples []sample
-}
-
 // fileSamples is what the conversation in file used since since: none when it was last written
 // before then.
-func fileSamples(file string, since time.Time, read func(io.Reader, bool) []sample, timed bool) []sample {
+func fileSamples(file string, since time.Time, timed bool) []sample {
 	st, err := os.Stat(file)
 	if err != nil || st.ModTime().Before(since) {
 		return nil
-	}
-	sessionFiles.Lock()
-	kept, ok := sessionFiles.files[file]
-	sessionFiles.Unlock()
-	if ok && kept.size == st.Size() && kept.mod.Equal(st.ModTime()) {
-		return kept.samples
 	}
 	f, err := os.Open(file)
 	if err != nil {
 		return nil
 	}
 	defer func() { _ = f.Close() }()
-	samples := read(f, timed)
-	sessionFiles.Lock()
-	sessionFiles.files[file] = sessionFile{st.Size(), st.ModTime(), samples}
-	sessionFiles.Unlock()
-	return samples
+	return claudeSamples(f, timed)
 }
 
 // dirSamples is what the agents that worked in dir used since since: Claude Code's conversations
@@ -264,10 +240,10 @@ func fileSamples(file string, since time.Time, read func(io.Reader, bool) []samp
 func dirSamples(dir string, since time.Time) []sample {
 	var out []sample
 	seen := map[string]bool{}
-	take := func(pattern string, read func(io.Reader, bool) []sample, timed bool) {
+	take := func(pattern string, timed bool) {
 		files, _ := filepath.Glob(pattern)
 		for _, f := range files {
-			for _, s := range fileSamples(f, since, read, timed) {
+			for _, s := range fileSamples(f, since, timed) {
 				if s.id != "" {
 					if seen[s.id] {
 						continue
@@ -279,8 +255,8 @@ func dirSamples(dir string, since time.Time) []sample {
 		}
 	}
 	claude := agents.ClaudeProjectDir(dir)
-	take(filepath.Join(claude, "*.jsonl"), claudeSamples, true)
-	take(filepath.Join(claude, "*", "subagents", "*.jsonl"), claudeSamples, false)
+	take(filepath.Join(claude, "*.jsonl"), true)
+	take(filepath.Join(claude, "*", "subagents", "*.jsonl"), false)
 	return out
 }
 

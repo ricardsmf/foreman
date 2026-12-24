@@ -110,7 +110,7 @@ func TestAutoCleanup(t *testing.T) {
 		return testkit.Git(t, dir, "rev-parse", "HEAD")
 	}
 	wt := func(name string) string { return repo + "-" + name }
-	outcomes := map[string]prOutcome{}
+	outcomes := map[string]github.PrOutcome{}
 	dispatch := func(key, dir, pr, session string) {
 		t.Helper()
 		if _, err := state.Update(func(s *state.State) {
@@ -120,7 +120,7 @@ func TestAutoCleanup(t *testing.T) {
 		}
 	}
 	ended := func(num, state, head, branch string) {
-		outcomes[num] = prOutcome{State: state, Head: head, Branch: branch}
+		outcomes[num] = github.PrOutcome{State: state, Head: head, Branch: branch}
 	}
 
 	// Merged and clean, ignored files aside: it goes, with its branch and its idle agent's session.
@@ -182,12 +182,12 @@ func TestAutoCleanup(t *testing.T) {
 	ended("11", "MERGED", head, "rf/fld-11-a")
 
 	asked := []string{}
-	old := prFinal
-	prFinal = func(dir, num string) (prOutcome, error) {
+	old := github.Outcome
+	github.Outcome = func(dir, num string) (github.PrOutcome, error) {
 		asked = append(asked, num)
 		return outcomes[num], nil
 	}
-	t.Cleanup(func() { prFinal = old })
+	t.Cleanup(func() { github.Outcome = old })
 
 	said := Auto([]github.Pr{{Key: "app#6"}})
 	if slices.Contains(asked, "6") {
@@ -245,7 +245,7 @@ func TestAutoCleanup(t *testing.T) {
 		t.Errorf("said again: %s", again)
 	}
 	testkit.Git(t, wt("fld-4"), "push", "-q")
-	outcomes["4"] = prOutcome{State: "MERGED", Head: testkit.Git(t, wt("fld-4"), "rev-parse", "HEAD"), Branch: "rf/fld-4-a"}
+	outcomes["4"] = github.PrOutcome{State: "MERGED", Head: testkit.Git(t, wt("fld-4"), "rev-parse", "HEAD"), Branch: "rf/fld-4-a"}
 	if said := Auto([]github.Pr{{Key: "app#6"}}); !strings.Contains(said, "FLD-4 (#4 merged, branch deleted)") || paths.Exists(wt("fld-4")) {
 		t.Errorf("after the push: %q, worktree there %t", said, paths.Exists(wt("fld-4")))
 	}
@@ -261,9 +261,9 @@ func TestAutoCleanupWithoutRex(t *testing.T) {
 	testkit.Git(t, repo, "commit", "-q", "--allow-empty", "-m", "base")
 	testkit.Git(t, repo, "worktree", "add", "-q", repo+"-fix-1")
 	_, _ = state.Update(func(s *state.State) { s.Dispatched["fix:app#1"] = state.Dispatched{Dir: repo + "-fix-1"} })
-	old := prFinal
-	prFinal = func(string, string) (prOutcome, error) { return prOutcome{State: "MERGED"}, nil }
-	t.Cleanup(func() { prFinal = old })
+	old := github.Outcome
+	github.Outcome = func(string, string) (github.PrOutcome, error) { return github.PrOutcome{State: "MERGED"}, nil }
+	t.Cleanup(func() { github.Outcome = old })
 	if said := Auto(nil); said != "" || state.Load().Dispatched["fix:app#1"].Kept != "" || !paths.Exists(repo+"-fix-1") || rx.Lists != 1 {
 		t.Errorf("said %q, Rex listed %d times", said, rx.Lists)
 	}

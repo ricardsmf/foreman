@@ -212,7 +212,7 @@ func RunTell(argv []string, out io.Writer) error {
 	if what != queue.StepMergeBase && what != queue.StepThreads && what != queue.StepCI {
 		return usageError(fmt.Errorf("tell takes merge-base, threads or ci, not %q", what))
 	}
-	prs, err := myPrs()
+	prs, _, err := openPrs()
 	if err != nil {
 		return fmt.Errorf("PRs: %w", err)
 	}
@@ -285,7 +285,7 @@ func RunNext(argv []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	prs, err := myPrs()
+	prs, _, err := openPrs()
 	if err != nil {
 		return fmt.Errorf("PRs: %w", err)
 	}

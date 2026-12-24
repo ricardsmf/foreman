@@ -437,3 +437,34 @@ func TestSeenToken(t *testing.T) {
 		t.Errorf("an empty pane: %q", got)
 	}
 }
+
+// A mark on an agent that asks holds for what it asked: neither another prompt nor the same one after
+// it worked again stays hidden.
+func TestReviewedStop(t *testing.T) {
+	testkit.TempState(t)
+	s := state.State{Dispatched: map[string]state.Dispatched{"FLD-1": {Dir: "/w/1", Session: "s1"}}, Dismissed: map[string]string{}}
+	item := func(status, kind, msg string) Item {
+		return Items(s, []rex.Session{{ID: "s1", Label: "fld-1-a", State: status, Kind: kind, Msg: msg}}, nil)[0]
+	}
+	asks := item("blocked", "permission", "wants to run git push")
+	s.Dismissed["FLD-1"] = asks.Sig
+	if it := item("blocked", "permission", "wants to run git push"); it.Group != Idle {
+		t.Errorf("marked: under %v, want idle", it.Group)
+	}
+	for _, it := range []Item{item("blocked", "permission", "wants to run rm"), item("blocked", "question", "wants to run git push"), item("error", "", "")} {
+		if it.Group != NeedsYou {
+			t.Errorf("%s %s %q after the mark: under %v, want needs you", it.Agent, it.Waits, it.Doing, it.Group)
+		}
+	}
+	if got := PassedStops(s, []Item{asks}); len(got) != 0 {
+		t.Errorf("still asking: forgets %v", got)
+	}
+	works := item("working", "", "")
+	if got := PassedStops(s, []Item{works}); !slices.Equal(got, []string{"FLD-1"}) {
+		t.Errorf("at work again: forgets %v, want FLD-1's mark", got)
+	}
+	s.Dismissed["FLD-1"] = "a report's mark"
+	if got := PassedStops(s, []Item{works}); len(got) != 0 {
+		t.Errorf("a report's mark: forgets %v", got)
+	}
+}

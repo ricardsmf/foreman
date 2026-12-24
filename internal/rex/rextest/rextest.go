@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,13 +27,6 @@ func ForgetHostListings() {
 	rex.HostListings.Used = map[string]bool{}
 }
 
-// HostBin and HostCmd run an agent host's `foreman host` commands in the test's own
-// process: the tests of a package that can reach those commands set them.
-var (
-	HostBin string
-	HostCmd func(argv []string, out io.Writer) error
-)
-
 // Fake is a Rex that holds sessions in memory and notes what it was asked to do.
 type Fake struct {
 	Mu    sync.Mutex
@@ -45,10 +37,12 @@ type Fake struct {
 	Calls     []string
 	Cmds      map[string][]string // the command each new session was started with, by label
 	Down      int                 // how many more listings fail, as while Rex isn't running
+	// HostDown fails every listing of an agent host.
+	HostDown bool
 	// ShowFails is a session show fails on, as on one that closed.
 	ShowFails string
 	Types     []string // the types of block it makes
-	// Run answers hostRun in place of this process's foreman host.
+	// Run answers HostRun, as a host's foreman would.
 	Run func(host string, argv []string) (string, error)
 }
 
@@ -66,13 +60,11 @@ func (f *Fake) Sessions() ([]rex.Session, error) {
 		f.Down--
 		return nil, errors.New("rex: no server")
 	}
-	return slices.Clone(f.Open), nil
-}
-
-func (f *Fake) Listed() int {
-	f.Mu.Lock()
-	defer f.Mu.Unlock()
-	return f.Lists
+	open := slices.Clone(f.Open)
+	if f.HostDown {
+		open = slices.DeleteFunc(open, func(s rex.Session) bool { h, _ := rex.SplitSession(s.ID); return h != "" })
+	}
+	return open, nil
 }
 
 func (f *Fake) NewSession(host, label, cwd, window string, cmd []string) (string, string, error) {
@@ -95,18 +87,14 @@ func (f *Fake) ListOn(host string) ([]rex.Session, error) {
 	defer f.Mu.Unlock()
 	if host != "" {
 		f.HostLists = append(f.HostLists, host)
-	}
-	var out []rex.Session
-	for _, s := range f.Open {
-		if h, _ := rex.SplitSession(s.ID); h == host {
-			out = append(out, s)
+		if f.HostDown {
+			return nil, errors.New(host + ": no server")
 		}
 	}
-	return out, nil
+	return rex.SessionsOn(f.Open, host), nil
 }
 
-// HostRun runs a host's foreman in this process, as its `foreman host` would there, and anything
-// else here; run, when set, answers instead.
+// HostRun answers with Run when it is set, and else runs the command on this machine.
 func (f *Fake) HostRun(host, in string, argv []string, timeout time.Duration) (string, error) {
 	where := host
 	if in != "" {
@@ -115,11 +103,6 @@ func (f *Fake) HostRun(host, in string, argv []string, timeout time.Duration) (s
 	f.note("run %s %s", where, strings.Join(argv, " "))
 	if f.Run != nil {
 		return f.Run(host, argv)
-	}
-	if HostCmd != nil && len(argv) > 1 && argv[0] == HostBin && argv[1] == "host" {
-		var out strings.Builder
-		err := HostCmd(argv[2:], &out)
-		return out.String(), err
 	}
 	out, err := exec.Command(argv[0], argv[1:]...).CombinedOutput()
 	return string(out), err
@@ -161,7 +144,7 @@ func (f *Fake) Show(session string) error {
 	return nil
 }
 
-func (f *Fake) Capture(session, block string, unwrap bool) (string, error) {
+func (f *Fake) Capture(session, block string) (string, error) {
 	f.note("capture %s %s", session, block)
 	return "screen of " + block, nil
 }
@@ -192,5 +175,5 @@ func Use(t *testing.T, open ...rex.Session) *Fake {
 }
 
 func Pane(id string, placed bool, records ...rex.Record) rex.Pane {
-	return rex.Pane{ID: id, Label: "shell", Placed: placed, Records: records}
+	return rex.Pane{ID: id, Placed: placed, Records: records}
 }
