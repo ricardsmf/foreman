@@ -50,15 +50,24 @@ func TestBaseBranch(t *testing.T) {
 	}
 }
 
+// cloned is a clone of an origin with one commit, on base, that the other branches are at too.
+func cloned(t *testing.T, base string, branches ...string) string {
+	t.Helper()
+	root := t.TempDir()
+	origin, repo := filepath.Join(root, "origin"), filepath.Join(root, "repo")
+	testkit.Git(t, root, "init", "-q", "-b", base, origin)
+	testkit.Git(t, origin, "commit", "-q", "--allow-empty", "-m", "base")
+	for _, b := range branches {
+		testkit.Git(t, origin, "branch", b)
+	}
+	testkit.Git(t, root, "clone", "-q", origin, repo)
+	return repo
+}
+
 // TestPrepareWorktreeKeepsLocalCommits: an existing local ticket branch with unpushed commits is
 // checked out as is, not reset to origin's.
 func TestPrepareWorktreeKeepsLocalCommits(t *testing.T) {
-	root := t.TempDir()
-	origin, repo := filepath.Join(root, "origin"), filepath.Join(root, "repo")
-	testkit.Git(t, root, "init", "-q", "-b", "develop", origin)
-	testkit.Git(t, origin, "commit", "-q", "--allow-empty", "-m", "base")
-	testkit.Git(t, origin, "branch", "li/FLD-7-thing")
-	testkit.Git(t, root, "clone", "-q", origin, repo)
+	repo := cloned(t, "develop", "li/FLD-7-thing")
 	testkit.Git(t, repo, "branch", "li/FLD-7-thing", "origin/li/FLD-7-thing")
 	testkit.Git(t, repo, "commit", "-q", "--allow-empty", "-m", "unpushed")
 	testkit.Git(t, repo, "branch", "-f", "li/FLD-7-thing", "HEAD")
@@ -79,11 +88,7 @@ func TestPrepareWorktreeKeepsLocalCommits(t *testing.T) {
 }
 
 func TestPrepareWorktreeNewBranch(t *testing.T) {
-	root := t.TempDir()
-	origin, repo := filepath.Join(root, "origin"), filepath.Join(root, "repo")
-	testkit.Git(t, root, "init", "-q", "-b", "main", origin)
-	testkit.Git(t, origin, "commit", "-q", "--allow-empty", "-m", "base")
-	testkit.Git(t, root, "clone", "-q", origin, repo)
+	repo := cloned(t, "main")
 
 	cwd := repo + "-fld-8"
 	_, branch, err := PrepareWorktree(repo, cwd, jira.Issue{Key: "FLD-8", Summary: "New thing"}, "", func(string) {})
@@ -100,13 +105,8 @@ func TestPrepareWorktreeNewBranch(t *testing.T) {
 
 // A ticket branch checked out in a worktree made by hand is worked on there; git won't check it out twice.
 func TestPrepareWorktreeReusesTheBranchsWorktree(t *testing.T) {
-	root := t.TempDir()
-	origin, repo := filepath.Join(root, "origin"), filepath.Join(root, "repo")
-	testkit.Git(t, root, "init", "-q", "-b", "develop", origin)
-	testkit.Git(t, origin, "commit", "-q", "--allow-empty", "-m", "base")
-	testkit.Git(t, origin, "branch", "rf/fld-9-accents")
-	testkit.Git(t, root, "clone", "-q", origin, repo)
-	byHand := filepath.Join(root, "repo-accents")
+	repo := cloned(t, "develop", "rf/fld-9-accents")
+	byHand := repo + "-accents"
 	testkit.Git(t, repo, "worktree", "add", "-q", "--track", "-b", "rf/fld-9-accents", byHand, "origin/rf/fld-9-accents")
 
 	dir, branch, err := PrepareWorktree(repo, repo+"-fld-9", jira.Issue{Key: "FLD-9", Summary: "Accents"}, "", func(string) {})
@@ -126,12 +126,7 @@ func TestPrepareWorktreeReusesTheBranchsWorktree(t *testing.T) {
 // A worktree removed by hand, not through git, is still registered with its branch checked out:
 // it isn't reused, and the branch gets a worktree again.
 func TestPrepareWorktreeForgetsAGoneWorktree(t *testing.T) {
-	root := t.TempDir()
-	origin, repo := filepath.Join(root, "origin"), filepath.Join(root, "repo")
-	testkit.Git(t, root, "init", "-q", "-b", "develop", origin)
-	testkit.Git(t, origin, "commit", "-q", "--allow-empty", "-m", "base")
-	testkit.Git(t, origin, "branch", "rf/fld-9-accents")
-	testkit.Git(t, root, "clone", "-q", origin, repo)
+	repo := cloned(t, "develop", "rf/fld-9-accents")
 	cwd := repo + "-fld-9"
 	issue := jira.Issue{Key: "FLD-9", Summary: "Accents"}
 	if _, _, err := PrepareWorktree(repo, cwd, issue, "", func(string) {}); err != nil {
@@ -152,11 +147,7 @@ func TestPrepareWorktreeForgetsAGoneWorktree(t *testing.T) {
 // A ticket branch that was never pushed outlives its worktree's cleanup: dispatching the ticket
 // again checks it out with the agent's commits, whatever the ticket's summary reads by then.
 func TestPrepareWorktreeTakesTheLocalTicketBranch(t *testing.T) {
-	root := t.TempDir()
-	origin, repo := filepath.Join(root, "origin"), filepath.Join(root, "repo")
-	testkit.Git(t, root, "init", "-q", "-b", "main", origin)
-	testkit.Git(t, origin, "commit", "-q", "--allow-empty", "-m", "base")
-	testkit.Git(t, root, "clone", "-q", origin, repo)
+	repo := cloned(t, "main")
 	cwd := repo + "-fld-8"
 	if _, _, err := PrepareWorktree(repo, cwd, jira.Issue{Key: "FLD-8", Summary: "New thing"}, "", func(string) {}); err != nil {
 		t.Fatal(err)
@@ -236,12 +227,7 @@ func TestPrepareWorktreeLeavesABranchOriginDropped(t *testing.T) {
 
 // A task's branch is named after its title, numbered when that name is taken here or on origin.
 func TestPrepareTaskWorktree(t *testing.T) {
-	root := t.TempDir()
-	origin, repo := filepath.Join(root, "origin"), filepath.Join(root, "repo")
-	testkit.Git(t, root, "init", "-q", "-b", "develop", origin)
-	testkit.Git(t, origin, "commit", "-q", "--allow-empty", "-m", "base")
-	testkit.Git(t, origin, "branch", "rf/add-a-flag-2")
-	testkit.Git(t, root, "clone", "-q", origin, repo)
+	repo := cloned(t, "develop", "rf/add-a-flag-2")
 	testkit.Git(t, repo, "branch", "rf/add-a-flag")
 
 	cwd := repo + "-task-1"

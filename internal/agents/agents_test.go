@@ -63,6 +63,10 @@ func TestDefaultAgentFollowsTheRepo(t *testing.T) {
 	if a := Default(s, "/gone"); a != Claude {
 		t.Errorf("an agent that no longer exists gave %s", a)
 	}
+	// A task with no repo is no different.
+	if a := Default(s, ""); a != Claude {
+		t.Errorf("no repo starts on %s", a)
+	}
 }
 
 // --add-dir takes a list, so --continue must come before it.

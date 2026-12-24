@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -27,17 +28,12 @@ import (
 )
 
 // run is a command's output.
-func run(t *testing.T, cmd func([]string, *bytes.Buffer) error, args ...string) (string, error) {
+func run(t *testing.T, cmd func([]string, io.Writer) error, args ...string) (string, error) {
 	t.Helper()
 	var out bytes.Buffer
 	err := cmd(args, &out)
 	return out.String(), err
 }
-
-func status(a []string, out *bytes.Buffer) error { return RunStatus(a, out) }
-func assign(a []string, out *bytes.Buffer) error { return RunAssign(a, out) }
-func tell(a []string, out *bytes.Buffer) error   { return RunTell(a, out) }
-func diff(a []string, out *bytes.Buffer) error   { return RunDiff(a, out) }
 
 func TestStatusAndAssign(t *testing.T) {
 	reply := func(tool string, args map[string]any) (string, bool) {
@@ -69,14 +65,14 @@ func TestStatusAndAssign(t *testing.T) {
 	}
 	writes := func(tool string) int { return len(all(tool)) }
 
-	if out, err := run(t, status, "fld-1"); err != nil || !strings.Contains(out, "IN REVIEW") || !strings.Contains(out, "via Send to review") {
+	if out, err := run(t, RunStatus, "fld-1"); err != nil || !strings.Contains(out, "IN REVIEW") || !strings.Contains(out, "via Send to review") {
 		t.Errorf("status lists %q, %v", out, err)
 	}
-	if out, err := run(t, assign, "--json", "FLD-1"); err != nil || !strings.Contains(out, "acc-ana") || strings.Contains(out, "acc-gone") {
+	if out, err := run(t, RunAssign, "--json", "FLD-1"); err != nil || !strings.Contains(out, "acc-ana") || strings.Contains(out, "acc-gone") {
 		t.Errorf("assign lists %q, %v", out, err)
 	}
 	for _, bad := range [][]string{{"FLD-1", "nowhere"}, {"app#1", "done"}, {}, {"FLD-1", ""}} {
-		if _, err := run(t, status, bad...); err == nil {
+		if _, err := run(t, RunStatus, bad...); err == nil {
 			t.Errorf("status %q: want an error", bad)
 		}
 	}
@@ -85,7 +81,7 @@ func TestStatusAndAssign(t *testing.T) {
 	}
 	// By its status, its transition's name or its id.
 	for _, to := range []string{"in review", "send to review", "101"} {
-		if out, err := run(t, status, "FLD-1", to); err != nil || !strings.HasPrefix(out, "✓ FLD-1 is ") {
+		if out, err := run(t, RunStatus, "FLD-1", to); err != nil || !strings.HasPrefix(out, "✓ FLD-1 is ") {
 			t.Errorf("status %q: %q, %v", to, out, err)
 		}
 	}
@@ -96,7 +92,7 @@ func TestStatusAndAssign(t *testing.T) {
 	jiratest.SameJSON(t, sent[0], `{"cloudId":"`+config.CloudID+`","issueIdOrKey":"FLD-1","transitionId":"101"}`)
 	for who, id := range map[string]string{"me": `{"accountId":"acc-me"}`, "Ana Lopes": `{"accountId":"acc-ana"}`, "acc-ana": `{"accountId":"acc-ana"}`, "none": "null"} {
 		before := writes("editJiraIssue")
-		if _, err := run(t, assign, "FLD-1", who); err != nil {
+		if _, err := run(t, RunAssign, "FLD-1", who); err != nil {
 			t.Errorf("assign %s: %v", who, err)
 			continue
 		}
@@ -114,8 +110,6 @@ func TestUpkeep(t *testing.T) {
 		t.Fatal(err)
 	}
 	testkit.WriteFile(t, filepath.Join(state.EvidenceDir("FLD-1"), "report.md"), "# Did it\n")
-	old := rex.Client
-	t.Cleanup(func() { rex.Client = old })
 	reported := func() int {
 		n := 0
 		for _, e := range eventlog.Read() {
@@ -231,7 +225,6 @@ func TestNext(t *testing.T) {
 	old := openPrs
 	openPrs = func() ([]github.Pr, bool, error) { return prs, false, nil }
 	t.Cleanup(func() { openPrs = old })
-	next := func(a []string, out *bytes.Buffer) error { return RunNext(a, out) }
 	told := func(want string) {
 		t.Helper()
 		if n := len(fake.Calls); n == 0 || !strings.HasPrefix(fake.Calls[n-1], "submit s1 block:1 ") || !strings.Contains(fake.Calls[n-1], want) || strings.Contains(fake.Calls[n-1], "\n") {
@@ -244,31 +237,31 @@ func TestNext(t *testing.T) {
 	_, _ = state.Update(func(s *state.State) {
 		s.Change("task:reports-app-1", func(d *state.Dispatched) { d.StartedFrom, d.Scoping = testkit.Git(t, dir, "rev-parse", "HEAD"), true })
 	})
-	if _, err := run(t, next, "--step", "build says something else", "task:reports-app-1"); err == nil || len(fake.Calls) != 0 {
+	if _, err := run(t, RunNext, "--step", "build says something else", "task:reports-app-1"); err == nil || len(fake.Calls) != 0 {
 		t.Errorf("another scope than the one shown: %v, rex %q", err, fake.Calls)
 	}
-	if out, err := run(t, next, "--step", "build", "task:reports-app-1"); err != nil || !strings.Contains(out, "to build its scope") || state.Load().Dispatched["task:reports-app-1"].Scoping {
+	if out, err := run(t, RunNext, "--step", "build", "task:reports-app-1"); err != nil || !strings.Contains(out, "to build its scope") || state.Load().Dispatched["task:reports-app-1"].Scoping {
 		t.Errorf("a scope: %q, %v; still to approve %t", out, err, state.Load().Dispatched["task:reports-app-1"].Scoping)
 	}
 	told("Your scope is approved.")
-	if _, err := run(t, next, "task:reports-app-1"); err == nil || !strings.Contains(err.Error(), "no next step") {
+	if _, err := run(t, RunNext, "task:reports-app-1"); err == nil || !strings.Contains(err.Error(), "no next step") {
 		t.Errorf("approved, with nothing built: %v", err)
 	}
 	_, _ = state.Update(func(s *state.State) {
 		s.Change("task:reports-app-1", func(d *state.Dispatched) { d.StartedFrom = start })
 	})
 
-	if out, err := run(t, next, "--step", "check", "task:reports-app-1"); err != nil || !strings.Contains(out, "Told task:reports-app-1 to run its oracles") {
+	if out, err := run(t, RunNext, "--step", "check", "task:reports-app-1"); err != nil || !strings.Contains(out, "Told task:reports-app-1 to run its oracles") {
 		t.Errorf("built: %q, %v", out, err)
 	}
 	told("foreman oracle run")
 	if err := RunOracle([]string{"claim", "--key", "task:reports-app-1", "works", "green"}, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := run(t, next, "--step", "check", "task:reports-app-1"); err == nil || !strings.Contains(err.Error(), "moved on: its next step is now to have it open a draft PR") || len(fake.Calls) != 0 {
+	if _, err := run(t, RunNext, "--step", "check", "task:reports-app-1"); err == nil || !strings.Contains(err.Error(), "moved on: its next step is now to have it open a draft PR") || len(fake.Calls) != 0 {
 		t.Errorf("a step passed since: %v, rex %q", err, fake.Calls)
 	}
-	if _, err := run(t, next, "--step", "pr", "task:reports-app-1"); err != nil {
+	if _, err := run(t, RunNext, "--step", "pr", "task:reports-app-1"); err != nil {
 		t.Error(err)
 	}
 	told("Open every PR as a draft: I mark it ready.")
@@ -276,11 +269,11 @@ func TestNext(t *testing.T) {
 	p := github.Pr{Key: "reports-app#7", Repo: "o/reports-app", Number: 7, Summary: "x", Mine: true, Draft: true, Branch: "rf/x", Base: "develop", Checkout: dir, Head: testkit.Git(t, dir, "rev-parse", "HEAD")}
 	_, _ = state.Update(func(s *state.State) { s.Change("task:reports-app-1", func(d *state.Dispatched) { d.Pr = p.Key }) })
 	prs = []github.Pr{p}
-	if _, err := run(t, next, "--step", "ready reports-app#6", "task:reports-app-1"); err == nil || !strings.Contains(err.Error(), "moved on") {
+	if _, err := run(t, RunNext, "--step", "ready reports-app#6", "task:reports-app-1"); err == nil || !strings.Contains(err.Error(), "moved on") {
 		t.Errorf("shown with another PR: %v", err)
 	}
 	for _, key := range []string{"reports-app#7", "task:reports-app-1"} {
-		if out, err := run(t, next, "--step", map[string]string{"reports-app#7": "ready", "task:reports-app-1": "ready reports-app#7"}[key], key); err != nil || !strings.Contains(out, "reports-app#7 is ready for review") {
+		if out, err := run(t, RunNext, "--step", map[string]string{"reports-app#7": "ready", "task:reports-app-1": "ready reports-app#7"}[key], key); err != nil || !strings.Contains(out, "reports-app#7 is ready for review") {
 			t.Errorf("ready, from %s: %q, %v", key, out, err)
 		}
 	}
@@ -288,20 +281,20 @@ func TestNext(t *testing.T) {
 		t.Errorf("gh ran %q", b)
 	}
 	prs[0].Draft, prs[0].CI, prs[0].Failing = false, "failed", []string{"test"}
-	if _, err := run(t, next, "reports-app#7"); err != nil {
+	if _, err := run(t, RunNext, "reports-app#7"); err != nil {
 		t.Error(err)
 	}
 	told("CI fails on PR #7, on this branch: test.")
 	prs[0].CI = "passed"
-	if _, err := run(t, next, "reports-app#7"); err == nil || !strings.Contains(err.Error(), "no next step") {
+	if _, err := run(t, RunNext, "reports-app#7"); err == nil || !strings.Contains(err.Error(), "no next step") {
 		t.Errorf("waiting on reviewers: %v", err)
 	}
-	if _, err := run(t, next, "FLD-404"); err == nil || !strings.Contains(err.Error(), "no agent or PR") {
+	if _, err := run(t, RunNext, "FLD-404"); err == nil || !strings.Contains(err.Error(), "no agent or PR") {
 		t.Errorf("an unknown key: %v", err)
 	}
 	// Nobody on the branch: what a fix is to be told, for the caller that starts one.
 	prs[0].CI, prs[0].Branch = "failed", "rf/other"
-	out, err := run(t, next, "reports-app#7")
+	out, err := run(t, RunNext, "reports-app#7")
 	var exit ExitError
 	if !errors.As(err, &exit) || exit.Code != noAgentOnBranch || !strings.HasPrefix(out, "CI fails on PR #7") {
 		t.Errorf("nobody on the branch: %q, %v", out, err)
@@ -467,13 +460,13 @@ func TestTell(t *testing.T) {
 	old := openPrs
 	openPrs = func() ([]github.Pr, bool, error) { return prs, false, nil }
 	t.Cleanup(func() { openPrs = old })
-	if out, err := run(t, tell, "merge-base", "app#7"); err != nil || !strings.Contains(out, "Told FLD-1 to merge develop into #7") {
+	if out, err := run(t, RunTell, "merge-base", "app#7"); err != nil || !strings.Contains(out, "Told FLD-1 to merge develop into #7") {
 		t.Errorf("told %q, %v", out, err)
 	}
 	if !slices.ContainsFunc(fake.Calls, func(c string) bool { return strings.HasPrefix(c, "submit s1 block:1 PR #7") }) {
 		t.Errorf("rex: %q", fake.Calls)
 	}
-	out, err := run(t, tell, "merge-base", "app#8")
+	out, err := run(t, RunTell, "merge-base", "app#8")
 	var exit ExitError
 	if !errors.As(err, &exit) || exit.Code != noAgentOnBranch || !strings.HasPrefix(out, "PR #8") {
 		t.Errorf("nobody on the branch: %q, %v; want exit 3 and what a fix is told", out, err)
@@ -483,7 +476,7 @@ func TestTell(t *testing.T) {
 		{"merge-base", "app#9", "is no open PR of yours"},
 		{"rebase", "app#7", "takes merge-base, threads or ci"},
 	} {
-		if _, err := run(t, tell, bad.what, bad.pr); err == nil || !strings.Contains(err.Error(), bad.want) {
+		if _, err := run(t, RunTell, bad.what, bad.pr); err == nil || !strings.Contains(err.Error(), bad.want) {
 			t.Errorf("tell %s %s: %v; want %q", bad.what, bad.pr, err, bad.want)
 		}
 	}
@@ -501,11 +494,11 @@ func TestDiff(t *testing.T) {
 	testkit.MarkDispatched(t, "FLD-1", dir)
 	_, _ = state.Update(func(s *state.State) { s.Change("FLD-1", func(d *state.Dispatched) { d.StartedFrom = start }) })
 	t.Setenv("REX_BLOCK", "block:q")
-	if _, err := run(t, diff, "--beside", "FLD-1"); err == nil || len(fake.Calls) != 0 {
+	if _, err := run(t, RunDiff, "--beside", "FLD-1"); err == nil || len(fake.Calls) != 0 {
 		t.Errorf("a pane opened on no change: %v, %q", err, fake.Calls)
 	}
 	testkit.WriteFile(t, filepath.Join(dir, "a"), "two\n")
-	if out, err := run(t, diff, "--beside", "FLD-1"); err != nil || !strings.Contains(out, "✓ Opened FLD-1's diff") {
+	if out, err := run(t, RunDiff, "--beside", "FLD-1"); err != nil || !strings.Contains(out, "✓ Opened FLD-1's diff") {
 		t.Errorf("beside: %q, %v", out, err)
 	}
 	if len(fake.Calls) != 1 || !strings.HasPrefix(fake.Calls[0], "split block:q ") || !strings.HasSuffix(fake.Calls[0], "\x00diff\x00--hold\x00FLD-1") {
@@ -515,7 +508,7 @@ func TestDiff(t *testing.T) {
 	t.Cleanup(func() { inTerminal = old })
 	var ran []string
 	inTerminal = func(name string, args ...string) error { ran = append([]string{name}, args...); return nil }
-	if _, err := run(t, diff, "FLD-1"); err != nil || !slices.Equal(ran, []string{"git", "-C", dir, "diff", start}) {
+	if _, err := run(t, RunDiff, "FLD-1"); err != nil || !slices.Equal(ran, []string{"git", "-C", dir, "diff", start}) {
 		t.Errorf("ran %q, %v", ran, err)
 	}
 }
@@ -562,7 +555,7 @@ func TestOracleClaimsAndFlagsNeverRed(t *testing.T) {
 	}
 
 	// The report ends with them.
-	report, err := run(t, func(a []string, out *bytes.Buffer) error { return RunReport(a, out) }, "FLD-1")
+	report, err := run(t, RunReport, "FLD-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -595,7 +588,7 @@ func TestOracleRun(t *testing.T) {
 	testkit.MarkDispatched(t, "FLD-1", dir)
 	oracle := func(args ...string) (string, int) {
 		t.Helper()
-		out, err := run(t, func(a []string, out *bytes.Buffer) error { return RunOracle(a, out) }, append([]string{"run", "--key", "FLD-1"}, args...)...)
+		out, err := run(t, RunOracle, append([]string{"run", "--key", "FLD-1"}, args...)...)
 		var exit ExitError
 		if err != nil && !errors.As(err, &exit) {
 			t.Fatalf("oracle run %v: %v", args, err)
@@ -654,7 +647,7 @@ func TestOracleRun(t *testing.T) {
 			}
 		}
 	}
-	report, err := run(t, func(a []string, out *bytes.Buffer) error { return RunReport(a, out) }, "FLD-1")
+	report, err := run(t, RunReport, "FLD-1")
 	if err != nil || !strings.Contains(report, "- ○ `works` green, was red, **stale**: the code changed since ") {
 		t.Errorf("the report, %v:\n%s", err, report)
 	}
@@ -684,16 +677,15 @@ func TestReportShowsTheLatestDispatchsMessages(t *testing.T) {
 		t.Fatal(err)
 	}
 	testkit.WriteFile(t, filepath.Join(state.EvidenceDir("FLD-1"), "report.md"), "# Did it\n")
-	out, err := run(t, func(a []string, out *bytes.Buffer) error { return RunReport(a, out) }, "FLD-1")
+	out, err := run(t, RunReport, "FLD-1")
 	if err != nil || !strings.Contains(out, "## Messages") || !strings.Contains(out, "Second run") || strings.Contains(out, "First run") {
 		t.Errorf("report: %v\n%s", err, out)
 	}
 	// The timeline is the latest dispatch's unless another is named.
-	log := func(a []string, out *bytes.Buffer) error { return RunLog(a, out) }
-	if out, err := run(t, log, "fld-1"); err != nil || !strings.Contains(out, "**dispatched**") || !strings.Contains(out, "Second run") || strings.Contains(out, "First run") {
+	if out, err := run(t, RunLog, "fld-1"); err != nil || !strings.Contains(out, "**dispatched**") || !strings.Contains(out, "Second run") || strings.Contains(out, "First run") {
 		t.Errorf("log: %v\n%s", err, out)
 	}
-	if _, err := run(t, log, "FLD-404"); err == nil {
+	if _, err := run(t, RunLog, "FLD-404"); err == nil {
 		t.Error("log of an unknown key: want an error")
 	}
 }
@@ -713,8 +705,7 @@ func TestCodiff(t *testing.T) {
 	_, _ = state.Update(func(s *state.State) {
 		s.Change("FLD-1", func(d *state.Dispatched) { d.Session, d.StartedFrom = "s1", start })
 	})
-	codiff := func(a []string, out *bytes.Buffer) error { return RunCodiff(a, out) }
-	if out, err := run(t, codiff, "FLD-1"); err != nil || out != "s1\n" {
+	if out, err := run(t, RunCodiff, "FLD-1"); err != nil || out != "s1\n" {
 		t.Errorf("codiff: %q, %v; want the session to go to", out, err)
 	}
 	split := "split b1 " + strings.Join([]string{shell.Which("codiff"), "--tui", "--here", "--from-block", "b1", "--branch", start, dir}, "\x00")
@@ -726,10 +717,10 @@ func TestCodiff(t *testing.T) {
 		t.Errorf("no from: %q", got)
 	}
 	fake.Calls, fake.Open = nil, nil
-	if _, err := run(t, codiff, "FLD-1"); err == nil || !strings.Contains(err.Error(), "resume it") {
+	if _, err := run(t, RunCodiff, "FLD-1"); err == nil || !strings.Contains(err.Error(), "resume it") {
 		t.Errorf("a closed agent: %v", err)
 	}
-	if _, err := run(t, codiff, "app#3"); err == nil || !strings.Contains(err.Error(), "codiff is for the work of") || len(fake.Calls) != 0 {
+	if _, err := run(t, RunCodiff, "app#3"); err == nil || !strings.Contains(err.Error(), "codiff is for the work of") || len(fake.Calls) != 0 {
 		t.Errorf("a review agent's work: %v, rex %q", err, fake.Calls)
 	}
 }
@@ -785,7 +776,7 @@ func TestTellThreads(t *testing.T) {
 		}
 	}
 
-	if out, err := run(t, tell, "threads", "app#7"); err != nil || out != "✓ Told FLD-1 to address #7's review threads\n" {
+	if out, err := run(t, RunTell, "threads", "app#7"); err != nil || out != "✓ Told FLD-1 to address #7's review threads\n" {
 		t.Errorf("said %q, %v", out, err)
 	}
 	if !slices.Equal(fake.Calls, []string{"submit s1 b1 " + ask}) {
@@ -809,11 +800,11 @@ func TestTellThreads(t *testing.T) {
 
 	// A prompt would take what is typed as its answer.
 	fake.Calls, fake.Open = nil, []rex.Session{session("blocked")}
-	if _, err := run(t, tell, "threads", "app#7"); err == nil || !strings.Contains(err.Error(), "answer it first") || len(fake.Calls) != 0 {
+	if _, err := run(t, RunTell, "threads", "app#7"); err == nil || !strings.Contains(err.Error(), "answer it first") || len(fake.Calls) != 0 {
 		t.Errorf("a blocked agent: %v, typed %q", err, fake.Calls)
 	}
 	fake.Open = nil
-	if out, err := run(t, tell, "threads", "app#7"); err != nil || out != "✓ Resumed FLD-1 to address #7's review threads\n" {
+	if out, err := run(t, RunTell, "threads", "app#7"); err != nil || out != "✓ Resumed FLD-1 to address #7's review threads\n" {
 		t.Errorf("said %q, %v", out, err)
 	}
 	if cmd := fake.Cmds["fld-1-fld-1"]; len(cmd) == 0 || cmd[len(cmd)-1] != ask || !slices.Contains(cmd, "--continue") {

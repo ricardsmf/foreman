@@ -145,22 +145,13 @@ func TestMyPrWaitsOn(t *testing.T) {
 // review: its report no longer waits on me, and its row names the PR.
 func TestReportInAPr(t *testing.T) {
 	testkit.TempState(t)
-	put := func(path, text string) {
-		t.Helper()
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
 	main, wt := t.TempDir(), filepath.Join(t.TempDir(), "app-fld-1")
 	gitDir := filepath.Join(main, ".git", "worktrees", "app-fld-1")
-	put(filepath.Join(main, ".git", "HEAD"), "ref: refs/heads/main\n")
-	put(filepath.Join(main, ".git", "packed-refs"), "# pack-refs with: peeled fully-peeled sorted\nc0ffee refs/heads/rf/fld-1-x\n")
-	put(filepath.Join(gitDir, "HEAD"), "ref: refs/heads/rf/fld-1-x\n")
-	put(filepath.Join(gitDir, "commondir"), "../..\n")
-	put(filepath.Join(wt, ".git"), "gitdir: "+gitDir+"\n")
+	testkit.WriteFile(t, filepath.Join(main, ".git", "HEAD"), "ref: refs/heads/main\n")
+	testkit.WriteFile(t, filepath.Join(main, ".git", "packed-refs"), "# pack-refs with: peeled fully-peeled sorted\nc0ffee refs/heads/rf/fld-1-x\n")
+	testkit.WriteFile(t, filepath.Join(gitDir, "HEAD"), "ref: refs/heads/rf/fld-1-x\n")
+	testkit.WriteFile(t, filepath.Join(gitDir, "commondir"), "../..\n")
+	testkit.WriteFile(t, filepath.Join(wt, ".git"), "gitdir: "+gitDir+"\n")
 	if branch, commit := git.WorktreeHead(wt); branch != "rf/fld-1-x" || commit != "c0ffee" {
 		t.Fatalf("worktreeHead = %q, %q", branch, commit)
 	}
@@ -184,7 +175,7 @@ func TestReportInAPr(t *testing.T) {
 		t.Errorf("not my PR here: under %s", GroupNames[it.Group])
 	}
 	// A commit the PR doesn't have yet: the report is to read again.
-	put(filepath.Join(main, ".git", "refs", "heads", "rf", "fld-1-x"), "beef\n")
+	testkit.WriteFile(t, filepath.Join(main, ".git", "refs", "heads", "rf", "fld-1-x"), "beef\n")
 	if it := agent(pr); it.Group != queue.ToReview || it.InPr != "" {
 		t.Errorf("a commit not pushed: under %s, in %q", GroupNames[it.Group], it.InPr)
 	}
@@ -362,12 +353,7 @@ func TestDispatchNotifies(t *testing.T) {
 		return nil
 	}
 	t.Cleanup(func() { paths.RepoRoots, platform.Notify, paths.EvidenceRoot = oldRoots, oldNotify, oldEvidence })
-	origin, repo := filepath.Join(root, "origin.git"), filepath.Join(root, "tool")
-	testkit.Git(t, root, "init", "-q", "--bare", "-b", "main", origin)
-	testkit.Git(t, root, "init", "-q", "-b", "main", repo)
-	testkit.Git(t, repo, "commit", "-q", "--allow-empty", "-m", "base")
-	testkit.Git(t, repo, "remote", "add", "origin", origin)
-	testkit.Git(t, repo, "push", "-q", "origin", "main")
+	hostRepo(t, root, "me")
 
 	if err := RunDispatch([]string{"--notify", "--repo", "nope", "--agent", "claude", "do it"}); err == nil {
 		t.Error("dispatched to a repo that isn't there")

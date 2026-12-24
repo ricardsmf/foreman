@@ -51,30 +51,17 @@ func TestStatusLine(t *testing.T) {
 	}
 }
 
-// The status line's dispatch is its pane's: two dispatches may share a worktree, a ticket's and
-// the fix of its PR.
+// The status line finds its dispatch by the directory Claude Code started in, when its pane is none's.
 func TestStatusLineFindsItsDispatch(t *testing.T) {
 	rextest.Use(t)
 	testkit.TempState(t)
 	dir, other := filepath.Join(t.TempDir(), "app-fld-1"), filepath.Join(t.TempDir(), "app-fld-5")
-	s, err := state.Update(func(s *state.State) {
+	if _, err := state.Update(func(s *state.State) {
 		s.Dispatched["FLD-1"] = state.Dispatched{Dir: dir, Session: "s1"}
-		s.Dispatched["fix:app#7"] = state.Dispatched{Dir: dir, Session: "s2"}
 		s.Dispatched["FLD-5"] = state.Dispatched{Dir: other, Session: "s5"}
-		s.Panes["s1"], s.Panes["s2"] = "block:1", "block:2"
-	})
-	if err != nil {
+		s.Panes["s1"] = "block:1"
+	}); err != nil {
 		t.Fatal(err)
-	}
-	for _, tc := range []struct{ block, dir, want string }{
-		{"block:2", dir, "fix:app#7"},
-		{"block:1", dir, "FLD-1"},
-		{"block:9", filepath.Join(other, "sub"), "FLD-5"},
-		{"", "/elsewhere", ""},
-	} {
-		if got, _ := askerKey(s, tc.block, tc.dir); got != tc.want {
-			t.Errorf("pane %q in %s: %q, want %q", tc.block, tc.dir, got, tc.want)
-		}
 	}
 
 	// The command, as Claude Code runs it: the directory it started in is on stdin.

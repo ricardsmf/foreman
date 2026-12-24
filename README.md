@@ -1219,7 +1219,7 @@ signing in to Jira.
 Every call to Rex goes through `rex.Client`; `rexCLI` (`internal/rex/cli.go`, and `hosts_cli.go`
 for an agent host) is the only code that runs `rex`, and the tests put `rextest`'s fake in its
 place. The fake runs an [agent host](#agent-hosts)'s `foreman host` commands in the test's own
-process, on its own paths, in `cli`, whose `TestMain` hands it `RunHost`.
+process, on its own paths, in `cli`, whose `fakeHost` hands it `RunHost`.
 
 Two seams keep the rest of the code from knowing where it runs:
 
