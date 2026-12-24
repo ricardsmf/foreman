@@ -388,13 +388,14 @@ func usageError(err error) error { return fmt.Errorf("%w\n\n%s", err, CommandsUs
 
 var projectRe = regexp.MustCompile(`(?i)^[A-Z][A-Z0-9]+$`)
 
-func ParseArgs(argv []string) (jql, title string) {
+// ParseArgs is the JQL that a project, a JQL or neither asks for.
+func ParseArgs(argv []string) string {
 	arg := strings.TrimSpace(strings.Join(argv, " "))
 	if arg != "" && !projectRe.MatchString(arg) {
-		return arg, "custom JQL"
+		return arg
 	}
 	project := strings.ToUpper(cmp.Or(arg, config.DefaultProject))
-	return fmt.Sprintf("project = %s AND statusCategory != Done ORDER BY updated DESC", project), project + " open tickets"
+	return fmt.Sprintf("project = %s AND statusCategory != Done ORDER BY updated DESC", project)
 }
 
 var GroupNames = map[queue.Group]string{queue.NeedsYou: "needs you", queue.ToReview: "review", queue.Owed: "owed", queue.Working: "working", queue.Waiting: "waiting", queue.Idle: "idle", queue.Closed: "closed"}

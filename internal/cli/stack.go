@@ -150,9 +150,6 @@ func (s *stackSync) has(tip, commit string) bool {
 // syncStack fetches origin and runs the steps in turn, stopping at the first that can't go on.
 // Each one after that is "not reached".
 func syncStack(steps []syncStep, dryRun bool, progress func(string)) ([]synced, error) {
-	if len(steps) == 0 {
-		return nil, nil
-	}
 	repo := steps[0].Pr.Checkout
 	if repo == "" {
 		return nil, fmt.Errorf("no checkout of %s under %s", steps[0].Pr.Repo, strings.Join(paths.MapTilde(config.PrRoots), " or "))
@@ -311,9 +308,6 @@ func (s *stackSync) plan(st syncStep, tip, baseTip string, ahead, behind int, me
 	case pending:
 		do = append(do, fmt.Sprintf("merge %s once #%d is pushed", p.Base, st.On.Number))
 	case merge:
-		if behind > 0 {
-			tip = s.rev("refs/remotes/origin/" + p.Branch)
-		}
 		count, _ := s.git(s.repo, "rev-list", "--count", tip+".."+baseTip)
 		missing, _ := strconv.Atoi(count)
 		// merge-tree exits 1 with the conflicted files under the tree it would write.

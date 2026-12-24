@@ -17,10 +17,7 @@ type Transition struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 	To   struct {
-		Name           string `json:"name"`
-		StatusCategory struct {
-			Key string `json:"key"`
-		} `json:"statusCategory"`
+		Name string `json:"name"`
 	} `json:"to"`
 }
 
@@ -30,9 +27,6 @@ type JiraUser struct {
 	Email       string `json:"emailAddress"`
 	Active      bool   `json:"active"`
 }
-
-// CategoryNames maps a status category's key, which transitions carry, to the name issues carry.
-var CategoryNames = map[string]string{"new": "To Do", "indeterminate": "In Progress", "done": "Done"}
 
 // BoardCategory is the category the board colours a status by.
 func BoardCategory(status, category string) string {

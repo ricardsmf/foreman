@@ -82,7 +82,7 @@ func ListHosts(fresh time.Duration) []Session {
 		if stale {
 			wg.Go(func() {
 				s, err := Client.ListOn(host)
-				HostListed(host, s, err)
+				hostListed(host, s, err)
 			})
 		}
 	}
@@ -96,20 +96,19 @@ func ListHosts(fresh time.Duration) []Session {
 	return out
 }
 
-// HostListed records a host's listing and returns the sessions to show for it: the last it
-// listed when it doesn't answer, so that its agents keep their rows, marked unreachable.
-func HostListed(host string, sessions []Session, err error) []Session {
+// hostListed records a host's listing. One that doesn't answer keeps the last it listed, so that its
+// agents keep their rows, marked unreachable.
+func hostListed(host string, sessions []Session, err error) {
 	HostListings.Lock()
 	defer HostListings.Unlock()
 	if err != nil {
 		if _, ok := HostListings.Down[host]; !ok {
 			HostListings.Down[host] = time.Now()
 		}
-		return HostListings.Sessions[host]
+		return
 	}
 	delete(HostListings.Down, host)
 	HostListings.Sessions[host] = sessions
-	return sessions
 }
 
 // Unreachable is whether host didn't answer its last listing; this machine, "", always does.

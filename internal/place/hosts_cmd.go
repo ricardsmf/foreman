@@ -57,7 +57,6 @@ type HostWorktree struct {
 	Exists bool   `json:"exists"`
 	Branch string `json:"branch,omitempty"`
 	Head   string `json:"head,omitempty"`
-	Dirty  bool   `json:"dirty,omitempty"`
 }
 
 // homePath is p with this machine's home directory as ~/, for another machine to read as its own.

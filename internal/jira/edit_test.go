@@ -65,7 +65,7 @@ func TestPickListPayloads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ts) != 4 || ts[1].ID != "101" || ts[1].To.Name != "IN REVIEW" || ts[1].To.StatusCategory.Key != "indeterminate" {
+	if len(ts) != 4 || ts[1].ID != "101" || ts[1].To.Name != "IN REVIEW" {
 		t.Errorf("transitions = %+v", ts)
 	}
 	users, err := j.AssignableUsers(ctx, "FLD-1", " ana ")

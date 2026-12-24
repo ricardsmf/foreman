@@ -179,7 +179,7 @@ func TestHostWorkComesBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, what := queue.ItemLabel(it); it.Host != "vps" || !strings.Contains(what, "vps") || it.InPr != "tool#3" {
+	if what := queue.ItemLabel(it); it.Host != "vps" || !strings.Contains(what, "vps") || it.InPr != "tool#3" {
 		t.Errorf("row %q on %q, in %q", what, it.Host, it.InPr)
 	}
 }

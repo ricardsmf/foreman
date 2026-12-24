@@ -20,7 +20,7 @@ func CapturePane(it Item) (string, error) {
 	if it.Block == "" {
 		return "", fmt.Errorf("%s's session has no pane to read", it.Key)
 	}
-	return rex.Client.Capture(it.Session, it.Block, false)
+	return rex.Client.Capture(it.Session, it.Block)
 }
 
 // seenLines is how many of the pane's last non-blank lines a seen token covers. Twelve hold what

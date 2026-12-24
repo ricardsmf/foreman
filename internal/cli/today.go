@@ -32,9 +32,8 @@ func RunToday(argv []string, out io.Writer) error {
 	defer cancel()
 	jira := &jira.Jira{Log: func(l string) { fmt.Fprintln(os.Stderr, l) }}
 	defer jira.Close()
-	jql, _ := ParseArgs(nil)
 	// Without Jira the other two lists still stand.
-	issues, _, err := jira.Issues(ctx, jql)
+	issues, _, err := jira.Issues(ctx, ParseArgs(nil))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "up next: Jira: "+shell.FirstLine(err.Error()))
 	}

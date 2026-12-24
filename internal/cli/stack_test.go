@@ -29,9 +29,9 @@ func stackPrs(t *testing.T) []github.Pr {
 		testkit.Git(t, root, "init", "-q", dir)
 		testkit.Git(t, dir, "remote", "add", "origin", "git@github.com:bloqit/"+name+".git")
 	}
-	oldRoots, oldPrRoots, oldLogin := paths.RepoRoots, config.PrRoots, github.Login
-	paths.RepoRoots, config.PrRoots, github.Login = []string{root}, []string{root}, ""
-	t.Cleanup(func() { paths.RepoRoots, config.PrRoots, github.Login = oldRoots, oldPrRoots, oldLogin })
+	oldRoots, oldPrRoots := paths.RepoRoots, config.PrRoots
+	paths.RepoRoots, config.PrRoots = []string{root}, []string{root}
+	t.Cleanup(func() { paths.RepoRoots, config.PrRoots = oldRoots, oldPrRoots })
 	fixture, err := filepath.Abs(filepath.Join("testdata", "stack-prs.json"))
 	if err != nil {
 		t.Fatal(err)

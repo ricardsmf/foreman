@@ -27,16 +27,15 @@ import (
 
 func TestParseArgs(t *testing.T) {
 	for _, tc := range []struct {
-		argv       []string
-		jql, title string
+		argv []string
+		jql  string
 	}{
-		{nil, "project = FLD AND statusCategory != Done ORDER BY updated DESC", "FLD open tickets"},
-		{[]string{"oo"}, "project = OO AND statusCategory != Done ORDER BY updated DESC", "OO open tickets"},
-		{[]string{"assignee", "=", "currentUser()"}, "assignee = currentUser()", "custom JQL"},
+		{nil, "project = FLD AND statusCategory != Done ORDER BY updated DESC"},
+		{[]string{"oo"}, "project = OO AND statusCategory != Done ORDER BY updated DESC"},
+		{[]string{"assignee", "=", "currentUser()"}, "assignee = currentUser()"},
 	} {
-		jql, title := ParseArgs(tc.argv)
-		if jql != tc.jql || title != tc.title {
-			t.Errorf("parseArgs(%q) = %q, %q; want %q, %q", tc.argv, jql, title, tc.jql, tc.title)
+		if jql := ParseArgs(tc.argv); jql != tc.jql {
+			t.Errorf("parseArgs(%q) = %q; want %q", tc.argv, jql, tc.jql)
 		}
 	}
 }
@@ -175,7 +174,7 @@ func TestReportInAPr(t *testing.T) {
 		t.Errorf("no PR: under %s, in %q", GroupNames[it.Group], it.InPr)
 	}
 	it := agent(pr)
-	if _, what := queue.ItemLabel(it); it.Group != queue.Closed || it.InPr != "app#5" || !strings.Contains(what, "in #5") {
+	if what := queue.ItemLabel(it); it.Group != queue.Closed || it.InPr != "app#5" || !strings.Contains(what, "in #5") {
 		t.Errorf("in a PR: under %s, in %q, %q", GroupNames[it.Group], it.InPr, what)
 	}
 	// Someone else's PR on that branch, or mine in another checkout, doesn't hold it.

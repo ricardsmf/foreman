@@ -21,20 +21,18 @@ import (
 
 // A Record is one status a program reported over OSC 7501.
 type Record struct {
-	ID    string // "" for the program's own record, a path for one of its workers'
-	State string
-	Kind  string // with blocked, what it waits for: permission, question or auth
-	Msg   string
-	At    time.Time
+	State string `json:"state"`
+	Kind  string `json:"kind"` // with blocked, what it waits for: permission, question or auth
+	Msg   string `json:"msg"`
 }
 
 // A Pane is a terminal of a session, with what its program reports and the ports its programs
 // listen on.
 type Pane struct {
-	ID, Label string
-	Placed    bool // in a window, rather than detached
-	Records   []Record
-	Ports     []Port
+	ID      string
+	Placed  bool // in a window, rather than detached
+	Records []Record
+	Ports   []Port
 }
 
 // A Port is a TCP port a program in a terminal listens on, such as a dev server an agent
@@ -193,8 +191,8 @@ type rexAPI interface {
 	Move(session, after string) error
 	// Show brings the session up in the Rex app, as cmd+s would.
 	Show(session string) error
-	// Capture is the pane's text, scrollback included; without a block, the focused pane's.
-	Capture(session, block string, unwrap bool) (string, error)
+	// Capture is the pane's text, scrollback included.
+	Capture(session, block string) (string, error)
 	// Submit pastes text into the pane and presses enter, as one piece of input; press presses a
 	// key there.
 	Submit(session, block, text string) error
@@ -243,20 +241,6 @@ func SessionsOn(sessions []Session, host string) []Session {
 
 // Client is the Rex foreman talks to; tests put a fake here.
 var Client rexAPI = rexCLI{}
-
-// WireRecord is a status record as Rex's JSON gives it.
-type WireRecord struct {
-	ID    string `json:"id"`
-	State string `json:"state"`
-	Kind  string `json:"kind"`
-	Msg   string `json:"msg"`
-	At    string `json:"at"`
-}
-
-func (w WireRecord) record() Record {
-	at, _ := time.Parse(time.RFC3339Nano, w.At)
-	return Record{ID: w.ID, State: w.State, Kind: w.Kind, Msg: w.Msg, At: at}
-}
 
 // luaList decodes a list from a Lua script: a table with no entries encodes as {} rather than [],
 // which decodes to none.

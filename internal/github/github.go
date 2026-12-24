@@ -109,25 +109,10 @@ func Checkouts() map[string]string {
 	return out
 }
 
-var (
-	loginMu sync.Mutex
-	Login   string
-)
-
-// GhLogin is the signed-in GitHub user. Only success is cached: a board started offline or before
-// `gh auth login` must still load PRs once that is fixed.
+// GhLogin is the signed-in GitHub user.
 func GhLogin() (string, error) {
-	loginMu.Lock()
-	defer loginMu.Unlock()
-	if Login != "" {
-		return Login, nil
-	}
 	s, err := shell.Run("", "gh", "api", "user", "-q", ".login")
-	if err != nil {
-		return "", err
-	}
-	Login = strings.TrimSpace(s)
-	return Login, nil
+	return strings.TrimSpace(s), err
 }
 
 // One GraphQL request carries every search, so review requests and my PRs ride on the first page of

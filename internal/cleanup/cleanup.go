@@ -43,13 +43,6 @@ type Candidate struct {
 	Shared  string // another dispatch in the same worktree that isn't ready to go
 }
 
-type View struct {
-	Items  []Candidate
-	Picked map[int]bool
-	Cursor int
-	Busy   bool
-}
-
 // CleanupCandidates checks every dispatch against Jira, GitHub and its session. agents maps Rex
 // session IDs to their reported states. It changes nothing.
 func Candidates(ctx context.Context, jira *jira.Jira, state state.State, agents map[string]string) Msg {

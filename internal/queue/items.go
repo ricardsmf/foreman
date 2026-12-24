@@ -19,7 +19,6 @@ import (
 	"foreman/internal/place"
 	"foreman/internal/rex"
 	"foreman/internal/state"
-	"foreman/internal/tui"
 )
 
 type ItemKind int
@@ -75,12 +74,9 @@ type Item struct {
 	Drafted string
 	// News is what someone else did on a PR that I haven't marked seen, which lifts it to review.
 	News string
-	// Wait is what a PR waits on, in a few words, and On the PR of mine it is stacked on, "" for
-	// none. Under marks a PR listed right under that one's stack, where its row drops what its
-	// title repeats of the title above. Order is its place among my PRs, stacks kept together.
+	// Wait is what a PR waits on, in a few words, and Order its place among my PRs, stacks kept
+	// together.
 	Wait  string
-	On    string
-	Under string
 	Order int
 	// Oracles are the checks the agent recorded with foreman oracle, as each stands.
 	Oracles []evidence.Oracle
@@ -359,9 +355,6 @@ func Items(s state.State, sessions []rex.Session, prs []github.Pr) []Item {
 			it.Group, it.Next = Waiting, Step{}
 			it.Wait += ", " + fixing[p.Key] + " is on it"
 		}
-		if st.Parent != nil {
-			it.On = st.Parent.Key
-		}
 		it.Sig = p.Status + " " + it.Wait
 		if p.News != "" {
 			it.Sig += " " + p.NewsAt.UTC().Format(time.RFC3339)
@@ -417,19 +410,6 @@ func Items(s state.State, sessions []rex.Session, prs []github.Pr) []Item {
 		}
 		return strings.Compare(a.Key, b.Key)
 	})
-	// A PR right under its stack's rows says only what its title adds to the one it is stacked on.
-	for n := range items {
-		it := &items[n]
-		if it.On == "" || n == 0 {
-			continue
-		}
-		for m := n - 1; m >= 0 && items[m].Kind == PrItem && items[m].Group == it.Group && items[m].Repo == it.Repo; m-- {
-			if items[m].Key == it.On {
-				it.Under = items[m].Title
-				break
-			}
-		}
-	}
 	return items
 }
 
@@ -477,32 +457,25 @@ func StaleDismissals(s state.State, prs []github.Pr) []string {
 	return out
 }
 
-// ItemLabel is the item's coloured mark and its state, with the agent host it runs on.
-func ItemLabel(it Item) (string, string) {
-	mark, what := itemState(it)
+// ItemLabel is the item's state in words, with the agent host it runs on.
+func ItemLabel(it Item) string {
+	what := itemState(it)
 	switch {
 	case it.Host == "":
 	case rex.Unreachable(it.Host):
-		what += tui.Fg(tui.Red, " · "+it.Host+" unreachable")
+		what += " · " + it.Host + " unreachable"
 	default:
-		what += tui.Fg(tui.Overlay, " · "+it.Host)
+		what += " · " + it.Host
 	}
-	return mark, what
+	return what
 }
 
-func itemState(it Item) (string, string) {
+func itemState(it Item) string {
 	if it.Kind == PrItem {
-		what := cmp.Or(it.Wait, it.Pr.Status)
 		if it.News != "" {
-			what = "new: " + it.News
+			return "new: " + it.News
 		}
-		switch it.Group {
-		case NeedsYou:
-			return tui.Fg(tui.Red, "✗"), tui.Fg(tui.Red, what)
-		case ToReview:
-			return tui.Fg(tui.Green, "✓"), tui.Fg(tui.Green, what)
-		}
-		return tui.Fg(tui.Overlay, "○"), tui.Fg(tui.Overlay, what)
+		return cmp.Or(it.Wait, it.Pr.Status)
 	}
 	what := "done"
 	switch it.Stage {
@@ -533,19 +506,15 @@ func itemState(it Item) (string, string) {
 	}
 	switch {
 	case it.Agent == "working":
-		return tui.Fg(tui.Yellow, "●"), tui.Fg(tui.Yellow, "working")
+		return "working"
 	case it.Agent == "blocked" && it.Waits == "auth":
-		return tui.Fg(tui.Red, "●"), tui.Fg(tui.Red, "needs a sign-in")
+		return "needs a sign-in"
 	case it.Agent == "blocked":
-		return tui.Fg(tui.Red, "●"), tui.Fg(tui.Red, "asks you")
+		return "asks you"
 	case it.Agent == "error":
-		return tui.Fg(tui.Red, "●"), tui.Fg(tui.Red, "failed")
+		return "failed"
 	case it.Group == ToReview && it.Agent == "":
-		return tui.Fg(tui.Green, "✓"), tui.Fg(tui.Green, what) + tui.Fg(tui.Overlay, " (closed)")
-	case it.Group == ToReview:
-		return tui.Fg(tui.Green, "✓"), tui.Fg(tui.Green, what)
-	case it.Group == Idle:
-		return tui.Fg(tui.Green, "○"), tui.Fg(tui.Overlay, what)
+		return what + " (closed)"
 	}
-	return tui.Fg(tui.Overlay, "◇"), tui.Fg(tui.Overlay, what)
+	return what
 }

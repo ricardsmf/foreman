@@ -170,7 +170,7 @@ func (f *Fake) Show(session string) error {
 	return nil
 }
 
-func (f *Fake) Capture(session, block string, unwrap bool) (string, error) {
+func (f *Fake) Capture(session, block string) (string, error) {
 	f.note("capture %s %s", session, block)
 	return "screen of " + block, nil
 }
@@ -201,5 +201,5 @@ func Use(t *testing.T, open ...rex.Session) *Fake {
 }
 
 func Pane(id string, placed bool, records ...rex.Record) rex.Pane {
-	return rex.Pane{ID: id, Label: "shell", Placed: placed, Records: records}
+	return rex.Pane{ID: id, Placed: placed, Records: records}
 }

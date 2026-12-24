@@ -50,7 +50,7 @@ local function top_rule(line)
 end
 
 -- What a pane's non-blank lines ask: from the last solid rule, else the last 12, which the seen
--- token covers. queue.PaneAsks does the same for the queue.
+-- token covers. foreman wait has its own version, queue.PaneAsks.
 local function asked(lines)
   local from = math.max(1, #lines - 11)
   for i = #lines, 1, -1 do

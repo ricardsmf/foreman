@@ -45,7 +45,7 @@ func TestAgentPaneWithoutARecord(t *testing.T) {
 		{"a detached pane isn't it", []rex.Pane{rextest.Pane("block:1", false, rex.Record{State: "done"}), rextest.Pane("block:2", true)}, "", "block:2", "open"},
 		{"a recorded pane that closed", []rex.Pane{rextest.Pane("block:2", true, rex.Record{State: "done"})}, "block:1", "block:2", "done"},
 		{"a worker's record counts with its program's", []rex.Pane{
-			rextest.Pane("block:1", true, rex.Record{State: "idle"}, rex.Record{ID: "build", State: "blocked", Kind: "question"}),
+			rextest.Pane("block:1", true, rex.Record{State: "idle"}, rex.Record{State: "blocked", Kind: "question"}),
 		}, "block:1", "block:1", "blocked"},
 	} {
 		s := rex.ResolveAgents([]rex.Session{{ID: "s", Panes: tc.panes}}, map[string]string{"s": tc.recorded})[0]
@@ -73,7 +73,7 @@ func TestDecodeSessions(t *testing.T) {
 	if len(p) != 2 || !p[0].Placed || p[1].Placed || len(p[1].Records) != 0 || len(p[1].Ports) != 0 {
 		t.Fatalf("panes = %+v", p)
 	}
-	if r := p[0].Records[0]; r.State != "blocked" || r.Kind != "question" || r.Msg != "Which one?" || r.At.IsZero() {
+	if r := p[0].Records[0]; r.State != "blocked" || r.Kind != "question" || r.Msg != "Which one?" {
 		t.Errorf("record = %+v", r)
 	}
 	if len(sessions[1].Panes) != 0 {

@@ -11,8 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/x/ansi"
-
 	"foreman/internal/config"
 	"foreman/internal/eventlog"
 	"foreman/internal/git"
@@ -81,9 +79,8 @@ func inProgress(s state.State, items []queue.Item) []Row {
 		if it.Kind != queue.AgentItem || !ok || it.Group == queue.Closed || it.Stage.Over() && (d.PrEnded != "closed" || d.Ended != "") {
 			continue
 		}
-		_, what := queue.ItemLabel(it)
 		rows = append(rows, Row{Key: it.Key, Kind: KeyKind(it.Key), Title: it.Title, Repo: it.Repo,
-			State: ansi.Strip(what), URL: keyURL(it.Key), Dispatch: d.ID})
+			State: queue.ItemLabel(it), URL: keyURL(it.Key), Dispatch: d.ID})
 	}
 	return rows
 }
