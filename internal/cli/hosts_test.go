@@ -54,7 +54,7 @@ func fakeHost(t *testing.T, f *rextest.Fake, label, owner string, down *bool) {
 			paths.EvidenceRoot = hostEvidence
 			defer func() { paths.EvidenceRoot = here }()
 			var out strings.Builder
-			err := RunHostCmd(argv[2:], &out)
+			err := RunHost(argv[2:], &out)
 			return out.String(), err
 		}
 		return "", nil

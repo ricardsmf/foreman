@@ -51,7 +51,7 @@ func RunOpen(argv []string, out io.Writer) error {
 
 // openHome returns the foreman session's ID, starting the session when none is labelled so.
 func openHome() (string, error) {
-	sessions, err := rex.OpenSessions()
+	sessions, err := rex.Client.Sessions()
 	if err != nil {
 		return "", err
 	}

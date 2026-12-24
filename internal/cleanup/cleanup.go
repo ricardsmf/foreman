@@ -17,6 +17,7 @@ import (
 
 	"foreman/internal/eventlog"
 	"foreman/internal/git"
+	"foreman/internal/github"
 	"foreman/internal/jira"
 	"foreman/internal/paths"
 	"foreman/internal/place"
@@ -206,15 +207,13 @@ func Check(ctx context.Context, jira *jira.Jira, key string, d state.Dispatched,
 func finished(ctx context.Context, jira *jira.Jira, key, dir string) (string, error) {
 	if _, num, isPr := strings.Cut(key, "#"); isPr {
 		// gh finds the GitHub repo from the worktree's remote.
-		state, err := shell.Run(dir, "gh", "pr", "view", num, "--json", "state", "-q", ".state")
-		if err != nil {
+		o, err := github.Outcome(dir, num)
+		if err != nil || !o.Ended() {
 			return "", err
 		}
-		if state = strings.TrimSpace(state); state == "MERGED" || state == "CLOSED" {
-			eventlog.NoteEnded(key, strings.ToLower(state))
-			return strings.ToLower(state), nil
-		}
-		return "", nil
+		how := strings.ToLower(o.State)
+		eventlog.NoteEnded(key, how)
+		return how, nil
 	}
 	category, err := jira.Category(ctx, key)
 	if err != nil || category != "Done" {

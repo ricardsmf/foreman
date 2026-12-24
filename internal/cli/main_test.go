@@ -10,6 +10,6 @@ import (
 
 func TestMain(m *testing.M) {
 	// A fake agent host runs its foreman host commands in this process.
-	rextest.HostBin, rextest.HostCmd = place.HostForemanBin, RunHostCmd
+	rextest.HostBin, rextest.HostCmd = place.HostForemanBin, RunHost
 	testkit.Main(m)
 }

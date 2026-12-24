@@ -22,14 +22,6 @@ import (
 )
 
 func RunHost(argv []string, out io.Writer) error {
-	err := RunHostCmd(argv, out)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-	}
-	return err
-}
-
-func RunHostCmd(argv []string, out io.Writer) error {
 	if len(argv) == 0 {
 		return errors.New("foreman host takes version, prepare, files, bundle, status or remove")
 	}

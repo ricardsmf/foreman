@@ -1,6 +1,6 @@
 package github
 
-// What becomes of my PRs once they are reviewed: out of draft, and on main.
+// What becomes of PRs: mine out of draft and on main, and how one ended.
 
 import (
 	"encoding/json"
@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"foreman/internal/shell"
 )
@@ -91,4 +92,28 @@ func OnMain(keys []string) (map[string]bool, error) {
 		}
 	}
 	return on, nil
+}
+
+// A PrOutcome is a PR as GitHub has it now: "OPEN", "MERGED" or "CLOSED", with its head and when it
+// ended.
+type PrOutcome struct {
+	State    string    `json:"state"`
+	Head     string    `json:"headRefOid"`
+	Branch   string    `json:"headRefName"`
+	MergedAt time.Time `json:"mergedAt"`
+	ClosedAt time.Time `json:"closedAt"`
+}
+
+// Ended is whether the PR is merged or closed.
+func (o PrOutcome) Ended() bool { return o.State == "MERGED" || o.State == "CLOSED" }
+
+// Outcome asks GitHub how the PR numbered num, in the repo dir is a checkout of, stands; tests put a
+// fake here.
+var Outcome = func(dir, num string) (PrOutcome, error) {
+	var o PrOutcome
+	out, err := shell.Run(dir, "gh", "pr", "view", num, "--json", "state,headRefOid,headRefName,mergedAt,closedAt")
+	if err != nil {
+		return o, err
+	}
+	return o, json.Unmarshal([]byte(out), &o)
 }

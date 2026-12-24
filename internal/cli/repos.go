@@ -3,7 +3,6 @@ package cli
 // foreman repos: the repos a dispatch can go to, with the agent each starts on.
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -42,9 +41,7 @@ func RunRepos(argv []string, out io.Writer) error {
 		nameW, pathW = max(nameW, len(info.Name)), max(pathW, len(paths.Tilde(r)))
 	}
 	if *asJSON {
-		enc := json.NewEncoder(out)
-		enc.SetIndent("", "  ")
-		return enc.Encode(struct {
+		return printJSON(out, struct {
 			Repos  []repoInfo     `json:"repos"`
 			Agents []agents.Agent `json:"agents"`
 			// NoRepoAgent is the agent a task with no repo starts on.

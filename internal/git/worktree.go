@@ -336,34 +336,23 @@ func HeadCommit(dir string) string {
 }
 
 // WorktreeHead is the branch checked out in dir and the commit it is on, "" for a detached HEAD or
-// no checkout. Like MainCheckout it reads git's files: the queue asks for every agent at each poll.
+// no checkout. Like gitDir it reads git's files rather than run git.
 func WorktreeHead(dir string) (branch, commit string) {
-	gitDir := filepath.Join(dir, ".git")
-	st, err := os.Stat(gitDir)
-	if err != nil {
+	own := gitDir(dir)
+	if own == "" {
 		return "", ""
 	}
-	if !st.IsDir() {
-		b, _ := os.ReadFile(gitDir)
-		to, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "gitdir: ")
-		if !ok {
-			return "", ""
-		}
-		if gitDir = to; !filepath.IsAbs(gitDir) {
-			gitDir = filepath.Join(dir, to)
-		}
-	}
-	head, _ := os.ReadFile(filepath.Join(gitDir, "HEAD"))
+	head, _ := os.ReadFile(filepath.Join(own, "HEAD"))
 	ref, ok := strings.CutPrefix(strings.TrimSpace(string(head)), "ref: ")
 	if !ok {
 		return "", ""
 	}
 	branch = strings.TrimPrefix(ref, "refs/heads/")
 	// A worktree's refs are its main checkout's.
-	common := gitDir
-	if b, err := os.ReadFile(filepath.Join(gitDir, "commondir")); err == nil {
+	common := own
+	if b, err := os.ReadFile(filepath.Join(own, "commondir")); err == nil {
 		if common = strings.TrimSpace(string(b)); !filepath.IsAbs(common) {
-			common = filepath.Join(gitDir, common)
+			common = filepath.Join(own, common)
 		}
 	}
 	if b, err := os.ReadFile(filepath.Join(common, ref)); err == nil {

@@ -16,18 +16,18 @@ func TestOwnPrEndLoggedOnce(t *testing.T) {
 	testkit.TempState(t)
 	mergedAt := time.Date(2026, 11, 22, 18, 30, 0, 0, time.UTC)
 	asked := 0
-	oldEnd := prEnd
-	prEnd = func(dir, num string) (string, time.Time, error) {
+	old := github.Outcome
+	github.Outcome = func(dir, num string) (github.PrOutcome, error) {
 		asked++
 		switch num {
 		case "3":
-			return "MERGED", mergedAt, nil
+			return github.PrOutcome{State: "MERGED", MergedAt: mergedAt}, nil
 		case "4":
-			return "OPEN", time.Time{}, nil
+			return github.PrOutcome{State: "OPEN"}, nil
 		}
-		return "", time.Time{}, errors.New("gh: not found")
+		return github.PrOutcome{}, errors.New("gh: not found")
 	}
-	t.Cleanup(func() { prEnd = oldEnd })
+	t.Cleanup(func() { github.Outcome = old })
 	if _, err := state.Update(func(s *state.State) {
 		s.Dispatched["FLD-1"] = state.Dispatched{Dir: "/w/1", ID: "a", Pr: "app#3"}
 		s.Dispatched["FLD-2"] = state.Dispatched{Dir: "/w/2", ID: "a", Pr: "app#4"}

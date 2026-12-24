@@ -50,10 +50,10 @@ func TestReviewed(t *testing.T) {
 
 func TestReviewedPr(t *testing.T) {
 	steered(t, "")
-	old := myPrs
-	t.Cleanup(func() { myPrs = old })
-	myPrs = func() ([]github.Pr, error) {
-		return []github.Pr{{Key: "app#7", Mine: true, Review: "changes"}}, nil
+	old := openPrs
+	t.Cleanup(func() { openPrs = old })
+	openPrs = func() ([]github.Pr, bool, error) {
+		return []github.Pr{{Key: "app#7", Mine: true, Review: "changes"}}, false, nil
 	}
 	if err := RunReviewed([]string{"--pr", "app#7"}, io.Discard); err != nil {
 		t.Fatal(err)

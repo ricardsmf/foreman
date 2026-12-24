@@ -228,9 +228,9 @@ func TestNext(t *testing.T) {
 	}
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	var prs []github.Pr
-	old := myPrs
-	myPrs = func() ([]github.Pr, error) { return prs, nil }
-	t.Cleanup(func() { myPrs = old })
+	old := openPrs
+	openPrs = func() ([]github.Pr, bool, error) { return prs, false, nil }
+	t.Cleanup(func() { openPrs = old })
 	next := func(a []string, out *bytes.Buffer) error { return RunNext(a, out) }
 	told := func(want string) {
 		t.Helper()
@@ -462,9 +462,9 @@ func TestTell(t *testing.T) {
 		{Key: "app#8", Summary: "FLD-1 two", Number: 8, Branch: "rf/other", Base: "develop", Mine: true, Conflict: true},
 		{Key: "app#9", Summary: "Someone's", Branch: "x", Conflict: true},
 	}
-	old := myPrs
-	myPrs = func() ([]github.Pr, error) { return prs, nil }
-	t.Cleanup(func() { myPrs = old })
+	old := openPrs
+	openPrs = func() ([]github.Pr, bool, error) { return prs, false, nil }
+	t.Cleanup(func() { openPrs = old })
 	if out, err := run(t, tell, "merge-base", "app#7"); err != nil || !strings.Contains(out, "Told FLD-1 to merge develop into #7") {
 		t.Errorf("told %q, %v", out, err)
 	}
@@ -566,8 +566,8 @@ func TestOracleClaimsAndFlagsNeverRed(t *testing.T) {
 		}
 	}
 	// A task's and a ticket's agent are told how.
-	task := dispatch.TaskPrompt("task:app-1", "t", "do it", "/w", "b", true, "")
-	ticket := dispatch.TicketPrompt(dispatch.Dispatch{Issue: jira.Issue{Key: "FLD-1"}, Agent: agents.Claude}, "/w", "b", "the ticket", "")
+	task := dispatch.TaskPrompt("/w", "task:app-1", "t", "do it", "/w", "b", true, "")
+	ticket := dispatch.TicketPrompt("/w", dispatch.Dispatch{Issue: jira.Issue{Key: "FLD-1"}, Agent: agents.Claude}, "/w", "b", "the ticket", "")
 	for _, p := range []string{task, ticket} {
 		if !strings.Contains(p, "## Oracles") || !strings.Contains(p, "`foreman oracle run \"<name>\" -- <command>`") || !strings.Contains(p, "`foreman oracle claim \"<name>\" red") || !strings.Contains(p, "--stays-green") {
 			t.Errorf("the prompt doesn't say how to record an oracle:\n%s", p)
@@ -756,9 +756,9 @@ func TestTellThreads(t *testing.T) {
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	p := github.Pr{Key: "app#7", Repo: "me/app", Summary: "FLD-1 one", Number: 7, Branch: "rf/fld-1-x", Base: "develop", Mine: true, Threads: 2}
-	old := myPrs
-	myPrs = func() ([]github.Pr, error) { return []github.Pr{p}, nil }
-	t.Cleanup(func() { myPrs = old })
+	old := openPrs
+	openPrs = func() ([]github.Pr, bool, error) { return []github.Pr{p}, false, nil }
+	t.Cleanup(func() { openPrs = old })
 
 	file := dispatch.ThreadsFile("FLD-1")
 	ask := dispatch.ThreadsAsk(p, file)

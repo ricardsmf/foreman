@@ -3,7 +3,6 @@ package cli
 // foreman stats: what the agents used, by ticket or by repo.
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
@@ -30,9 +29,7 @@ func RunStats(argv []string, out io.Writer) error {
 	}
 	rep := stats.Of(state.Load(), eventlog.Read(), *days, *by, time.Now())
 	if *asJSON {
-		enc := json.NewEncoder(out)
-		enc.SetIndent("", "  ")
-		return enc.Encode(rep)
+		return printJSON(out, rep)
 	}
 	return writeStats(out, rep)
 }

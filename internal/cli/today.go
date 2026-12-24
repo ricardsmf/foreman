@@ -5,7 +5,6 @@ package cli
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -39,9 +38,7 @@ func RunToday(argv []string, out io.Writer) error {
 	}
 	t := today.Of(s, items, issues, eventlog.Read(), time.Now())
 	if *asJSON {
-		enc := json.NewEncoder(out)
-		enc.SetIndent("", "  ")
-		return enc.Encode(t)
+		return printJSON(out, t)
 	}
 	return writeToday(out, t)
 }

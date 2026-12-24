@@ -81,27 +81,18 @@ func (j *Jira) CurrentUser(ctx context.Context) (JiraUser, error) {
 	return u, err
 }
 
-func transitionArgs(key, transitionID string) map[string]any {
-	return map[string]any{"issueIdOrKey": key, "transitionId": transitionID}
-}
-
-// assignArgs sets the assignee to the account, or clears it for "".
-func assignArgs(key, accountID string) map[string]any {
-	var assignee any // JSON null clears the field
-	if accountID != "" {
-		assignee = map[string]any{"accountId": accountID}
-	}
-	return map[string]any{"issueIdOrKey": key, "fields": map[string]any{"assignee": assignee}}
-}
-
 // Transition moves the ticket along a transition from transitions.
 func (j *Jira) Transition(ctx context.Context, key, transitionID string) error {
-	return j.call(ctx, "transitionJiraIssue", transitionArgs(key, transitionID), nil)
+	return j.call(ctx, "transitionJiraIssue", map[string]any{"issueIdOrKey": key, "transitionId": transitionID}, nil)
 }
 
 // Assign sets the ticket's assignee; "" unassigns it.
 func (j *Jira) Assign(ctx context.Context, key, accountID string) error {
-	return j.call(ctx, "editJiraIssue", assignArgs(key, accountID), nil)
+	var assignee any // JSON null clears the field
+	if accountID != "" {
+		assignee = map[string]any{"accountId": accountID}
+	}
+	return j.call(ctx, "editJiraIssue", map[string]any{"issueIdOrKey": key, "fields": map[string]any{"assignee": assignee}}, nil)
 }
 
 // Issue reads one ticket in the board's shape.

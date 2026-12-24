@@ -250,12 +250,9 @@ func luaList[T any](raw json.RawMessage) []T {
 	return out
 }
 
-// OpenSessions lists the open sessions.
-func OpenSessions() ([]Session, error) { return Client.Sessions() }
-
 // AgentSessions lists the open sessions, each with its agent's pane and that pane's state.
 func AgentSessions() ([]Session, error) {
-	sessions, err := OpenSessions()
+	sessions, err := Client.Sessions()
 	if err != nil {
 		return nil, err
 	}
@@ -268,15 +265,11 @@ func AgentStates() (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return statesByName(sessions), nil
-}
-
-func statesByName(sessions []Session) map[string]string {
 	states := map[string]string{}
 	for _, s := range sessions {
 		states[s.ID] = s.State
 	}
-	return states
+	return states, nil
 }
 
 // FindSession is the open session for a dispatched key: the recorded one, by ID, else one whose
@@ -317,7 +310,7 @@ func freeLabel(base string, sessions []Session) string {
 // label-2… when that is taken there, and records its pane as the agent's. It returns the session's
 // ID, to track it by, and its label.
 func NewSession(host, label, cwd, window string, cmd []string) (id, name string, err error) {
-	sessions, err := OpenSessions()
+	sessions, err := Client.Sessions()
 	if err != nil {
 		return "", "", err
 	}

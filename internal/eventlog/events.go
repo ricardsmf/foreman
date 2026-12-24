@@ -21,7 +21,6 @@ import (
 	"foreman/internal/git"
 	"foreman/internal/github"
 	"foreman/internal/paths"
-	"foreman/internal/shell"
 	"foreman/internal/state"
 )
 
@@ -266,27 +265,6 @@ func NoteEnded(key, reason string) {
 	}
 }
 
-// prEnd asks GitHub how the PR numbered num, in the repo dir is a checkout of, stands: "MERGED"
-// or "CLOSED" and when, else "OPEN".
-var prEnd = func(dir, num string) (state string, at time.Time, err error) {
-	out, err := shell.Run(dir, "gh", "pr", "view", num, "--json", "state,mergedAt,closedAt")
-	if err != nil {
-		return "", time.Time{}, err
-	}
-	var v struct {
-		State    string
-		MergedAt time.Time
-		ClosedAt time.Time
-	}
-	if err := json.Unmarshal([]byte(out), &v); err != nil {
-		return "", time.Time{}, err
-	}
-	if v.State == "MERGED" {
-		return v.State, v.MergedAt, nil
-	}
-	return v.State, v.ClosedAt, nil
-}
-
 // GoneOwnPrs are the dispatches whose own PR, logged as opened, is no longer among the open
 // ones: it was merged or closed, and the log doesn't say so yet.
 func GoneOwnPrs(s state.State, prs []github.Pr) map[string]state.Dispatched {
@@ -310,15 +288,15 @@ func NoteOwnPrsEnded(gone map[string]state.Dispatched) {
 	for _, key := range slices.Sorted(maps.Keys(gone)) {
 		d := gone[key]
 		_, num, _ := strings.Cut(d.Pr, "#")
-		st, at, err := prEnd(cmp.Or(d.Repo, d.Dir), num)
-		if err != nil || (st != "MERGED" && st != "CLOSED") {
+		o, err := github.Outcome(cmp.Or(d.Repo, d.Dir), num)
+		if err != nil || !o.Ended() {
 			continue
 		}
-		how := strings.ToLower(st)
+		how := strings.ToLower(o.State)
 		var event *Entry
 		_, err = state.Update(func(s *state.State) {
 			if now, ok := s.Dispatched[key]; ok && now.Pr == d.Pr && now.PrEnded == "" {
-				event = &Entry{At: at, Key: key, Dispatch: now.ID, By: ByForeman, Kind: "pr-" + how, Text: d.Pr}
+				event = &Entry{At: cmp.Or(o.MergedAt, o.ClosedAt), Key: key, Dispatch: now.ID, By: ByForeman, Kind: "pr-" + how, Text: d.Pr}
 				s.Change(key, func(d *state.Dispatched) { d.PrEnded = how })
 			}
 		})

@@ -28,13 +28,7 @@ func TestChecks(t *testing.T) {
 	if github.Checks(v) != nil {
 		t.Fatal("no checks should give no section")
 	}
-	v.StatusCheckRollup = []struct {
-		Name       string `json:"name"`
-		Context    string `json:"context"`
-		Status     string `json:"status"`
-		Conclusion string `json:"conclusion"`
-		State      string `json:"state"`
-	}{
+	v.StatusCheckRollup = []github.PrCheck{
 		{Name: "lint", Conclusion: "SUCCESS"},
 		{Name: "test", Conclusion: "FAILURE"},
 		{Context: "deploy", State: "PENDING"},

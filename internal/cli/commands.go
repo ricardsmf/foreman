@@ -5,7 +5,6 @@ package cli
 
 import (
 	"cmp"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -282,9 +281,7 @@ func RunAgents(argv []string, out io.Writer) error {
 	}
 	if *asJSON {
 		addSeen(infos, items, queue.CapturePane)
-		enc := json.NewEncoder(out)
-		enc.SetIndent("", "  ")
-		return enc.Encode(infos)
+		return printJSON(out, infos)
 	}
 	return writeAgents(out, infos)
 }
