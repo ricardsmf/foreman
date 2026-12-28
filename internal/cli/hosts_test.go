@@ -20,6 +20,7 @@ import (
 	"foreman/internal/queue"
 	"foreman/internal/rex"
 	"foreman/internal/rex/rextest"
+	"foreman/internal/shell"
 	"foreman/internal/state"
 	"foreman/internal/testkit"
 )
@@ -228,6 +229,37 @@ func TestOracleTakesFOREMANKEY(t *testing.T) {
 	}
 	if !paths.Exists(filepath.Join(state.EvidenceDir("task:tool-1"), "oracles.jsonl")) {
 		t.Error("no oracle recorded for task:tool-1")
+	}
+}
+
+// Resumed by Rex, an agent on a host has no FOREMAN_KEY: its worktree, from any directory in it, says which
+// dispatch it is, and git doesn't show the note.
+func TestOracleTakesTheWorktreesKey(t *testing.T) {
+	hostSetup(t, nil)
+	t.Setenv("FOREMAN_KEY", "")
+	t.Setenv("REX_BLOCK", "")
+	if err := RunDispatch([]string{"--repo", "tool", "--agent", "claude", "--", "Add a flag"}); err != nil {
+		t.Fatal(err)
+	}
+	dir := state.Load().Dispatched["task:tool-1"].Dir
+	// foreman on the host keeps no state.
+	if _, err := state.Update(func(s *state.State) { delete(s.Dispatched, "task:tool-1") }); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := shell.Run(dir, "git", "status", "--porcelain"); err != nil || out != "" {
+		t.Errorf("git status: %q, %v", out, err)
+	}
+	below := filepath.Join(dir, "below")
+	if err := os.Mkdir(below, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(below)
+	if key, err := oracleKey(""); err != nil || key != "task:tool-1" {
+		t.Errorf("key %q, %v", key, err)
+	}
+	t.Chdir(t.TempDir())
+	if key, err := oracleKey(""); err == nil {
+		t.Errorf("outside the worktree: key %q", key)
 	}
 }
 

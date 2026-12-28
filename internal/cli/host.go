@@ -107,7 +107,10 @@ func hostPrepare(spec place.WorktreeSpec) (place.Prepared, error) {
 	}
 	p, err := place.Here{}.Prepare(spec, logf)
 	p.Log = log
-	return p, err
+	if err != nil {
+		return p, err
+	}
+	return p, git.NoteKey(p.Dir, spec.Key)
 }
 
 // evidenceFiles lists the regular files under dir.

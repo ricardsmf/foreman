@@ -367,6 +367,37 @@ func WorktreeHead(dir string) (branch, commit string) {
 	return branch, ""
 }
 
+// keyFile is where a worktree on an agent host names its dispatch, in git's directory for that worktree:
+// git status doesn't show it there, and it goes with the worktree.
+const keyFile = "foreman-key"
+
+func keyPath(dir string) (string, error) {
+	out, err := shell.Run(dir, "git", "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(strings.TrimSpace(out), keyFile), nil
+}
+
+// NoteKey records key as the dispatch that works in dir.
+func NoteKey(dir, key string) error {
+	file, err := keyPath(dir)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(file, []byte(key+"\n"), 0o644)
+}
+
+// NotedKey is the dispatch NoteKey recorded for the worktree dir is in, "" for none.
+func NotedKey(dir string) string {
+	file, err := keyPath(dir)
+	if err != nil {
+		return ""
+	}
+	b, _ := os.ReadFile(file)
+	return strings.TrimSpace(string(b))
+}
+
 // WorkTree is the commit dir is on and the tree of what its files hold now, those not committed yet
 // included. It goes by a copy of the index, so what is staged stays as it was.
 func WorkTree(dir string) (commit, tree string, err error) {

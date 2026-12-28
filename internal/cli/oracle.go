@@ -107,7 +107,14 @@ func oracleKey(key string) (string, error) {
 		return key, nil
 	}
 	cwd, _ := os.Getwd()
-	return askerKey(state.Load(), os.Getenv("REX_BLOCK"), cwd)
+	key, err := askerKey(state.Load(), os.Getenv("REX_BLOCK"), cwd)
+	if err != nil {
+		// A Claude Code that Rex resumed after its server restarted there has lost FOREMAN_KEY.
+		if noted := git.NotedKey(cwd); noted != "" {
+			return noted, nil
+		}
+	}
+	return key, err
 }
 
 // oracleCode is the code an oracle runs on, as its dispatch's directory has it now: the commit and
