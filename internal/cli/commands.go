@@ -1,7 +1,7 @@
 package cli
 
 // The queue's reads and replies as commands, for scripts and for an agent that keeps track of the
-// others: foreman agents, report, screen, reply, wait and cleanup.
+// others: foreman agents, report, screen, reply, answer, wait and cleanup.
 
 import (
 	"cmp"
@@ -44,6 +44,10 @@ const CommandsUsage = `usage: foreman agents [--json] [--prs | --last-prs] [--up
                                           paste TEXT in the agent's pane and press enter (options before KEY).
                                           --seen TOKEN: refuse unless the pane still shows what screen or
                                           agents --json printed TOKEN for; answer what you read with it
+       foreman answer --seen TOKEN KEY yes|no
+                                          answer the permission prompt the agent waits on: yes presses enter
+                                          in its pane, no presses escape, once, and only while the pane still
+                                          shows what TOKEN stands for. Not for a dispatched agent to run
        foreman oracle run [--stays-green] NAME -- CMD…
                                           from an agent: run CMD here as the oracle NAME and record how it
                                           exits, 0 being green, and the code it ran on. My queue counts them

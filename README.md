@@ -152,7 +152,8 @@ Scripts and other blocks can call it, as `rex block call -b BLOCK METHOD JSON`:
 | `reply` | `key`, `text`, `seen` | reply to an agent; refused on a prompt it knows of |
 | `refresh` | | read everything again |
 
-None of them presses a key in a pane: answering a prompt takes `y` or `n`, typed in the block.
+None of them presses a key in a pane: answering a prompt takes `y` or `n`, typed in the block, or
+[`foreman answer`](#answering-a-prompt).
 
 ## Changing a ticket
 
@@ -404,6 +405,9 @@ foreman report KEY                  the report, the paths of its evidence, its o
 foreman screen [--lines N] KEY      the end of the agent's pane, 40 lines (0: all), and its seen token
 foreman reply [--now] [--seen TOKEN] KEY TEXT|-
                                     paste TEXT in the agent's pane and press enter, as the queue's f
+foreman answer --seen TOKEN KEY yes|no
+                                    answer the agent's permission prompt: yes presses enter in its pane, no
+                                    escape, as the queue's y and n
 foreman wait [--timeout D] KEY      block until the agent stops working or asks (default 30m), say why
 foreman tickets [--json] [--upkeep] [PROJECT | JQL]
                                     the default project's open tickets, or that project's or search's
@@ -463,6 +467,10 @@ foreman stats [--days N] [--by ticket|repo] [--json]
   before typing and refuses when the token no longer matches, so an answer to a prompt that was
   answered meanwhile isn't typed as a message; `screen` again shows what is there now. A working
   agent's spinner and timer sit in those lines, so its token rarely holds for `--now`.
+- `answer` presses one key in the agent's own pane, on this machine or an [agent host](#agent-hosts),
+  under the rules of [Answering a prompt](#answering-a-prompt). `--seen` is required, and checked as
+  `reply`'s is. Pressed, it prints the key and the pane and exits 0; refused, it presses nothing, says why and
+  exits 1. A press that fails isn't tried again, as it may have gone through: `screen` shows.
 - `tickets --json` gives `tickets`, each with its `key`, `title` and the `tags` cut from it, `status`,
   `category`, `assignee`, `mine`, `type`, `priority` and `url`; `prs --json` gives `prs`, each with its
   `key`, `title`, `status`, `category`, `author`, `requested` (my review is), `mine`, `branch`,
@@ -917,8 +925,16 @@ permission prompt, the highlighted "Yes" and a cancel.
 - An agent that says it waits on a question or a sign-in (`kind=question`, `kind=auth` in its
   status) isn't a yes or no: `y` and `n` do nothing there. One that names
   no kind is taken as a permission prompt.
-- Only these keys do it, here and on [the needs you strip](#the-needs-you-strip). No command
-  presses a key in a pane.
+- These keys do it, here and on [the needs you strip](#the-needs-you-strip), and so does one command,
+  `foreman answer --seen TOKEN KEY yes|no`, for an answer from outside Rex: `yes` is `y` and `no` is `n`.
+  It refuses, pressing nothing, when the pane no longer matches the token, when the agent is
+  closed, working or otherwise not blocked, and on a question or a sign-in. It can't tell
+  whether you saw the whole prompt: the token covers the pane's last 12 non-blank lines, so read a taller one
+  to its top, with `foreman screen --lines 0` if need be.
+- `foreman answer` refuses to run for a dispatched agent, so that none approves its own prompt or
+  another's with it: when `FOREMAN_KEY` is set, or `REX_BLOCK` is a dispatched agent's recorded pane.
+  A shell of yours in a worktree isn't refused. This is a guardrail, not a security boundary: a
+  process can unset those variables, or call `rex send-key` itself.
 
 ### Reports and evidence
 

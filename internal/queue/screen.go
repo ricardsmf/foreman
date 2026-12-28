@@ -1,7 +1,7 @@
 package queue
 
 // Reading an agent's pane: what it shows, whether it asks something, and whether it still shows
-// what was seen of it. cli's screen.go has foreman screen and reply.
+// what was seen of it. cli's screen.go has foreman screen, reply and answer.
 
 import (
 	"cmp"
@@ -49,6 +49,17 @@ func SeenToken(state, screen string) string {
 	return cmp.Or(state, "closed") + "-" + hex.EncodeToString(sum[:4])
 }
 
+// A ChangedError is StillSeen's refusal: how the pane differs from what the seen token stood for. It
+// speaks of a reply; answer, which presses a key, says it its own way.
+type ChangedError struct {
+	Key, Changed, Seen, Now string
+}
+
+func (e ChangedError) Error() string {
+	return fmt.Sprintf("not sent: %s since you read it (seen %s, now %s), so what you answer may be gone. Run foreman screen %s again and reply to what it shows now",
+		e.Changed, e.Seen, e.Now, e.Key)
+}
+
 // StillSeen reads the agent's pane again and refuses when it no longer matches the seen token:
 // what the caller answers may have been answered already, and the text would land as a message.
 func StillSeen(it Item, seen string, capture func(Item) (string, error)) error {
@@ -64,8 +75,7 @@ func StillSeen(it Item, seen string, capture func(Item) (string, error)) error {
 	if was, _, _ := strings.Cut(seen, "-"); was != cmp.Or(it.Agent, "closed") {
 		changed = fmt.Sprintf("it was %s and is %s now", was, cmp.Or(it.Agent, "closed"))
 	}
-	return fmt.Errorf("not sent: %s since you read it (seen %s, now %s), so what you answer may be gone. Run foreman screen %s again and reply to what it shows now",
-		changed, seen, now, it.Key)
+	return ChangedError{Key: it.Key, Changed: changed, Seen: seen, Now: now}
 }
 
 // promptReach is how far above the seen lines PaneAsks looks for the top of a taller prompt.

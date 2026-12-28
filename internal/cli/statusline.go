@@ -108,16 +108,25 @@ func statusLine(key string, g *queue.Glance) string {
 	return strings.Join(parts, " · ")
 }
 
+// paneKey is the dispatch whose agent's recorded pane is block, "" for none.
+func paneKey(s state.State, block string) string {
+	if block == "" {
+		return ""
+	}
+	for key, d := range s.Dispatched {
+		if d.Session != "" && s.Panes[d.Session] == block {
+			return key
+		}
+	}
+	return ""
+}
+
 // askerKey is the dispatch whose agent runs in the pane block, which Rex names in REX_BLOCK, else
 // the one whose directory holds cwd. By the pane first: a ticket's agent and the one fixing its PR
 // may share a worktree.
 func askerKey(s state.State, block, cwd string) (string, error) {
-	if block != "" {
-		for key, d := range s.Dispatched {
-			if d.Session != "" && s.Panes[d.Session] == block {
-				return key, nil
-			}
-		}
+	if key := paneKey(s, block); key != "" {
+		return key, nil
 	}
 	cwd = filepath.Clean(cwd)
 	for key, d := range s.Dispatched {

@@ -20,7 +20,7 @@ import (
 const usage = `usage: foreman [open [--print]]   go to the foreman Rex session, its block of the queue, the tickets,
                           the PRs, today and the stats, starting it when it isn't running
        foreman dispatch   start an agent on a task, a ticket or a PR
-       foreman agents | repos | report | screen | reply | reviewed | resume | close | wait | cleanup
+       foreman agents | repos | report | screen | reply | answer | reviewed | resume | close | wait | cleanup
                           read and steer the agents from scripts
        foreman tickets | prs | show   what the block lists, and one of its rows whole
        foreman status | assign   change a ticket in Jira
@@ -69,6 +69,8 @@ func run() error {
 		return cli.RunScreen(rest, os.Stdout)
 	case "reply":
 		return cli.RunReply(rest, os.Stdin, os.Stdout)
+	case "answer":
+		return cli.RunAnswer(rest, os.Stdout)
 	case "wait":
 		return cli.RunWait(rest, os.Stdout)
 	case "cleanup":
