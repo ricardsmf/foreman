@@ -9,7 +9,7 @@
 local agents = require("foreman_agents")
 
 local TICK, POLL, PRS, SAID = 0.25, 5, 300, 10 -- seconds
-local SOON, WATCH = 1, 240 -- seconds between two reads that events ask for, and one listener's life
+local SOON = 1 -- seconds between two reads that events ask for
 local WIDE = 100 -- columns from which the reading pane sits beside the list
 
 local style = rex.tui.style
@@ -257,39 +257,17 @@ local function list_prs(self)
   end)
 end
 
--- A Lua block gets the events of its own session alone, so a script hears every session's and prints
--- a line for each. It ends by itself, so one whose block is gone doesn't stay.
-local LISTEN = [[
-for _, name in ipairs{ "terminal.program_status_changed", "terminal.program_status_removed", "terminal.ports_changed",
-  "terminal.child_exited", "block_created", "block_closed", "session_created", "session_destroyed" } do
-  rex.on(name, function() print(name) end)
-end]]
-
--- Keeps the listener running, and reads the agents when it has printed more.
+-- Reads the agents when Rex's events say something changed since they were last asked for.
 local function watch(self, now)
-  local cache = self.cache
-  local job = cache.jobs.watch
-  if not job then
-    -- One that fails at once is tried again a minute later; POLL covers for it.
-    if now - (cache.watched or -60) < 60 then return end
-    cache.watched, cache.heard = now, 0
-    load(self, "watch", 'rex do --all --for "$WATCH" -e "$LISTEN"', { WATCH = WATCH .. "s", LISTEN = LISTEN }, function() end)
-    return
-  end
-  local f = io.open(job.file .. ".out", "rb")
-  if f then
-    local size = f:seek("end")
-    f:close()
-    if size > cache.heard then cache.heard, cache.changed = size, true end
-  end
-  if cache.changed and not cache.jobs.agents and now - (cache.listed or 0) >= SOON then
-    cache.changed = false
+  local cache, heard = self.cache, agents.heard()
+  if heard ~= cache.heard and not cache.jobs.agents and now - (cache.listed or 0) >= SOON then
+    cache.heard = heard
     list_agents(self)
   end
 end
 
 local function start(self)
-  self.cache.jobs, self.cache.job_count = {}, 0
+  self.cache.jobs, self.cache.job_count, self.cache.heard = {}, 0, agents.heard()
   -- What this block left before a restart, and what blocks closed for a day did.
   rex.exec({ "/bin/sh", "-c", 'rm -rf "$JOB_DIR"; find "$JOBS" -mindepth 1 -maxdepth 1 -mtime +0 -exec rm -rf {} +' },
     { env = { JOB_DIR = job_dir(self), JOBS = JOBS }, timeout = 5 })

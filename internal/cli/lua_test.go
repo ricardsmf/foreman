@@ -183,7 +183,7 @@ func newRexHost(t *testing.T) *rexHost {
 			h.plugins = append(h.plugins, declared)
 			return 0
 		}),
-		"time_left": fn(func(L *lua.LState) int { L.Push(lua.LNumber(30)); return 1 }),
+		"profile": L.NewTable(),
 	}))
 	if err := L.DoFile(filepath.Join("..", "..", "rex", "foreman.lua")); err != nil {
 		t.Fatal(err)
@@ -434,7 +434,7 @@ func TestPalettePage(t *testing.T) {
 }
 
 // The blocks are declared where ~/.local/bin/foreman has what they ask of it, and nowhere else: an
-// older foreman would refuse every read, and an older Rex has no block types in Lua.
+// older foreman would refuse every read, and an older Rex's blocks don't hear every session.
 func TestPluginDeclaration(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -455,9 +455,9 @@ func TestPluginDeclaration(t *testing.T) {
 		t.Fatalf("declared %v", h.plugins)
 	}
 	h.plugins = nil
-	h.L.GetGlobal("rex").(*lua.LTable).RawSetString("time_left", lua.LNil)
+	h.L.GetGlobal("rex").(*lua.LTable).RawSetString("profile", lua.LNil)
 	if err := h.L.DoFile(filepath.Join("..", "..", "rex", "foreman.lua")); err != nil || len(h.plugins) != 0 {
-		t.Fatalf("a Rex without block types in Lua: declared %v, %v", h.plugins, err)
+		t.Fatalf("a Rex whose blocks hear their own session alone: declared %v, %v", h.plugins, err)
 	}
 	h.L.GetGlobal("rex").(*lua.LTable).RawSetString("plugin", lua.LNil)
 	if err := h.L.DoFile(filepath.Join("..", "..", "rex", "foreman.lua")); err != nil {

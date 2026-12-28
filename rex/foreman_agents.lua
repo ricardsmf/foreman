@@ -1,7 +1,17 @@
 -- What the blocks written in Lua share (needs_you.lua, foreman_queue.lua): running foreman, reading
--- what an agent's pane asks, pressing a key there and showing its session.
+-- what an agent's pane asks, pressing a key there, showing its session and hearing Rex's events.
 
 local M = {}
+
+-- How many events of any session have come that may change what the agents show. A count, which each
+-- block's timer compares with the last it saw: a plugin runs its rex.on handlers one at a time, so one
+-- that ran foreman would hold up the rest.
+local heard = 0
+for _, name in ipairs{ "terminal.program_status_changed", "terminal.program_status_removed", "terminal.ports_changed",
+  "terminal.child_exited", "block_created", "block_closed", "session_created", "session_destroyed" } do
+  rex.on(name, function() heard = heard + 1 end)
+end
+function M.heard() return heard end
 
 -- As in foreman.lua: through the login shell, with every value in the environment. What it printed,
 -- else nil and why.
@@ -98,15 +108,14 @@ function M.press(it, pane, key, did)
   return why or ("Pressed " .. did .. " in " .. it.key .. "'s pane")
 end
 
--- The client that owns block, else nil and why. Through the rex command: a plugin isn't attached to
--- its blocks' sessions, which listing their blocks takes, and a block can't call its own size method.
+-- The client that owns block, else nil and why. With no session named, Rex lists the blocks of the one
+-- block is in.
 local function owner(block)
-  local out, err = M.run('rex api call -s "$BLOCK" session.list_blocks', { BLOCK = block.id })
-  local ok, listed = pcall(rex.json.decode, out or "{}")
-  for _, b in ipairs(ok and listed.blocks or {}) do
+  local listed, err = rex.session.list_blocks{}
+  for _, b in ipairs(listed and listed.blocks or {}) do
     if b.block_id == block.id and b.owner and not b.owner:match("^client:[0-]+$") then return b.owner end
   end
-  return nil, err
+  return nil, err and tostring(err)
 end
 
 -- Shows the session in the app block is in. Why it couldn't, else nil.

@@ -153,7 +153,8 @@ local function page(ctx)
   end
 end
 
--- foreman's blocks, on a server that runs block types written in Lua (rex.time_left came with them)
+-- foreman's blocks, on a server that runs block types written in Lua and gives them every session's events
+-- (1.1.0-preview.3, which rex.profile came with),
 -- and with a foreman that has what they ask of it: an older one would refuse every read.
 local foreman_bin = (os.getenv("HOME") or "") .. "/.local/bin/foreman"
 local function serves_blocks()
@@ -163,7 +164,7 @@ local function serves_blocks()
   f:close()
   return found
 end
-if rex.plugin and rex.time_left and serves_blocks() then
+if rex.plugin and rex.profile and serves_blocks() then
   rex.plugin{ name = "foreman-needs-you", module = "needs_you" }
   rex.plugin{ name = "foreman-queue", module = "foreman_queue" }
 end

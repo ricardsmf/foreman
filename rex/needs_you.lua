@@ -3,9 +3,11 @@
 -- agents --json's "needs you" group, and under the rows is what the selected one's pane asks.
 --
 -- Rex runs this file in a process of its own, away from init.lua. It documents none of this API
--- yet; this is what 1.1.0-preview.2 does. README's "The needs you strip" says what the keys do.
+-- yet; this is what 1.1.0-preview.4 does. README's "The needs you strip" says what the keys do.
 
-local POLL = 5 -- seconds; Rex sends a block the status events of its own session alone
+-- Seconds: how often it looks at whether Rex's events ask for a read, the least between two such reads,
+-- and between two that nothing asked for.
+local TICK, SOON, POLL = 0.25, 1, 5
 
 local agents = require("foreman_agents")
 local foreman, asks, on_prompt = agents.foreman, agents.asks, agents.on_prompt
@@ -38,9 +40,8 @@ local function refresh(self)
   if self.cache.loading then self.cache.again = true return end
   self.cache.loading = true
   repeat
-    self.cache.again = false
+    self.cache.again, self.cache.heard = false, agents.heard()
     local out, err = foreman("agents --json")
-    -- Only the decode is under pcall: rex.exec can't wait inside one.
     local ok, list = pcall(rex.json.decode, out or "[]")
     if not ok then err = "foreman agents --json: " .. tostring(list) end
     if err then
@@ -55,7 +56,7 @@ local function refresh(self)
     end
     self:redraw()
   until not self.cache.again
-  self.cache.loading = false
+  self.cache.loading, self.cache.listed = false, rex.time.monotonic()
 end
 
 -- What the last key did, for the bottom line, until SAID seconds have passed.
@@ -65,13 +66,14 @@ local function say(self, text)
 end
 
 local function start(self)
-  self:every(POLL, function() refresh(self) end)
+  self:every(TICK, function()
+    local since = rex.time.monotonic() - (self.cache.listed or -POLL)
+    if since >= POLL or since >= SOON and agents.heard() ~= self.cache.heard then refresh(self) end
+  end)
   self:after(0, function() refresh(self) end)
 end
 Strip.create = start
 Strip.restore = start
-
-Strip.on["terminal.program_status_changed"] = function(self) refresh(self) end
 
 local function move(self, by)
   local items = self.cache.items or {}

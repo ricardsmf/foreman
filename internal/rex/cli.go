@@ -18,7 +18,8 @@ type rexCLI struct{}
 // sessionsScript returns every session with its panes: whether each is placed, the records its
 // programs report over OSC 7501 (Claude Code reports working, blocked, done…), and the ports they
 // listen on: each TCP port with its address and the name of the program that holds it, a script's
-// before its interpreter's. A server from before terminals listed their ports gives none. It
+// before its interpreter's. Only a terminal is asked for its ports: another block has no such method,
+// and Rex logs a warning for each one asked. A server from before terminals listed their ports gives none. It
 // attaches to each session first: without that, listing another session's blocks gives none and the
 // session looks as if no agent were running there.
 const sessionsScript = `
@@ -50,8 +51,10 @@ for _, s in ipairs((list or {}).sessions or {}) do
         table.insert(pane.records, {state = r.state or "", kind = r.kind or "", msg = r.msg or ""})
       end
     end
-    local okq, q = pcall(rex.call, "block.method", {session_id = s.session_id, block_id = b.block_id, method = "ports"})
-    pane.ports = okq and q and ports(q) or {}
+    if b.creator_name == "com.superlogical.terminal" then
+      local okq, q = pcall(rex.call, "block.method", {session_id = s.session_id, block_id = b.block_id, method = "ports"})
+      pane.ports = okq and q and ports(q) or {}
+    end
     table.insert(panes, pane)
   end
   table.insert(out, {id = s.session_id, label = s.label, panes = panes})

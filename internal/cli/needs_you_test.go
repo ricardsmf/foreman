@@ -21,22 +21,22 @@ type stripHost struct {
 	self         *lua.LTable
 	agents       []map[string]any
 	prs          []map[string]any
-	panes        map[string]string // by key: what foreman screen prints
-	typed        string            // what self:input answers
-	asked        int               // how many times it asked
-	ran          []string          // the replies and key presses, their variables put in
-	calls        []string          // rex.call: the method, client, action and session
-	tick         lua.LValue        // what self:every runs
-	now          float64           // rex.time.monotonic
-	fails        string            // what foreman's own commands say on stderr, "" while they work
-	board        string            // what foreman tickets and prs print
-	loads        int               // how often the board ran one of them, or show
-	notes        string            // what the tickets are printed with on stderr
-	today, stats string            // what foreman today and stats print
-	nobody       bool              // no agent is on a PR branch, for tell
-	heard        string            // the file what the listener on Rex's events printed goes to
-	editor       string            // what the editor leaves in the file, "" when it ends with an error
-	owner        string            // the client that owns the block, as session.list_blocks says
+	panes        map[string]string     // by key: what foreman screen prints
+	typed        string                // what self:input answers
+	asked        int                   // how many times it asked
+	ran          []string              // the replies and key presses, their variables put in
+	calls        []string              // rex.call: the method, client, action and session
+	tick         lua.LValue            // what self:every runs
+	now          float64               // rex.time.monotonic
+	fails        string                // what foreman's own commands say on stderr, "" while they work
+	board        string                // what foreman tickets and prs print
+	loads        int                   // how often the board ran one of them, or show
+	notes        string                // what the tickets are printed with on stderr
+	today, stats string                // what foreman today and stats print
+	nobody       bool                  // no agent is on a PR branch, for tell
+	on           map[string]lua.LValue // what rex.on runs, by event
+	editor       string                // what the editor leaves in the file, "" when it ends with an error
+	owner        string                // the client that owns the block, as session.list_blocks says
 	w, h         int
 }
 
@@ -54,7 +54,7 @@ func newLuaBlock(t *testing.T, file string, agents ...map[string]any) *stripHost
 	t.Setenv("SHELL", "/bin/login-shell")
 	L := lua.NewState()
 	t.Cleanup(L.Close)
-	h := &stripHost{t: t, L: L, agents: agents, panes: map[string]string{}, w: 60, h: 14, owner: "client:app"}
+	h := &stripHost{t: t, L: L, agents: agents, panes: map[string]string{}, on: map[string]lua.LValue{}, w: 60, h: 14, owner: "client:app"}
 	table := func(fields map[string]any) *lua.LTable {
 		tbl := L.NewTable()
 		for k, v := range fields {
@@ -122,11 +122,7 @@ func newLuaBlock(t *testing.T, file string, agents ...map[string]any) *stripHost
 				}
 				testkit.WriteFile(t, env["JOB"]+".out", out)
 				testkit.WriteFile(t, env["JOB"]+".err", errs)
-				if strings.HasPrefix(argv[4], "rex do --all") {
-					h.heard = env["JOB"] + ".out" // it goes on
-				} else {
-					testkit.WriteFile(t, env["JOB"]+".done", code)
-				}
+				testkit.WriteFile(t, env["JOB"]+".done", code)
 			}
 			L.Push(table(map[string]any{"stdout": lua.LString(stdout), "stderr": lua.LString(stderr), "ok": lua.LBool(stderr == "")}))
 			return 1
@@ -138,6 +134,16 @@ func newLuaBlock(t *testing.T, file string, agents ...map[string]any) *stripHost
 			L.Push(L.NewTable())
 			return 1
 		},
+		"on": func(L *lua.LState) int { h.on[L.CheckString(1)] = L.CheckFunction(2); return 0 },
+		"session": table(map[string]any{"list_blocks": func(L *lua.LState) int {
+			if L.CheckTable(1).Len() != 0 || L.CheckTable(1).RawGetString("session_id") != lua.LNil {
+				t.Error("list_blocks names a session")
+			}
+			L.Push(toLua(L, map[string]any{"blocks": []any{
+				map[string]any{"block_id": "block:other", "owner": "client:cli"},
+				map[string]any{"block_id": "block:strip", "owner": h.owner}}}))
+			return 1
+		}}),
 		"block_type": func(L *lua.LState) int {
 			h.block = table(map[string]any{"keys": L.NewTable(), "on": L.NewTable(), "methods": L.NewTable()})
 			L.Push(h.block)
@@ -185,7 +191,6 @@ func (h *stripHost) run(argv []string, env map[string]string) (stdout, stderr st
 		return h.editor, ""
 	}
 	switch argv[2] {
-	case `rex do --all --for "$WATCH" -e "$LISTEN"`:
 	case `"$FOREMAN_BIN" tickets --json --upkeep -- "$PROJECT"`:
 		h.loads++
 		h.ran = append(h.ran, "tickets "+env["PROJECT"])
@@ -241,8 +246,6 @@ func (h *stripHost) run(argv []string, env map[string]string) (stdout, stderr st
 	case `"$FOREMAN_BIN" repos --json`:
 		return `{"repos":[{"name":"foreman","path":"/p/foreman","agent":"Claude"},{"name":"app","path":"/w/app","agent":"Claude (auto)"}],
 			"agents":[{"label":"Claude","note":""},{"label":"Claude (auto)","note":""}],"noRepoAgent":"Claude","projects":{"FLD":"/w/app"}}`, ""
-	case `rex api call -s "$BLOCK" session.list_blocks`:
-		return `{"blocks":[{"block_id":"block:other","owner":"client:cli"},{"block_id":"` + env["BLOCK"] + `","owner":"` + h.owner + `"}]}`, ""
 	case `"$FOREMAN_BIN" agents --json --prs --upkeep`, `"$FOREMAN_BIN" agents --json --last-prs --upkeep`:
 		b, _ := json.Marshal(append(append([]map[string]any{}, h.agents...), h.prs...))
 		return string(b), ""
@@ -314,6 +317,18 @@ func (h *stripHost) key(key string) string {
 	}
 	h.call(fn)
 	return h.draw()
+}
+
+// hears has Rex send the event, from any session.
+func (h *stripHost) hears(event string) {
+	h.t.Helper()
+	fn, ok := h.on[event]
+	if !ok {
+		h.t.Fatalf("nothing listens to %s", event)
+	}
+	if err := h.L.CallByParam(lua.P{Fn: fn, Protect: true}, h.L.NewTable()); err != nil {
+		h.t.Fatal(err)
+	}
 }
 
 func stripAgent(key, waitsFor, session string) map[string]any {
@@ -420,6 +435,32 @@ func TestStripReplies(t *testing.T) {
 	wantHas(t, h.loaded().key("r"), "y or n answers it")
 	if h.asked != 0 || len(h.ran) != 0 {
 		t.Errorf("asked %d times, ran %q", h.asked, h.ran)
+	}
+}
+
+// Another session's event has it read at its next tick, a second after the last read at the soonest;
+// with none it reads every five.
+func TestStripHears(t *testing.T) {
+	h := newStripHost(t)
+	h.agents = []map[string]any{stripAgent("FLD-1", "question", "session:1")}
+	reads := func(at float64) bool {
+		h.now = at
+		h.call(h.tick)
+		return strings.Contains(h.draw(), "FLD-1")
+	}
+	if reads(2) {
+		t.Fatal("it read with nothing heard")
+	}
+	h.hears("terminal.program_status_changed")
+	if reads(0.5) {
+		t.Error("it read within a second of the last")
+	}
+	if !reads(1) {
+		t.Error("it didn't read what it heard")
+	}
+	h.agents = nil
+	if !reads(5.9) || reads(6) {
+		t.Error("with nothing heard it should read five seconds after the last")
 	}
 }
 

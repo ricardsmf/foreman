@@ -548,7 +548,7 @@ func TestQueueBlockHears(t *testing.T) {
 	if h.settle(); strings.Contains(h.draw(), "waits on a prompt") {
 		t.Fatal("it read the agents with nothing heard")
 	}
-	testkit.WriteFile(t, h.heard, "terminal.program_status_changed\n")
+	h.hears("terminal.program_status_changed")
 	wantHas(t, h.settle().draw(), "Your move  1", "waits on a prompt")
 }
 

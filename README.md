@@ -20,7 +20,7 @@ foreman stack sync 1634     # carry #1634's change up the PRs stacked on it, and
 
 foreman's screen is [a block](#the-block) that Rex draws, over the commands of this program, which
 [scripts and agents](#reading-and-steering-agents) run too. It needs a Rex server that runs block types
-written in Lua, 1.1.0-preview.2 or later, and [`rex/foreman.lua`](#from-rexs-command-palette) loaded
+written in Lua and gives them every session's events, 1.1.0-preview.3 or later, and [`rex/foreman.lua`](#from-rexs-command-palette) loaded
 from `~/.config/rex/init.lua`.
 
 `foreman open`, or `foreman` alone in a terminal, goes to the `foreman` Rex session, starting it with
@@ -543,7 +543,9 @@ the last), one still running counting as use, and the next one opens it again. T
   images are copied too. The repo's skills
   are read from the checkout here. The agent runs the host's `claude`, from its PATH, with no
   status line or MCP config of this machine's, and knows its dispatch by `FOREMAN_KEY`, which
-  `foreman oracle` reads, since foreman there keeps no state.
+  `foreman oracle` reads, since foreman there keeps no state. A Claude Code that Rex resumes once its
+  server there restarts has lost the variable, so the worktree names its dispatch too, in
+  `foreman-key` in git's directory for it.
 - A host that doesn't answer leaves a new dispatch here, saying so, unless it was asked for by
   name or by the ticket having run there: then the dispatch fails.
 - The agent's session is listed with this machine's, its ID as `HOST/ID`, and every call about it
@@ -1093,8 +1095,8 @@ rex block new --split below --ratio 25 com.ricardsmf.needsyou.strip
   would land in its menu.
 - `enter` goes to the agent's session, in the app the strip is in. For an agent on an
   [agent host](#agent-hosts) it says to open it from the queue.
-- It runs `foreman agents --json` every 5 seconds while the block is open: Rex sends a block the
-  status events of its own session alone.
+- It runs `foreman agents --json` within a second or so of a status, a port, a pane or a session changing on
+  this Rex server, and every 5 seconds besides, while the block is open.
 
 ### Block types in Lua
 
@@ -1110,15 +1112,18 @@ calls that API experimental and doesn't document it yet. What it took to find ou
   progress, and `rex.exec.start`'s command ends with the handler that started it. Foreman's
   block runs its loads in a process group of their own, which write to
   `~/.local/state/foreman/blocks/<block>/`, and a timer collects them.
-- A Lua block gets the events of its own session alone, and `rex.on` works only in a script. So
-  foreman's block keeps `rex do --all` running as one more job, which prints a line for each event of
-  every session, and a timer looks at whether that file grew. The script ends after 4 minutes and is
-  started again, so one whose block closed doesn't stay.
+- A block type's own `on` table gets the events of the block's session alone; `rex.on`, as the module loads,
+  hears every session's, since 1.1.0-preview.3. A plugin runs those handlers, and the functions it gives
+  `rex.after`, one at a time, so one that waits holds up the rest, and a reload stops what they run. So
+  `rex/foreman_agents.lua` only counts the events, each block's timer looks at whether the count grew, and
+  the loads stay jobs of their own.
 - A Lua block has no program status, so its session shows no foreman badge in the session picker.
-- `rex.exec` can't wait inside `pcall`.
+- `rex.exec` can wait inside `pcall` since 1.1.0-preview.4, and not before.
 - A key handler has no client for `rex.client.queue`, and a block can't call its own methods, `size`
-  among them. The blocks look up the client that owns them with `rex api call session.list_blocks`,
-  since a plugin isn't attached to the session that takes, and ask it with `client.perform`.
+  among them. The blocks look up the client that owns them with `rex.session.list_blocks{}`, which
+  with no session named lists the block's own, and ask it with `client.perform`.
+- A block open across a `rex config reload` runs the new code, but keeps the list of methods it was made
+  with: one added since is refused until the block is opened anew.
 - Rex restarts a Lua plugin when its own module changes, not one that module requires: after an edit
   to another file of `rex/`, `touch` `rex/foreman_queue.lua`, and `rex/needs_you.lua` for
   `rex/foreman_agents.lua`, before `rex config reload`.
